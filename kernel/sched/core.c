@@ -9181,6 +9181,9 @@ static int tg_set_cfs_period(struct task_group *tg, long cfs_period_us)
 	if ((u64)cfs_period_us > U64_MAX / NSEC_PER_USEC)
 		return -EINVAL;
 
+	if ((u64)cfs_period_us > U64_MAX / NSEC_PER_USEC)
+		return -EINVAL;
+
 	period = (u64)cfs_period_us * NSEC_PER_USEC;
 	quota = tg->cfs_bandwidth.quota;
 	burst = tg->cfs_bandwidth.burst;
