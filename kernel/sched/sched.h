@@ -2471,7 +2471,7 @@ add_capacity_margin(unsigned long cpu_capacity, int cpu)
 #endif /* CONFIG_SMP */
 
 #ifdef CONFIG_SMP
-#ifdef CONFIG_PREEMPT
+#ifdef CONFIG_PREEMPTION
 
 static inline void double_rq_lock(struct rq *rq1, struct rq *rq2);
 
