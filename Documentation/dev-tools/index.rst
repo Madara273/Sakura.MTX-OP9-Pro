@@ -22,6 +22,7 @@ whole; patches welcome!
    ubsan
    kmemleak
    kfence
+   kcsan
    gdb-kernel-debugging
    kgdb
    kselftest
