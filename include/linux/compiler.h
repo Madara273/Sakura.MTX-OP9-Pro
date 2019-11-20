@@ -271,7 +271,7 @@ void ftrace_likely_update(struct ftrace_likely_data *f, int val,
 #include <linux/kasan-checks.h>
 
 /**
- * data_race - mark an expression as containing intentional data races
+ * data_race() - mark an expression as containing intentional data races
  *
  * This data_race() macro is useful for situations in which data races
  * should be forgiven.  One example is diagnostic code that accesses
