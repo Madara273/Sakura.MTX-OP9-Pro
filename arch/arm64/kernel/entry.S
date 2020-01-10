@@ -812,15 +812,18 @@ el0_svc_compat:
 	mov	x0, sp
 	bl	el0_svc_compat_handler
 	b	ret_to_user
+ENDPROC(el0_sync_compat)
 
 	.align	6
 el0_irq_compat:
 	kernel_entry 0, 32
 	b	el0_irq_naked
+ENDPROC(el0_irq_compat)
 
 el0_error_compat:
 	kernel_entry 0, 32
 	b	el0_error_naked
+ENDPROC(el0_error_compat)
 
 el0_cp15:
 	/*
