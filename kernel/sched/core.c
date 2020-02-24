@@ -782,7 +782,6 @@ static void set_load_weight(struct task_struct *p, bool update_load)
 		reweight_task(p, &lw);
 	} else {
 		p->se.load = lw;
-		p->se.runnable_weight = lw.weight;
 	}
 }
 
