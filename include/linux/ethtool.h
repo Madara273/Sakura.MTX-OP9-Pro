@@ -451,6 +451,8 @@ struct ethtool_ops {
 	ANDROID_KABI_RESERVE(4);
 };
 
+int ethtool_check_ops(const struct ethtool_ops *ops);
+
 struct ethtool_rx_flow_rule {
 	struct flow_rule	*rule;
 	unsigned long		priv[];
