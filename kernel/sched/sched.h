@@ -3595,3 +3595,6 @@ static inline void walt_irq_work_queue(struct irq_work *work)
 	irq_work_queue(work);
 }
 #endif
+
+void swake_up_all_locked(struct swait_queue_head *q);
+void __prepare_to_swait(struct swait_queue_head *q, struct swait_queue *wait);
