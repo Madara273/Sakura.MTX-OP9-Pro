@@ -184,6 +184,14 @@ For reasons outlined in this `article <https://lwn.net/Articles/793253/>`_,
 data races can be much more subtle, but can cause no less harm than high-level
 race conditions.
 
+Checking properties of concurrent code
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. kernel-doc:: include/linux/kcsan-checks.h
+    :functions: ASSERT_EXCLUSIVE_WRITER ASSERT_EXCLUSIVE_WRITER_SCOPED
+                ASSERT_EXCLUSIVE_ACCESS ASSERT_EXCLUSIVE_ACCESS_SCOPED
+                ASSERT_EXCLUSIVE_BITS
+
 Implementation Details
 ----------------------
 
