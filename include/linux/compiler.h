@@ -280,12 +280,13 @@ void ftrace_likely_update(struct ftrace_likely_data *f, int val,
  * This macro *does not* affect normal code generation, but is a hint
  * to tooling that data races here are to be ignored.
  */
-#define data_race(expr)							\
-({									\
-	__unqual_scalar_typeof(({ expr; })) __v = ({			\
-		expr;							\
-	});								\
-	__v;								\
+#define data_race(expr)                                                  \
+({                                                                      \
+	__unqual_scalar_typeof(({ expr; })) __v;                          \
+	kcsan_disable_current();                                         \
+	__v = ({ expr; });                                               \
+	kcsan_enable_current();                                          \
+	__v;                                                            \
 })
 
 /*
