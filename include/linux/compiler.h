@@ -320,33 +320,6 @@ do {							\
 	__WRITE_ONCE(x, val);				\
 } while (0)
 
-#ifdef CONFIG_KASAN
-/*
- * We can't declare function 'inline' because __no_sanitize_address conflicts
- * with inlining. Attempt to inline it may cause a build failure.
- *     https://gcc.gnu.org/bugzilla/show_bug.cgi?id=67368
- * '__maybe_unused' allows us to avoid defined-but-not-used warnings.
- */
-# define __no_kasan_or_inline __no_sanitize_address notrace __maybe_unused
-#else
-# define __no_kasan_or_inline __always_inline
-#endif
-
-#define __no_kcsan __no_sanitize_thread
-#ifdef __SANITIZE_THREAD__
-# define __no_kcsan_or_inline __no_kcsan notrace __maybe_unused
-#else
-# define __no_kcsan_or_inline __always_inline
-#endif
-
-#ifdef CONFIG_KASAN
-# define __no_sanitize_or_inline __no_kasan_or_inline
-#elif defined(__SANITIZE_THREAD__)
-# define __no_sanitize_or_inline __no_kcsan_or_inline
-#else
-# define __no_sanitize_or_inline __always_inline
-#endif
-
 static __no_sanitize_or_inline
 unsigned long __read_once_word_nocheck(const void *addr)
 {
