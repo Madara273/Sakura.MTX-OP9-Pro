@@ -522,7 +522,7 @@ static int do_isolation_work_cpu_stop(void *data)
 
 	irq_migrate_all_off_this_cpu();
 
-	sched_ttwu_pending();
+	flush_smp_call_function_from_idle();
 
 	/* Update our root-domain */
 	rq_lock(rq, &rf);

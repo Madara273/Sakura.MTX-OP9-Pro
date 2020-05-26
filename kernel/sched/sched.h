@@ -1066,6 +1066,10 @@ struct rq {
 	atomic_t nohz_flags;
 #endif /* CONFIG_NO_HZ_COMMON */
 
+#ifdef CONFIG_SMP
+	unsigned int		ttwu_pending;
+#endif
+
 	unsigned long		nr_load_updates;
 	u64			nr_switches;
 
@@ -1197,11 +1201,6 @@ struct rq {
 	unsigned int		ttwu_local;
 #endif
 
-#ifdef CONFIG_SMP
-#if SCHED_FEAT_TTWU_QUEUE
-	struct llist_head	wake_list;
-#endif
-#endif
 
 #ifdef CONFIG_CPU_IDLE
 	/* Must be inspected within a rcu lock section */
@@ -1550,12 +1549,7 @@ queue_balance_callback(struct rq *rq,
 	rq->balance_callback = head;
 }
 
-#if SCHED_FEAT_TTWU_QUEUE
-extern void sched_ttwu_pending(void);
-#else
-static inline void sched_ttwu_pending(void) { }
-#endif
-
+extern void sched_ttwu_pending(void *arg);
 #define rcu_dereference_check_sched_domain(p) \
 	rcu_dereference_check((p), \
 			      lockdep_is_held(&sched_domains_mutex))
