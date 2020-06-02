@@ -192,16 +192,11 @@ struct ftrace_likely_data {
 #endif
 
 #define __no_kcsan __no_sanitize_thread
-#ifdef __SANITIZE_THREAD__
-# define __no_kcsan_or_inline __no_kcsan notrace __maybe_unused
-#else
-# define __no_kcsan_or_inline __always_inline
-#endif
 
 #ifdef CONFIG_KASAN
 # define __no_sanitize_or_inline __no_kasan_or_inline
 #elif defined(__SANITIZE_THREAD__)
-# define __no_sanitize_or_inline __no_kcsan_or_inline
+# define __no_sanitize_or_inline __no_kcsan notrace __maybe_unused
 #else
 # define __no_sanitize_or_inline __always_inline
 #endif
