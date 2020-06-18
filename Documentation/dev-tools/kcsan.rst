@@ -10,13 +10,12 @@ priorities in KCSAN's design are lack of false positives, scalability, and
 simplicity. More details can be found in `Implementation Details`_.
 
 KCSAN uses compile-time instrumentation to instrument memory accesses. KCSAN is
-supported in both GCC and Clang. With GCC it requires version 7.3.0 or later.
-With Clang it requires version 7.0.0 or later.
+supported in both GCC and Clang, requiring version 11 or later.
 
 Usage
 -----
 
-To enable KCSAN configure kernel with::
+To enable KCSAN configure the kernel with::
 
     CONFIG_KCSAN = y
 
