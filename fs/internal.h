@@ -211,5 +211,7 @@ int chmod_common(const struct path *path, umode_t mode);
 
 int may_linkat(struct path *link);
 
+int vfs_utimes(const struct path *path, struct timespec64 *times);
+
 /* Caller must hold current->files->file_lock. */
 extern int __close_fd_get_file(unsigned int fd, struct file **res);
