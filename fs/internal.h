@@ -209,5 +209,7 @@ int chown_common(const struct path *path, uid_t user, gid_t group);
 
 int chmod_common(const struct path *path, umode_t mode);
 
+int may_linkat(struct path *link);
+
 /* Caller must hold current->files->file_lock. */
 extern int __close_fd_get_file(unsigned int fd, struct file **res);
