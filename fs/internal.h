@@ -207,5 +207,7 @@ bool file_seek_cur_needs_f_lock(struct file *file);
 
 int chown_common(const struct path *path, uid_t user, gid_t group);
 
+int chmod_common(const struct path *path, umode_t mode);
+
 /* Caller must hold current->files->file_lock. */
 extern int __close_fd_get_file(unsigned int fd, struct file **res);
