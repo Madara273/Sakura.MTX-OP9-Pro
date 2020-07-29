@@ -3986,19 +3986,19 @@ check_usage_backwards(struct task_struct *curr, struct held_lock *this,
 
 void print_irqtrace_events(struct task_struct *curr)
 {
-	printk("irq event stamp: %u\n", curr->irq_events);
+	printk("irq event stamp: %u\n", curr->irqtrace.irq_events);
 	printk("hardirqs last  enabled at (%u): [<%px>] %pS\n",
-		curr->hardirq_enable_event, (void *)curr->hardirq_enable_ip,
-		(void *)curr->hardirq_enable_ip);
+		curr->irqtrace.hardirq_enable_event, (void *)curr->irqtrace.hardirq_enable_ip,
+		(void *)curr->irqtrace.hardirq_enable_ip);
 	printk("hardirqs last disabled at (%u): [<%px>] %pS\n",
-		curr->hardirq_disable_event, (void *)curr->hardirq_disable_ip,
-		(void *)curr->hardirq_disable_ip);
+		curr->irqtrace.hardirq_disable_event, (void *)curr->irqtrace.hardirq_disable_ip,
+		(void *)curr->irqtrace.hardirq_disable_ip);
 	printk("softirqs last  enabled at (%u): [<%px>] %pS\n",
-		curr->softirq_enable_event, (void *)curr->softirq_enable_ip,
-		(void *)curr->softirq_enable_ip);
+		curr->irqtrace.softirq_enable_event, (void *)curr->irqtrace.softirq_enable_ip,
+		(void *)curr->irqtrace.softirq_enable_ip);
 	printk("softirqs last disabled at (%u): [<%px>] %pS\n",
-		curr->softirq_disable_event, (void *)curr->softirq_disable_ip,
-		(void *)curr->softirq_disable_ip);
+		curr->irqtrace.softirq_disable_event, (void *)curr->irqtrace.softirq_disable_ip,
+		(void *)curr->irqtrace.softirq_disable_ip);
 }
 
 static int HARDIRQ_verbose(struct lock_class *class)
@@ -4135,8 +4135,8 @@ static void __trace_hardirqs_on_caller(unsigned long ip)
 		if (!mark_held_locks(curr, LOCK_ENABLED_SOFTIRQ))
 			return;
 
-	curr->hardirq_enable_ip = ip;
-	curr->hardirq_enable_event = ++curr->irq_events;
+	curr->irqtrace.hardirq_enable_ip = ip;
+	curr->irqtrace.hardirq_enable_event = ++curr->irqtrace.irq_events;
 	debug_atomic_inc(hardirqs_on_events);
 }
 
@@ -4204,8 +4204,8 @@ void lockdep_hardirqs_off(unsigned long ip)
 		 * We have done an ON -> OFF transition:
 		 */
 		curr->hardirqs_enabled = 0;
-		curr->hardirq_disable_ip = ip;
-		curr->hardirq_disable_event = ++curr->irq_events;
+		curr->irqtrace.hardirq_disable_ip = ip;
+		curr->irqtrace.hardirq_disable_event = ++curr->irqtrace.irq_events;
 		debug_atomic_inc(hardirqs_off_events);
 	} else
 		debug_atomic_inc(redundant_hardirqs_off);
@@ -4239,8 +4239,8 @@ void lockdep_softirqs_on(unsigned long ip)
 	 * We'll do an OFF -> ON transition:
 	 */
 	curr->softirqs_enabled = 1;
-	curr->softirq_enable_ip = ip;
-	curr->softirq_enable_event = ++curr->irq_events;
+	curr->irqtrace.softirq_enable_ip = ip;
+	curr->irqtrace.softirq_enable_event = ++curr->irqtrace.irq_events;
 	debug_atomic_inc(softirqs_on_events);
 	/*
 	 * We are going to turn softirqs on, so set the
@@ -4273,8 +4273,8 @@ void lockdep_softirqs_off(unsigned long ip)
 		 * We have done an ON -> OFF transition:
 		 */
 		curr->softirqs_enabled = 0;
-		curr->softirq_disable_ip = ip;
-		curr->softirq_disable_event = ++curr->irq_events;
+		curr->irqtrace.softirq_disable_ip = ip;
+		curr->irqtrace.softirq_disable_event = ++curr->irqtrace.irq_events;
 		debug_atomic_inc(softirqs_off_events);
 		/*
 		 * Whoops, we wanted softirqs off, so why aren't they?

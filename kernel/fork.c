@@ -2120,17 +2120,17 @@ static __latent_entropy struct task_struct *copy_process(
 	seqcount_spinlock_init(&p->mems_allowed_seq, &p->alloc_lock);
 #endif
 #ifdef CONFIG_TRACE_IRQFLAGS
-	p->irq_events = 0;
+	p->irqtrace.irq_events = 0;
 	p->hardirqs_enabled = 0;
-	p->hardirq_enable_ip = 0;
-	p->hardirq_enable_event = 0;
-	p->hardirq_disable_ip = _THIS_IP_;
-	p->hardirq_disable_event = 0;
+	p->irqtrace.hardirq_enable_ip = 0;
+	p->irqtrace.hardirq_enable_event = 0;
+	p->irqtrace.hardirq_disable_ip = _THIS_IP_;
+	p->irqtrace.hardirq_disable_event = 0;
 	p->softirqs_enabled = 1;
-	p->softirq_enable_ip = _THIS_IP_;
-	p->softirq_enable_event = 0;
-	p->softirq_disable_ip = 0;
-	p->softirq_disable_event = 0;
+	p->irqtrace.softirq_enable_ip = _THIS_IP_;
+	p->irqtrace.softirq_enable_event = 0;
+	p->irqtrace.softirq_disable_ip = 0;
+	p->irqtrace.softirq_disable_event = 0;
 	p->hardirq_context = 0;
 	p->softirq_context = 0;
 #endif
