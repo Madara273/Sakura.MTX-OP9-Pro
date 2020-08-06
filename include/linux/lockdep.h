@@ -10,6 +10,7 @@
 #ifndef __LINUX_LOCKDEP_H
 #define __LINUX_LOCKDEP_H
 
+#include <linux/smp.h>
 struct task_struct;
 struct lockdep_map;
 
