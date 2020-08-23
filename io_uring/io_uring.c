@@ -2274,7 +2274,7 @@ static void tctx_task_work(struct callback_head *cb)
 		io_uring_drop_tctx_refs(current);
 }
 
-static void io_req_task_work_add(struct io_kiocb *req)
+static void __io_req_task_work_add(struct io_kiocb *req, bool twa_signal_ok)
 {
 	struct task_struct *tsk = req->task;
 	struct io_uring_task *tctx = tsk->io_uring;
@@ -2298,11 +2298,13 @@ static void io_req_task_work_add(struct io_kiocb *req)
 
 	/*
 	 * SQPOLL kernel thread doesn't need notification, just a wakeup. For
-	 * all other cases, use TWA_SIGNAL unconditionally to ensure we're
-	 * processing task_work. There's no reliable way to tell if TWA_RESUME
-	 * will do the job.
+	 * other cases, use TWA_SIGNAL when safe to ensure we're processing
+	 * task_work. There's no reliable way to tell if TWA_RESUME will do
+	 * the job.
 	 */
-	notify = (req->ctx->flags & IORING_SETUP_SQPOLL) ? TWA_NONE : TWA_SIGNAL;
+	notify = TWA_NONE;
+	if (!(req->ctx->flags & IORING_SETUP_SQPOLL) && twa_signal_ok)
+		notify = TWA_SIGNAL;
 	if (!task_work_add(tsk, &tctx->task_work, notify)) {
 		wake_up_process(tsk);
 		return;
@@ -2321,6 +2323,11 @@ static void io_req_task_work_add(struct io_kiocb *req)
 			      &req->ctx->fallback_llist))
 			schedule_delayed_work(&req->ctx->fallback_work, 1);
 	}
+}
+
+static void io_req_task_work_add(struct io_kiocb *req)
+{
+	__io_req_task_work_add(req, true);
 }
 
 static void io_req_task_cancel(struct io_kiocb *req, bool *locked)
@@ -5629,7 +5636,8 @@ static void io_apoll_task_func(struct io_kiocb *req, bool *locked)
 		io_req_complete_failed(req, ret);
 }
 
-static void __io_poll_execute(struct io_kiocb *req, int mask)
+static void __io_poll_execute(struct io_kiocb *req, int mask,
+			      bool twa_signal_ok)
 {
 	req->result = mask;
 	if (req->opcode == IORING_OP_POLL_ADD)
@@ -5638,13 +5646,13 @@ static void __io_poll_execute(struct io_kiocb *req, int mask)
 		req->io_task_work.func = io_apoll_task_func;
 
 	trace_io_uring_task_add(req->ctx, req->opcode, req->user_data, mask);
-	io_req_task_work_add(req);
+	__io_req_task_work_add(req, twa_signal_ok);
 }
 
 static inline void io_poll_execute(struct io_kiocb *req, int res)
 {
 	if (io_poll_get_ownership(req))
-		__io_poll_execute(req, res);
+		__io_poll_execute(req, res, true);
 }
 
 static void io_poll_cancel_req(struct io_kiocb *req)
@@ -5660,12 +5668,22 @@ static int io_poll_wake(struct wait_queue_entry *wait, unsigned mode, int sync,
 	struct io_kiocb *req = wait->private;
 	struct io_poll_iocb *poll = container_of(wait, struct io_poll_iocb,
 						 wait);
+	struct sighand_struct *sighand = READ_ONCE(req->task->sighand);
 	__poll_t mask = key_to_poll(key);
+	bool twa_signal_ok;
+
+	/*
+	 * Signal delivery holds sighand->siglock while waking signalfd.
+	 * TWA_SIGNAL takes that lock again on 5.4. A normal wakeup suffices
+	 * for this queue, so don't recurse into the signal notification.
+	 */
+	twa_signal_ok = !sighand || poll->head != &sighand->signalfd_wqh;
 
 	if (unlikely(mask & POLLFREE)) {
 		io_poll_mark_cancelled(req);
 		/* we have to kick tw in case it's not already */
-		io_poll_execute(req, 0);
+		if (io_poll_get_ownership(req))
+			__io_poll_execute(req, 0, twa_signal_ok);
 
 		/*
 		 * If the waitqueue is being freed early but someone is already
@@ -5704,7 +5722,7 @@ static int io_poll_wake(struct wait_queue_entry *wait, unsigned mode, int sync,
 			smp_store_release(&poll->head, NULL);
 		}
 
-		__io_poll_execute(req, mask);
+		__io_poll_execute(req, mask, twa_signal_ok);
 	}
 	return 1;
 }
@@ -5807,7 +5825,7 @@ static int __io_arm_poll_handler(struct io_kiocb *req,
 			poll->events |= EPOLLONESHOT;
 			ipt->error = 0;
 		}
-		__io_poll_execute(req, mask);
+		__io_poll_execute(req, mask, true);
 		return 0;
 	}
 
@@ -5816,7 +5834,7 @@ static int __io_arm_poll_handler(struct io_kiocb *req,
 	 * poll was waken up, queue up a tw, it'll deal with it.
 	 */
 	if (atomic_cmpxchg(&req->poll_refs, 1, 0) != 1)
-		__io_poll_execute(req, 0);
+		__io_poll_execute(req, 0, true);
 	return 0;
 }
 
