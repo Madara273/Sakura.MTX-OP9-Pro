@@ -299,7 +299,7 @@ __ATTR(_name, 0644, show_##_name, store_##_name)
 
 struct cpufreq_driver {
 	char		name[CPUFREQ_NAME_LEN];
-	u8		flags;
+	u16		flags;
 	void		*driver_data;
 
 	/* needed by all drivers */
@@ -422,6 +422,12 @@ struct cpufreq_driver {
  * driver as a thermal cooling device.
  */
 #define CPUFREQ_IS_COOLING_DEV			BIT(7)
+
+/*
+ * Drivers using policy limits internally need callbacks on limit changes even
+ * when the target frequency remains unchanged.
+ */
+#define CPUFREQ_NEED_UPDATE_LIMITS		BIT(8)
 
 int cpufreq_register_driver(struct cpufreq_driver *driver_data);
 int cpufreq_unregister_driver(struct cpufreq_driver *driver_data);
