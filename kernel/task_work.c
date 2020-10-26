@@ -151,11 +151,15 @@ void task_work_run(void)
 
 void task_work_notify_signal(struct task_struct *task)
 {
+#if defined(TIF_NOTIFY_SIGNAL)
+	set_notify_signal(task);
+#else
 	unsigned long flags;
 
 	/*
-	 * The lockless check pairs with the barrier in get_signal() and
-	 * task_work_run_pending().
+	 * Only grab the sighand lock if we don't already have some
+	 * task_work pending. This pairs with the smp_store_mb()
+	 * in get_signal(), see comment there.
 	 */
 	if (!(READ_ONCE(task->jobctl) & JOBCTL_TASK_WORK) &&
 	    lock_task_sighand(task, &flags)) {
@@ -163,7 +167,9 @@ void task_work_notify_signal(struct task_struct *task)
 		signal_wake_up(task, 0);
 		unlock_task_sighand(task, &flags);
 	}
+#endif
 }
+
 
 /* Run callbacks while consuming the signal notification used by 5.4. */
 bool task_work_run_pending(void)
