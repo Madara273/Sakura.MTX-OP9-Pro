@@ -1516,10 +1516,10 @@ static int find_lowest_rq(struct task_struct *task);
 
 static int
 #ifdef CONFIG_SCHED_WALT
-select_task_rq_rt(struct task_struct *p, int cpu, int sd_flag, int flags,
+select_task_rq_rt(struct task_struct *p, int cpu, int flags,
 		 int sibling_count_hint)
 #else
-select_task_rq_rt(struct task_struct *p, int cpu, int sd_flag, int flags)
+select_task_rq_rt(struct task_struct *p, int cpu, int flags)
 #endif
 {
 	struct task_struct *curr;
@@ -1527,13 +1527,13 @@ select_task_rq_rt(struct task_struct *p, int cpu, int sd_flag, int flags)
 	bool test;
 	int target_cpu = -1;
 
-	trace_android_rvh_select_task_rq_rt(p, cpu, sd_flag,
+	trace_android_rvh_select_task_rq_rt(p, cpu, flags & 0xF,
 					flags, &target_cpu);
 	if (target_cpu >= 0)
 		return target_cpu;
 
 	/* For anything but wake ups, just return the task_cpu */
-	if (sd_flag != SD_BALANCE_WAKE && sd_flag != SD_BALANCE_FORK)
+	if (!(flags & (WF_TTWU | WF_FORK)))
 		goto out;
 
 	rq = cpu_rq(cpu);
