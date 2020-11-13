@@ -23,7 +23,8 @@
 #include <linux/bitops.h>
 #include <linux/qcrypto.h>
 #include <crypto/hash.h>
-#include <crypto/sha.h>
+#include <crypto/sha1.h>
+#include <crypto/sha2.h>
 #include <soc/qcom/socinfo.h>
 #include <linux/dma-iommu.h>
 #include <linux/iommu.h>
