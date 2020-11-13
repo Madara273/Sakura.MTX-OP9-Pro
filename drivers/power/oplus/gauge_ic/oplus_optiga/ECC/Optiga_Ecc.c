@@ -9,7 +9,8 @@
 #include "Optiga_Curve.h"
 #include "Optiga_Ecc.h"
 #include "../SWI/Optiga_Auth.h"
-#include <crypto/sha.h>
+#include <crypto/sha1.h>
+#include <crypto/sha2.h>
 #include <linux/random.h>
 #include "../Platform/board.h"
 #include "../SWI/Optiga_Swi.h"

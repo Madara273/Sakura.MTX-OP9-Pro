@@ -20,7 +20,8 @@
 #include <linux/crypto.h>
 #include <linux/bitops.h>
 #include <crypto/hash.h>
-#include <crypto/sha.h>
+#include <crypto/sha1.h>
+#include <crypto/sha2.h>
 #include <linux/iommu.h>
 
 #include <linux/hwkm.h>
