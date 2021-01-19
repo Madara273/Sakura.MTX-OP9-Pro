@@ -200,3 +200,6 @@ int sb_init_dio_done_wq(struct super_block *sb);
  * fs/file.c
  */
 bool file_seek_cur_needs_f_lock(struct file *file);
+
+/* Caller must hold current->files->file_lock. */
+extern int __close_fd_get_file(unsigned int fd, struct file **res);
