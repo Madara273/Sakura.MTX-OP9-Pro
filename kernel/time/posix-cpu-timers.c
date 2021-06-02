@@ -1054,6 +1054,11 @@ static void posix_cpu_timer_rearm(struct k_itimer *timer)
 	if (unlikely(!p))
 		return;
 
+	/* Protect timer list r/w in arm_timer() */
+	sighand = lock_task_sighand(p, &flags);
+	if (unlikely(sighand == NULL))
+		goto out;
+
 	/*
 	 * Fetch the current sample and update the timer's expiry time.
 	 */
