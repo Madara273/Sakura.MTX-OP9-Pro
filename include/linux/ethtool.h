@@ -473,4 +473,14 @@ int ethtool_virtdev_set_link_ksettings(struct net_device *dev,
 				       u32 *dev_speed, u8 *dev_duplex);
 
 
+/**
+ * ethtool_get_phc_vclocks - Derive phc vclocks information, and caller
+ *                           is responsible to free memory of vclock_index
+ * @dev: pointer to net_device structure
+ * @vclock_index: pointer to pointer of vclock index
+ *
+ * Return number of phc vclocks
+ */
+int ethtool_get_phc_vclocks(struct net_device *dev, int **vclock_index);
+
 #endif /* _LINUX_ETHTOOL_H */
