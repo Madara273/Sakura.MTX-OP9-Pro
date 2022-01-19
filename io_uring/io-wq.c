@@ -48,6 +48,7 @@ struct io_worker {
 	struct io_wqe *wqe;
 
 	struct io_wq_work *cur_work;
+	struct io_wq_work *next_work;
 	spinlock_t lock;
 
 	struct completion ref_done;
@@ -536,6 +537,7 @@ static void io_assign_current_work(struct io_worker *worker,
 
 	spin_lock(&worker->lock);
 	worker->cur_work = work;
+	worker->next_work = NULL;
 	spin_unlock(&worker->lock);
 }
 
@@ -559,8 +561,17 @@ get_next:
 		 * clear the stalled flag.
 		 */
 		work = io_get_next_work(acct, worker);
-		if (work)
+		if (work) {
 			__io_worker_busy(wqe, worker, work);
+
+			/*
+			 * Keep work visible to cancellation between removing it
+			 * from the pending list and making it current.
+			 */
+			spin_lock(&worker->lock);
+			worker->next_work = work;
+			spin_unlock(&worker->lock);
+		}
 
 		raw_spin_unlock(&wqe->lock);
 		if (!work)
@@ -977,6 +988,19 @@ void io_wq_hash_work(struct io_wq_work *work, void *val)
 	work->flags |= (IO_WQ_WORK_HASHED | (bit << IO_WQ_HASH_SHIFT));
 }
 
+static bool __io_wq_worker_cancel(struct io_worker *worker,
+				  struct io_cb_cancel_data *match,
+				  struct io_wq_work *work)
+{
+	if (work && match->fn(work, match->data)) {
+		work->flags |= IO_WQ_WORK_CANCEL;
+		task_work_notify_signal(worker->task);
+		return true;
+	}
+
+	return false;
+}
+
 static bool io_wq_worker_cancel(struct io_worker *worker, void *data)
 {
 	struct io_cb_cancel_data *match = data;
@@ -986,11 +1010,9 @@ static bool io_wq_worker_cancel(struct io_worker *worker, void *data)
 	 * may dereference the passed in work.
 	 */
 	spin_lock(&worker->lock);
-	if (worker->cur_work &&
-	    match->fn(worker->cur_work, match->data)) {
-		task_work_notify_signal(worker->task);
+	if (__io_wq_worker_cancel(worker, match, worker->cur_work) ||
+	    __io_wq_worker_cancel(worker, match, worker->next_work))
 		match->nr_running++;
-	}
 	spin_unlock(&worker->lock);
 
 	return match->nr_running && !match->cancel_all;
