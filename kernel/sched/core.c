@@ -760,6 +760,9 @@ static void set_load_weight(struct task_struct *p, bool update_load)
 	int prio = p->static_prio - MAX_RT_PRIO;
 	struct load_weight *load = &p->se.load;
 
+	/* A newly forked task may not have a valid scheduling group yet. */
+	update_load &= !(READ_ONCE(p->state) & TASK_NEW);
+
 	/*
 	 * SCHED_IDLE tasks get minimal weight:
 	 */
