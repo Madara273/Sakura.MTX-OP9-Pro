@@ -192,14 +192,25 @@ extern void timer_quiesce_cpu(void *cpup);
 extern void add_timer(struct timer_list *timer);
 
 extern int try_to_del_timer_sync(struct timer_list *timer);
+extern int timer_delete_sync(struct timer_list *timer);
+
+/**
+ * del_timer_sync - Delete a pending timer and wait for a running callback
+ * @timer:	The timer to be deleted
+ *
+ * See timer_delete_sync() for detailed explanation.
+ *
+ * Do not use in new code. Use timer_delete_sync() instead.
+ */
+static inline int del_timer_sync(struct timer_list *timer)
+{
+	return timer_delete_sync(timer);
+}
 
 extern struct timer_base timer_base_deferrable;
-
-extern int del_timer_sync(struct timer_list *timer);
-
-#define del_singleshot_timer_sync(t) del_timer_sync(t)
-
 extern bool timer_curr_running(struct timer_list *timer);
+
+#define del_singleshot_timer_sync(t) timer_delete_sync(t)
 
 extern void init_timers(void);
 extern void run_local_timers(void);
