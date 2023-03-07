@@ -32,12 +32,16 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
+#include <trace/events/ipi.h>
 
 #undef CREATE_TRACE_POINTS
 #include <trace/hooks/dtask.h>
 
 #undef CREATE_TRACE_POINTS
 #include <trace/hooks/sched.h>
+
+EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_send_cpu);
+EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_send_cpumask);
 
 /*
  * Export tracepoints that act as a bare tracehook (ie: have no trace event
@@ -2898,15 +2902,21 @@ void scheduler_ipi(void)
 	preempt_fold_need_resched();
 }
 
-void send_call_function_single_ipi(int cpu)
+bool call_function_single_prep_ipi(int cpu)
 {
-	struct rq *rq = cpu_rq(cpu);
-
-	if (!set_nr_if_polling(rq->idle))
-		arch_send_call_function_single_ipi(cpu);
-	else
+	if (set_nr_if_polling(cpu_rq(cpu)->idle)) {
 		trace_sched_wake_idle_without_ipi(cpu);
+		return false;
+	}
+	return true;
 }
+
+void smp_send_reschedule(int cpu)
+{
+	trace_ipi_send_cpu(cpu, _RET_IP_, NULL);
+	arch_smp_send_reschedule(cpu);
+}
+EXPORT_SYMBOL_GPL(smp_send_reschedule);
 
 /*
  * Queue a task on the target CPUs wake_list and wake the CPU via IPI if
