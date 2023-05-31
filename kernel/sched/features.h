@@ -1,11 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/*
- * Only give sleepers 50% of their service deficit. This allows
- * them to run sooner, but does not allow tons of sleepers to
- * rip the spread apart.
- */
-#define SCHED_FEAT_FAIR_SLEEPERS 0
-#define SCHED_FEAT_GENTLE_FAIR_SLEEPERS 1
 #define SCHED_FEAT_PLACE_LAG 1
 #define SCHED_FEAT_PLACE_DEADLINE_INITIAL 1
 
