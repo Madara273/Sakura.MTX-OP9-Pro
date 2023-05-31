@@ -507,6 +507,7 @@ struct sched_entity {
 	u64				exec_start;
 	u64				sum_exec_runtime;
 	u64				vruntime;
+	s64				vlag;
 	u64				prev_sum_exec_runtime;
 #ifdef CONFIG_SCHED_BORE
 	u64				burst_time;
