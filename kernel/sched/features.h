@@ -6,11 +6,6 @@
  */
 #define SCHED_FEAT_GENTLE_FAIR_SLEEPERS 1
 
-/*
- * Place new tasks ahead so that they do not starve already running
- * tasks
- */
-#define SCHED_FEAT_START_DEBIT 1
 
 /*
  * Prefer to schedule the task we woke last (assuming it failed
