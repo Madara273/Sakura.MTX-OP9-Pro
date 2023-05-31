@@ -15,7 +15,6 @@
  * wake-preempt) as that likely will touch the same data, increases
  * cache locality.
  */
-#define SCHED_FEAT_LAST_BUDDY 1
 
 /*
  * Consider buddies to be cache hot, decreases the likelyness of a
@@ -88,5 +87,3 @@
  */
 #define SCHED_FEAT_SUGOV_RT_MAX_FREQ 0
 #define SCHED_FEAT_UTIL_EST_FASTUP 1
-
-#define SCHED_FEAT_EEVDF 1
