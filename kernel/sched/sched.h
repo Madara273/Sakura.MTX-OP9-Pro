@@ -3676,3 +3676,14 @@ void swake_up_all_locked(struct swait_queue_head *q);
 void __prepare_to_swait(struct swait_queue_head *q, struct swait_queue *wait);
 
 extern u64 avg_vruntime(struct cfs_rq *cfs_rq);
+
+extern int entity_eligible(struct cfs_rq *cfs_rq, struct sched_entity *se);
+
+static inline struct cfs_rq *cfs_rq_of(struct sched_entity *se)
+{
+#ifdef CONFIG_FAIR_GROUP_SCHED
+	return se->cfs_rq;
+#else
+	return &task_rq(container_of(se, struct task_struct, se))->cfs;
+#endif
+}
