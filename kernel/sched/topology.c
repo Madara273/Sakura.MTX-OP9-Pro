@@ -1173,15 +1173,24 @@ void init_sched_groups_capacity(int cpu, struct sched_domain *sd)
 	WARN_ON(!sg);
 
 	do {
-		int cpu, max_cpu = -1;
+		const struct cpumask *span = sched_group_span(sg);
+		int cpu, cores = 0, max_cpu = -1;
 
 #ifdef CONFIG_SCHED_WALT
 		cpumask_andnot(&avail_mask, sched_group_span(sg),
 							cpu_isolated_mask);
-		sg->group_weight = cpumask_weight(&avail_mask);
-#else
-		sg->group_weight = cpumask_weight(sched_group_span(sg));
+		span = &avail_mask;
 #endif
+		sg->group_weight = cpumask_weight(span);
+
+		for_each_cpu(cpu, span) {
+#ifdef CONFIG_SCHED_SMT
+			if (cpumask_first_and(span, cpu_smt_mask(cpu)) != cpu)
+				continue;
+#endif
+			cores++;
+		}
+		sg->cores = cores;
 
 		if (!(sd->flags & SD_ASYM_PACKING))
 			goto next;
