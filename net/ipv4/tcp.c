@@ -3015,9 +3015,8 @@ int tcp_sock_set_keepcnt(struct sock *sk, int val)
 	if (val < 1 || val > MAX_TCP_KEEPCNT)
 		return -EINVAL;
 
-	lock_sock(sk);
-	tcp_sk(sk)->keepalive_probes = val;
-	release_sock(sk);
+	/* Paired with READ_ONCE() in keepalive_probes() */
+	WRITE_ONCE(tcp_sk(sk)->keepalive_probes, val);
 	return 0;
 }
 EXPORT_SYMBOL(tcp_sock_set_keepcnt);
@@ -3106,6 +3105,8 @@ static int do_tcp_setsockopt(struct sock *sk, int level, int optname,
 	/* Handle options that can be set without locking the socket. */
 	if (optname == TCP_KEEPINTVL)
 		return tcp_sock_set_keepintvl(sk, val);
+	if (optname == TCP_KEEPCNT)
+		return tcp_sock_set_keepcnt(sk, val);
 
 	lock_sock(sk);
 
@@ -3201,12 +3202,6 @@ static int do_tcp_setsockopt(struct sock *sk, int level, int optname,
 
 	case TCP_KEEPIDLE:
 		err = tcp_sock_set_keepidle_locked(sk, val);
-		break;
-	case TCP_KEEPCNT:
-		if (val < 1 || val > MAX_TCP_KEEPCNT)
-			err = -EINVAL;
-		else
-			tp->keepalive_probes = val;
 		break;
 	case TCP_SYNCNT:
 		if (val < 1 || val > MAX_TCP_SYNCNT)
