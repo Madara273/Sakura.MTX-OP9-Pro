@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define SCHED_FEAT_PLACE_LAG 1
 #define SCHED_FEAT_PLACE_DEADLINE_INITIAL 1
+#define SCHED_FEAT_RUN_TO_PARITY 1
 
 
 /*
