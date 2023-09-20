@@ -79,7 +79,6 @@ static unsigned int normalized_sysctl_sched_base_slice	= 3000000ULL;
  * After fork, child runs first. If set to 0 (default) then
  * parent will (try to) run first.
  */
-unsigned int sysctl_sched_child_runs_first __read_mostly = 0;
 
 /*
  * SCHED_OTHER wake-up granularity.

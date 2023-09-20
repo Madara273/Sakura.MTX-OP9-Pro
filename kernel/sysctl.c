@@ -412,13 +412,6 @@ static int bpf_stats_handler(struct ctl_table *table, int write,
 
 static struct ctl_table kern_table[] = {
 	/*
-	{
-		.procname	= "sched_child_runs_first",
-		.data		= &sysctl_sched_child_runs_first,
-		.maxlen		= sizeof(unsigned int),
-		.mode		= 0444,
-		.proc_handler	= proc_dointvec,
-	},
 	*/
 #ifdef CONFIG_QCOM_HYP_CORE_CTL
 	{
