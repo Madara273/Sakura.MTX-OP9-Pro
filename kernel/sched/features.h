@@ -9,6 +9,8 @@
  * exhausts its slice.
  */
 #define SCHED_FEAT_RUN_TO_PARITY 1
+/* Shorter eligible requests may cancel slice protection. */
+#define SCHED_FEAT_PREEMPT_SHORT 1
 
 
 /*
