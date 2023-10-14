@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define SCHED_FEAT_PLACE_LAG 1
+/* Give new tasks half a slice to ease into the competition. */
 #define SCHED_FEAT_PLACE_DEADLINE_INITIAL 1
+/*
+ * Inhibit wakeup preemption until the current task reaches parity or
+ * exhausts its slice.
+ */
 #define SCHED_FEAT_RUN_TO_PARITY 1
 
 
