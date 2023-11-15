@@ -3687,3 +3687,5 @@ static inline struct cfs_rq *cfs_rq_of(struct sched_entity *se)
 	return &task_rq(container_of(se, struct task_struct, se))->cfs;
 #endif
 }
+
+extern struct sched_entity *__pick_root_entity(struct cfs_rq *cfs_rq);
