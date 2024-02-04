@@ -27,6 +27,8 @@
 
 static DEFINE_MUTEX(membarrier_ipi_mutex);
 
+static DEFINE_MUTEX(membarrier_ipi_mutex);
+
 static void ipi_mb(void *info)
 {
 	smp_mb();	/* IPIs should be serializing but paranoid. */
