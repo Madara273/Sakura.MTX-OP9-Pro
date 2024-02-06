@@ -9450,7 +9450,7 @@ static bool update_sd_pick_busiest(struct lb_env *env,
 	 * If we have more than one misfit sg go with the biggest misfit.
 	 */
 	if (sgs->group_type == group_misfit_task &&
-	    sgs->group_misfit_task_load < busiest->group_misfit_task_load)
+	    sgs->group_misfit_task_load <= busiest->group_misfit_task_load)
 		return false;
 
 asym_packing:
