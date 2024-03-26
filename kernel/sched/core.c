@@ -4680,7 +4680,7 @@ void scheduler_tick(void)
 	u32 old_load;
 	struct walt_related_thread_group *grp;
 	unsigned int flag = 0;
-	unsigned long thermal_pressure;
+	unsigned long hw_pressure;
 
 	sched_clock_tick();
 
@@ -4691,8 +4691,8 @@ void scheduler_tick(void)
 	wallclock = sched_ktime_clock();
 	walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
 	update_rq_clock(rq);
-	thermal_pressure = arch_scale_thermal_pressure(cpu_of(rq));
-	update_thermal_load_avg(rq_clock_thermal(rq), rq, thermal_pressure);
+	hw_pressure = arch_scale_hw_pressure(cpu_of(rq));
+	update_hw_load_avg(rq_clock_hw(rq), rq, hw_pressure);
 	if (IS_ENABLED(CONFIG_PREEMPT_LAZY) &&
 	    tif_test_bit(TIF_NEED_RESCHED_LAZY))
 		resched_curr(rq);
