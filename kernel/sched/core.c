@@ -4692,7 +4692,7 @@ void scheduler_tick(void)
 	walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
 	update_rq_clock(rq);
 	hw_pressure = arch_scale_hw_pressure(cpu_of(rq));
-	update_hw_load_avg(rq_clock_hw(rq), rq, hw_pressure);
+	update_hw_load_avg(rq_clock_task(rq), rq, hw_pressure);
 	if (IS_ENABLED(CONFIG_PREEMPT_LAZY) &&
 	    tif_test_bit(TIF_NEED_RESCHED_LAZY))
 		resched_curr(rq);
