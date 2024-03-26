@@ -4714,6 +4714,15 @@ done:
 	trace_sched_util_est_se_tp(&p->se);
 }
 
+static inline unsigned long get_actual_cpu_capacity(int cpu)
+{
+	unsigned long capacity = arch_scale_cpu_capacity(cpu);
+
+	capacity -= max(thermal_load_avg(cpu_rq(cpu)), cpufreq_get_pressure(cpu));
+
+	return capacity;
+}
+
 static inline int util_fits_cpu(unsigned long util,
 				unsigned long uclamp_min,
 				unsigned long uclamp_max,
@@ -4759,7 +4768,7 @@ static inline int util_fits_cpu(unsigned long util,
 		capacity_orig_thermal = capacity_orig;
 	} else {
 		capacity_orig = capacity_orig_of(cpu);
-		capacity_orig_thermal = capacity_orig - arch_scale_thermal_pressure(cpu);
+		capacity_orig_thermal = min(capacity_orig, get_actual_cpu_capacity(cpu));
 	}
 
 	/*
@@ -10017,12 +10026,9 @@ static unsigned long scale_rt_capacity(int cpu, unsigned long max)
 	/*
 	 * avg_rt.util_avg and avg_dl.util_avg track binary signals
 	 * (running and not running) with weights 0 and 1024 respectively.
-	 * avg_thermal.load_avg tracks thermal pressure and the weighted
-	 * average uses the actual delta max capacity(load).
 	 */
 	used = READ_ONCE(rq->avg_rt.util_avg);
 	used += READ_ONCE(rq->avg_dl.util_avg);
-	used += thermal_load_avg(rq);
 
 	if (unlikely(used >= max))
 		return 1;
@@ -10049,6 +10055,7 @@ static void update_cpu_capacity(struct sched_domain *sd, int cpu)
 	capacity >>= SCHED_CAPACITY_SHIFT;
 
 	capacity = min(capacity, thermal_cap(cpu));
+	capacity = min(capacity, get_actual_cpu_capacity(cpu));
 	cpu_rq(cpu)->cpu_capacity_orig = capacity;
 
 	capacity = scale_rt_capacity(cpu, capacity);
@@ -10078,7 +10085,7 @@ static void update_cpu_capacity(struct sched_domain *sd, int cpu)
 	 *     equally.
 	 */
 	if (sched_energy_enabled()) {
-		unsigned long inv_cap = capacity_orig - thermal_load_avg(rq);
+		unsigned long inv_cap = get_actual_cpu_capacity(cpu);
 		struct perf_domain *pd;
 
 		/* WALT exposes an additional thermal frequency ceiling. */
@@ -10110,7 +10117,7 @@ static void update_cpu_capacity(struct sched_domain *sd, int cpu)
 			 * inversion.
 			 */
 			if (capacity_orig == pd_cap_orig) {
-				pd_cap = pd_cap_orig - thermal_load_avg(cpu_rq(cpu));
+				pd_cap = get_actual_cpu_capacity(cpu);
 				pd_cap = min(pd_cap, thermal_cap(cpu));
 
 				if (pd_cap > inv_cap) {
