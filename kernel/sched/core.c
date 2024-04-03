@@ -1427,8 +1427,10 @@ static inline void enqueue_task(struct rq *rq, struct task_struct *p, int flags)
 	trace_android_rvh_enqueue_task(rq, p);
 }
 
-static inline void dequeue_task(struct rq *rq, struct task_struct *p, int flags)
+bool dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 {
+	bool ret;
+
 	if (!(flags & DEQUEUE_NOCLOCK))
 		update_rq_clock(rq);
 
@@ -1438,13 +1440,14 @@ static inline void dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 	}
 
 	uclamp_rq_dec(rq, p);
-	p->sched_class->dequeue_task(rq, p, flags);
+	ret = p->sched_class->dequeue_task(rq, p, flags);
 #ifdef CONFIG_SCHED_WALT
 	if (p == rq->wrq.ed_task)
 		early_detection_notify(rq, sched_ktime_clock());
 #endif
 
 	trace_android_rvh_dequeue_task(rq, p);
+	return ret;
 }
 
 void activate_task(struct rq *rq, struct task_struct *p, int flags)

@@ -1933,7 +1933,7 @@ struct sched_class {
 #endif
 
 	void (*enqueue_task) (struct rq *rq, struct task_struct *p, int flags);
-	void (*dequeue_task) (struct rq *rq, struct task_struct *p, int flags);
+	bool (*dequeue_task) (struct rq *rq, struct task_struct *p, int flags);
 	void (*yield_task)   (struct rq *rq);
 	bool (*yield_to_task)(struct rq *rq, struct task_struct *p);
 
@@ -3686,3 +3686,5 @@ static inline struct cfs_rq *cfs_rq_of(struct sched_entity *se)
 }
 
 extern struct sched_entity *__pick_root_entity(struct cfs_rq *cfs_rq);
+
+extern bool dequeue_task(struct rq *rq, struct task_struct *p, int flags);
