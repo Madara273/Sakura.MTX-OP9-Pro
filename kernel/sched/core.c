@@ -1477,13 +1477,14 @@ void deactivate_task(struct rq *rq, struct task_struct *p, int flags)
 
 void __block_task(struct rq *rq, struct task_struct *p)
 {
-	WRITE_ONCE(p->on_rq, 0);
 	if (p->sched_contributes_to_load)
 		rq->nr_uninterruptible++;
 	if (p->in_iowait) {
 		atomic_inc(&rq->nr_iowait);
 		delayacct_blkio_start();
 	}
+	/* Publish the blocked state only after all task accounting is done. */
+	smp_store_release(&p->on_rq, 0);
 }
 
 static void block_task(struct rq *rq, struct task_struct *p, int flags)
@@ -5459,6 +5460,15 @@ int default_wake_function(wait_queue_entry_t *curr, unsigned mode, int wake_flag
 }
 EXPORT_SYMBOL(default_wake_function);
 
+static const struct sched_class *sched_class_for_prio(int prio)
+{
+	if (dl_prio(prio))
+		return &dl_sched_class;
+	if (rt_prio(prio))
+		return &rt_sched_class;
+	return &fair_sched_class;
+}
+
 #ifdef CONFIG_RT_MUTEXES
 
 static inline int __rt_effective_prio(struct task_struct *pi_task, int prio)
@@ -5491,7 +5501,7 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 {
 	int prio, oldprio, queued, running, queue_flag =
 		DEQUEUE_SAVE | DEQUEUE_MOVE | DEQUEUE_NOCLOCK;
-	const struct sched_class *prev_class;
+	const struct sched_class *prev_class, *next_class;
 	struct rq_flags rf;
 	struct rq *rq;
 
@@ -5550,6 +5560,10 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 		queue_flag &= ~DEQUEUE_MOVE;
 
 	prev_class = p->sched_class;
+	next_class = sched_class_for_prio(prio);
+	if (prev_class != next_class && p->se.sched_delayed)
+		dequeue_task(rq, p, DEQUEUE_SLEEP | DEQUEUE_DELAYED | DEQUEUE_NOCLOCK);
+
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 	if (queued)
@@ -5885,7 +5899,7 @@ static int __sched_setscheduler(struct task_struct *p,
 		      MAX_RT_PRIO - 1 - attr->sched_priority;
 	int retval, oldprio, oldpolicy = -1, queued, running;
 	int new_effective_prio, policy = attr->sched_policy;
-	const struct sched_class *prev_class;
+	const struct sched_class *prev_class, *next_class;
 	struct callback_head *head;
 	struct rq_flags rf;
 	int reset_on_fork;
@@ -6103,14 +6117,24 @@ change:
 			queue_flags &= ~DEQUEUE_MOVE;
 	}
 
+	prev_class = p->sched_class;
+	next_class = prev_class;
+	if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)) {
+		int prio = newprio;
+
+		if (pi)
+			prio = rt_effective_prio(p, prio);
+		next_class = sched_class_for_prio(prio);
+	}
+	if (prev_class != next_class && p->se.sched_delayed)
+		dequeue_task(rq, p, DEQUEUE_SLEEP | DEQUEUE_DELAYED | DEQUEUE_NOCLOCK);
+
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 	if (queued)
 		dequeue_task(rq, p, queue_flags);
 	if (running)
 		put_prev_task(rq, p);
-
-	prev_class = p->sched_class;
 
 	__setscheduler(rq, p, attr, pi);
 	__setscheduler_uclamp(p, attr);
