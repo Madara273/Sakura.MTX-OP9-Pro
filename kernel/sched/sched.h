@@ -3688,3 +3688,5 @@ static inline struct cfs_rq *cfs_rq_of(struct sched_entity *se)
 extern struct sched_entity *__pick_root_entity(struct cfs_rq *cfs_rq);
 
 extern bool dequeue_task(struct rq *rq, struct task_struct *p, int flags);
+
+extern void __block_task(struct rq *rq, struct task_struct *p);
