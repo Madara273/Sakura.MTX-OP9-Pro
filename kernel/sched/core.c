@@ -1462,6 +1462,8 @@ void activate_task(struct rq *rq, struct task_struct *p, int flags)
 
 void deactivate_task(struct rq *rq, struct task_struct *p, int flags)
 {
+	SCHED_WARN_ON(flags & DEQUEUE_SLEEP);
+
 	WRITE_ONCE(p->on_rq, TASK_ON_RQ_MIGRATING);
 	dequeue_task(rq, p, flags);
 }
@@ -2875,6 +2877,8 @@ static int ttwu_remote(struct task_struct *p, int wake_flags)
 	if (task_on_rq_queued(p)) {
 		/* check_preempt_curr() may use rq clock */
 		update_rq_clock(rq);
+		if (p->se.sched_delayed)
+			enqueue_task(rq, p, ENQUEUE_NOCLOCK | ENQUEUE_DELAYED);
 		ttwu_do_wakeup(rq, p, wake_flags, &rf);
 		ret = 1;
 	}
@@ -3171,6 +3175,7 @@ try_to_wake_up(struct task_struct *p, unsigned int state, int wake_flags,
 
 	preempt_disable();
 	if (p == current) {
+		SCHED_WARN_ON(p->se.sched_delayed);
 		/*
 		 * We're waking current, this means 'p->on_rq' and 'task_cpu(p)
 		 * == smp_processor_id()'. Together this means we can special
@@ -3619,6 +3624,7 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
 	p->se.vruntime			= 0;
 	p->se.vlag			= 0;
 	p->se.slice			= sysctl_sched_base_slice;
+	SCHED_WARN_ON(p->se.sched_delayed);
 #ifdef CONFIG_SCHED_WALT
 	p->wts.last_sleep_ts		= 0;
 	p->wts.wake_up_idle		= false;
