@@ -2,6 +2,8 @@
 #define SCHED_FEAT_PLACE_LAG 1
 /* Give new tasks half a slice to ease into the competition. */
 #define SCHED_FEAT_PLACE_DEADLINE_INITIAL 1
+/* Preserve relative virtual deadlines across requeue cycles. */
+#define SCHED_FEAT_PLACE_REL_DEADLINE 1
 /*
  * Inhibit wakeup preemption until the current task reaches parity or
  * exhausts its slice.
