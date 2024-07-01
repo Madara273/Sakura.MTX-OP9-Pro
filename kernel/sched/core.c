@@ -5129,8 +5129,13 @@ static void __sched notrace __schedule(bool preempt)
 		if (signal_pending_state(prev->state, prev)) {
 			prev->state = TASK_RUNNING;
 		} else {
+			int flags = DEQUEUE_NOCLOCK;
+
 			prev->sched_contributes_to_load = !!task_contributes_to_load(prev);
-			block_task(rq, prev, DEQUEUE_NOCLOCK);
+			if (unlikely(is_special_task_state(prev->state) ||
+				     (prev->flags & PF_FROZEN)))
+				flags |= DEQUEUE_SPECIAL;
+			block_task(rq, prev, flags);
 		}
 		switch_count = &prev->nvcsw;
 	}
