@@ -571,6 +571,7 @@ __lookup_addr(struct pm_nl_pernet *pernet, const struct mptcp_addr_info *info,
 
 static void mptcp_pm_create_subflow_or_signal_addr(struct mptcp_sock *msk)
 {
+	bool signal_and_subflow = false;
 	struct sock *sk = (struct sock *)msk;
 	struct mptcp_pm_addr_entry local;
 	unsigned int add_addr_signal_max;
@@ -624,18 +625,24 @@ static void mptcp_pm_create_subflow_or_signal_addr(struct mptcp_sock *msk)
 		if (msk->pm.addr_signal & BIT(MPTCP_ADD_ADDR_SIGNAL))
 			return;
 
-		if (select_signal_address(pernet, msk, &local)) {
-			if (mptcp_pm_alloc_anno_list(msk, &local)) {
-				__clear_bit(local.addr.id, msk->pm.id_avail_bitmap);
-				msk->pm.add_addr_signaled++;
-				if (local.addr.id == msk->mpc_endpoint_id)
-					local.addr.id = 0;
-				mptcp_pm_announce_addr(msk, &local.addr, false);
-				mptcp_pm_nl_addr_send_ack(msk);
-			}
-		}
+		if (!select_signal_address(pernet, msk, &local))
+			goto subflow;
+
+		if (!mptcp_pm_alloc_anno_list(msk, &local))
+			return;
+
+		__clear_bit(local.addr.id, msk->pm.id_avail_bitmap);
+		msk->pm.add_addr_signaled++;
+		if (local.addr.id == msk->mpc_endpoint_id)
+			local.addr.id = 0;
+		mptcp_pm_announce_addr(msk, &local.addr, false);
+		mptcp_pm_nl_addr_send_ack(msk);
+
+		if (local.flags & MPTCP_PM_ADDR_FLAG_SUBFLOW)
+			signal_and_subflow = true;
 	}
 
+subflow:
 	/* No need to try establishing subflows to remote id0 if not allowed */
 	if (mptcp_pm_add_addr_c_flag_case(msk))
 		goto exit;
@@ -647,7 +654,9 @@ static void mptcp_pm_create_subflow_or_signal_addr(struct mptcp_sock *msk)
 		bool fullmesh;
 		int i, nr;
 
-		if (!select_local_address(pernet, msk, &local))
+		if (signal_and_subflow)
+			signal_and_subflow = false;
+		else if (!select_local_address(pernet, msk, &local))
 			break;
 
 		fullmesh = !!(local.flags & MPTCP_PM_ADDR_FLAG_FULLMESH);
