@@ -5755,8 +5755,10 @@ void unthrottle_cfs_rq(struct cfs_rq *cfs_rq)
 	runnable_delta = cfs_rq->h_nr_runnable;
 	idle_task_delta = cfs_rq->h_nr_idle;
 	for_each_sched_entity(se) {
-		if (se->on_rq) {
-			SCHED_WARN_ON(se->sched_delayed);
+		if (se->sched_delayed) {
+			dequeue_entity(cfs_rq_of(se), se,
+				       DEQUEUE_SLEEP | DEQUEUE_DELAYED);
+		} else if (se->on_rq) {
 			break;
 		}
 		cfs_rq = cfs_rq_of(se);
