@@ -526,6 +526,10 @@ static void __resched_curr(struct rq *rq, int tif)
 
 	lockdep_assert_held(&rq->lock);
 
+	/* Idle CPUs must start useful work immediately. */
+	if (is_idle_task(curr) && tif == TIF_NEED_RESCHED_LAZY)
+		tif = TIF_NEED_RESCHED;
+
 	if (READ_ONCE(cti->flags) & ((1UL << tif) | _TIF_NEED_RESCHED))
 		return;
 
@@ -549,6 +553,12 @@ static void __resched_curr(struct rq *rq, int tif)
 void resched_curr(struct rq *rq)
 {
 	__resched_curr(rq, TIF_NEED_RESCHED);
+}
+
+void resched_curr_lazy(struct rq *rq)
+{
+	__resched_curr(rq, IS_ENABLED(CONFIG_PREEMPT_LAZY) ?
+		       TIF_NEED_RESCHED_LAZY : TIF_NEED_RESCHED);
 }
 
 void resched_cpu(int cpu)
@@ -4622,6 +4632,10 @@ void scheduler_tick(void)
 	update_rq_clock(rq);
 	thermal_pressure = arch_scale_thermal_pressure(cpu_of(rq));
 	update_thermal_load_avg(rq_clock_thermal(rq), rq, thermal_pressure);
+	if (IS_ENABLED(CONFIG_PREEMPT_LAZY) &&
+	    tif_test_bit(TIF_NEED_RESCHED_LAZY))
+		resched_curr(rq);
+
 	curr->sched_class->task_tick(rq, curr, 0);
 	calc_global_load_tick(rq);
 	psi_task_tick(rq);
