@@ -1421,14 +1421,14 @@ static inline void enqueue_task(struct rq *rq, struct task_struct *p, int flags)
 	if (!(flags & ENQUEUE_NOCLOCK))
 		update_rq_clock(rq);
 
+	p->sched_class->enqueue_task(rq, p, flags);
+	/* ENQUEUE_DELAYED may clear sched_delayed before accounting. */
+	uclamp_rq_inc(rq, p);
+
 	if (!(flags & ENQUEUE_RESTORE)) {
 		sched_info_queued(rq, p);
-		psi_enqueue(p, flags & ENQUEUE_WAKEUP);
+		psi_enqueue(p, flags & ENQUEUE_MIGRATED);
 	}
-
-	p->sched_class->enqueue_task(rq, p, flags);
-	/* ENQUEUE_DELAYED may clear sched_delayed before clamp accounting. */
-	uclamp_rq_inc(rq, p);
 	walt_update_last_enqueue(p);
 
 	trace_android_rvh_enqueue_task(rq, p);
@@ -1443,7 +1443,7 @@ bool dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 
 	if (!(flags & DEQUEUE_SAVE)) {
 		sched_info_dequeued(rq, p);
-		psi_dequeue(p, flags & DEQUEUE_SLEEP);
+		psi_dequeue(p, !(flags & DEQUEUE_SLEEP));
 	}
 
 	uclamp_rq_dec(rq, p);

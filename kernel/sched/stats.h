@@ -57,46 +57,54 @@ static inline void rq_sched_info_depart  (struct rq *rq, unsigned long long delt
 
 #ifdef CONFIG_PSI
 /*
- * PSI tracks state that persists across sleeps, such as iowaits and
- * memory stalls. As a result, it has to distinguish between sleeps,
- * where a task's runnable state changes, and requeues, where a task
- * and its state are being moved between CPUs and runqueues.
+ * A delayed task is physically queued but logically asleep. Migrate its
+ * sleep-persistent states without counting it as runnable. This tree updates
+ * PSI at logical enqueue/dequeue; it has no TSK_ONCPU switch accounting.
  */
-static inline void psi_enqueue(struct task_struct *p, bool wakeup)
+static inline void psi_enqueue(struct task_struct *p, bool migrate)
 {
-	int clear = 0, set = TSK_RUNNING;
+	int clear = 0, set = 0;
 
 	if (static_branch_likely(&psi_disabled))
 		return;
 
-	if (!wakeup || p->sched_psi_wake_requeue) {
+	if (p->se.sched_delayed) {
+		SCHED_WARN_ON(!migrate);
 		if (p->in_memstall)
 			set |= TSK_MEMSTALL;
-		if (p->sched_psi_wake_requeue)
-			p->sched_psi_wake_requeue = 0;
-	} else {
 		if (p->in_iowait)
+			set |= TSK_IOWAIT;
+	} else {
+		set = TSK_RUNNING;
+		if (migrate || p->sched_psi_wake_requeue) {
+			if (p->in_memstall)
+				set |= TSK_MEMSTALL;
+		} else if (p->in_iowait) {
 			clear |= TSK_IOWAIT;
+		}
 	}
-
+	p->sched_psi_wake_requeue = 0;
 	psi_task_change(p, clear, set);
 }
 
-static inline void psi_dequeue(struct task_struct *p, bool sleep)
+static inline void psi_dequeue(struct task_struct *p, bool migrate)
 {
 	int clear = TSK_RUNNING, set = 0;
 
 	if (static_branch_likely(&psi_disabled))
 		return;
 
-	if (!sleep) {
-		if (p->in_memstall)
-			clear |= TSK_MEMSTALL;
-	} else {
-		if (p->in_iowait)
-			set |= TSK_IOWAIT;
+	if (migrate) {
+		psi_task_change(p, p->psi_flags, 0);
+		return;
 	}
 
+	/* Logical sleep was accounted before setting sched_delayed. */
+	if (p->se.sched_delayed)
+		return;
+
+	if (p->in_iowait)
+		set |= TSK_IOWAIT;
 	psi_task_change(p, clear, set);
 }
 
@@ -135,8 +143,8 @@ static inline void psi_task_tick(struct rq *rq)
 		psi_memstall_tick(rq->curr, cpu_of(rq));
 }
 #else /* CONFIG_PSI */
-static inline void psi_enqueue(struct task_struct *p, bool wakeup) {}
-static inline void psi_dequeue(struct task_struct *p, bool sleep) {}
+static inline void psi_enqueue(struct task_struct *p, bool migrate) {}
+static inline void psi_dequeue(struct task_struct *p, bool migrate) {}
 static inline void psi_ttwu_dequeue(struct task_struct *p) {}
 static inline void psi_task_tick(struct rq *rq) {}
 #endif /* CONFIG_PSI */
