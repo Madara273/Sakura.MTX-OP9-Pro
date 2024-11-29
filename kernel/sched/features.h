@@ -19,6 +19,8 @@
  * touched, increases cache locality.
  */
 #define SCHED_FEAT_NEXT_BUDDY 0
+/* Also honor explicit yield-to and group-dequeue buddy nominations. */
+#define SCHED_FEAT_PICK_BUDDY 1
 
 /*
  * Prefer to schedule the task that ran last (when we did
