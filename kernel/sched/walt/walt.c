@@ -462,7 +462,7 @@ bool early_detection_notify(struct rq *rq, u64 wallclock)
 
 	rq->wrq.ed_task = NULL;
 
-	if (!is_ed_enabled() || !rq->cfs.h_nr_running)
+	if (!is_ed_enabled() || !rq->cfs.h_nr_queued)
 		return 0;
 
 	list_for_each_entry(p, &rq->cfs_tasks, se.group_node) {
