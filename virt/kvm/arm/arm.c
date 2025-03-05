@@ -717,7 +717,10 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu, struct kvm_run *run)
 		/*
 		 * Check conditions before entering the guest
 		 */
-		cond_resched();
+		if (tif_test_bit(TIF_NEED_RESCHED_LAZY))
+			schedule();
+		else
+			cond_resched();
 
 		update_vmid(&vcpu->kvm->arch.vmid);
 
@@ -769,7 +772,9 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu, struct kvm_run *run)
 		smp_store_mb(vcpu->mode, IN_GUEST_MODE);
 
 		if (ret <= 0 || need_new_vmid_gen(&vcpu->kvm->arch.vmid) ||
-		    kvm_request_pending(vcpu)) {
+		    kvm_request_pending(vcpu) ||
+		    (READ_ONCE(current_thread_info()->flags) & (_TIF_NEED_RESCHED |
+				    _TIF_NEED_RESCHED_LAZY))) {
 			vcpu->mode = OUTSIDE_GUEST_MODE;
 			isb(); /* Ensure work in x_flush_hwstate is committed */
 			kvm_pmu_sync_hwstate(vcpu);

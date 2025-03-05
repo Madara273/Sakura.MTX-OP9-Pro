@@ -141,7 +141,9 @@ void show_stack(struct task_struct *tsk, unsigned long *sp)
 	barrier();
 }
 
-#ifdef CONFIG_PREEMPT
+#ifdef CONFIG_PREEMPT_LAZY
+#define S_PREEMPT " PREEMPT_LAZY"
+#elif defined(CONFIG_PREEMPT)
 #define S_PREEMPT " PREEMPT"
 #else
 #define S_PREEMPT ""
