@@ -1941,18 +1941,13 @@ __do_set_cpus_allowed(struct task_struct *p, const struct cpumask *new_mask, u32
 	bool queued, running;
 
 	lockdep_assert_held(&p->pi_lock);
+	lockdep_assert_held(&rq->lock);
 
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 
-	if (queued) {
-		/*
-		 * Because __kthread_bind() calls this on blocked tasks without
-		 * holding rq->lock.
-		 */
-		lockdep_assert_held(&rq->lock);
+	if (queued)
 		dequeue_task(rq, p, DEQUEUE_SAVE | DEQUEUE_NOCLOCK);
-	}
 	if (running)
 		put_prev_task(rq, p);
 
@@ -1966,7 +1961,13 @@ __do_set_cpus_allowed(struct task_struct *p, const struct cpumask *new_mask, u32
 
 void do_set_cpus_allowed(struct task_struct *p, const struct cpumask *new_mask)
 {
+	struct rq_flags rf;
+	struct rq *rq;
+
+	rq = __task_rq_lock(p, &rf);
+	update_rq_clock(rq);
 	__do_set_cpus_allowed(p, new_mask, 0);
+	__task_rq_unlock(rq, &rf);
 }
 
 /*
@@ -2603,12 +2604,6 @@ static int select_fallback_rq(int cpu, struct task_struct *p, bool allow_iso)
 			}
 			/* Fall-through */
 		case possible:
-			/*
-			 * XXX When called from select_task_rq() we only
-			 * hold p->pi_lock and again violate locking order.
-			 *
-			 * More yuck to audit.
-			 */
 			do_set_cpus_allowed(p, cpu_possible_mask);
 			state = fail;
 			break;
@@ -7536,6 +7531,7 @@ void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf,
 		 */
 		rq_unlock(rq, rf);
 		raw_spin_lock(&next->pi_lock);
+		dest_cpu = select_fallback_rq(dead_rq->cpu, next, false);
 		rq_lock(rq, rf);
 		if (!(rq->clock_update_flags & RQCF_UPDATED))
 			update_rq_clock(rq);
@@ -7554,8 +7550,6 @@ void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf,
 			continue;
 		}
 
-		/* Find suitable destination for @next, with force if needed. */
-		dest_cpu = select_fallback_rq(dead_rq->cpu, next, false);
 		rq = __migrate_task(rq, rf, next, dest_cpu);
 		if (rq != dead_rq) {
 			rq_unlock(rq, rf);
@@ -7583,12 +7577,12 @@ static int __balance_push_cpu_stop(void *arg)
 	int cpu;
 
 	raw_spin_lock_irq(&p->pi_lock);
+	cpu = select_fallback_rq(rq->cpu, p, p->flags & PF_KTHREAD);
 	rq_lock(rq, &rf);
 
 	update_rq_clock(rq);
 
 	if (task_rq(p) == rq && task_on_rq_queued(p)) {
-		cpu = select_fallback_rq(rq->cpu, p, p->flags & PF_KTHREAD);
 		rq = __migrate_task(rq, &rf, p, cpu);
 	}
 
