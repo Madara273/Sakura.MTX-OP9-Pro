@@ -3678,6 +3678,13 @@ static void reweight_eevdf(struct sched_entity *se, u64 avruntime,
 	vslice = (s64)(se->deadline - avruntime);
 	vslice = div_s64(vslice * old_weight, weight);
 	se->deadline = avruntime + vslice;
+
+	/* Preserve the remaining protected service when current is reweighted. */
+	if (cfs_rq_of(se)->curr == se && protect_slice(se)) {
+		vslice = (s64)(se->vprot - avruntime);
+		vslice = div_s64(vslice * old_weight, weight);
+		se->vprot = avruntime + vslice;
+	}
 }
 
 static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
