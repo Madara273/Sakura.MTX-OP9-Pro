@@ -7473,11 +7473,26 @@ static struct task_struct *__pick_migrate_task(struct rq *rq)
 {
 	const struct sched_class *class;
 	struct task_struct *next;
+	struct callback_head *head, *tmp;
 
 	for_each_class(class) {
 		next = class->pick_next_task(rq, NULL, NULL);
 		if (next) {
 			next->sched_class->put_prev_task(rq, next);
+
+			/*
+			 * This is a migration pick, not a context switch. Discard
+			 * callbacks queued by the class before migrate_tasks()
+			 * drops the rq lock or picks another task. The next real
+			 * scheduling pass will queue the callbacks it needs.
+			 * See upstream commit 48fda62de67a.
+			 */
+			head = splice_balance_callbacks(rq);
+			while (head) {
+				tmp = head->next;
+				head->next = NULL;
+				head = tmp;
+			}
 			return next;
 		}
 	}
