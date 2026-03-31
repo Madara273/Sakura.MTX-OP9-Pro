@@ -835,11 +835,20 @@ static s64 entity_lag(u64 avruntime, struct sched_entity *se)
 	return clamp(vlag, -limit, limit);
 }
 
-static void update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
+/* Return whether retaining this entity requires tree repositioning. */
+static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	SCHED_WARN_ON(!se->on_rq);
+	u64 avruntime = avg_vruntime(cfs_rq);
+	s64 vlag = entity_lag(avruntime, se);
 
-	se->vlag = entity_lag(avg_vruntime(cfs_rq), se);
+	SCHED_WARN_ON(!se->on_rq);
+	if (se->sched_delayed) {
+		vlag = max(vlag, se->vlag);
+		if (sched_feat(DELAY_ZERO))
+			vlag = min(vlag, (s64)0);
+	}
+	se->vlag = vlag;
+	return avruntime - vlag != se->vruntime;
 }
 
 /*
@@ -5323,6 +5332,7 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		if (sched_feat(DELAY_DEQUEUE) && delay &&
 		    !entity_eligible(cfs_rq, se)) {
 			update_load_avg(cfs_rq, se, 0);
+			update_entity_lag(cfs_rq, se);
 			set_delayed(se);
 			return false;
 		}
@@ -5358,11 +5368,8 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 	update_cfs_group(se);
 
 
-	if (flags & DEQUEUE_DELAYED) {
+	if (flags & DEQUEUE_DELAYED)
 		clear_delayed(se);
-		if (sched_feat(DELAY_ZERO) && se->vlag > 0)
-			se->vlag = 0;
-	}
 
 	return true;
 }
@@ -6533,18 +6540,14 @@ requeue_delayed_entity(struct sched_entity *se)
 	SCHED_WARN_ON(!se->sched_delayed);
 	SCHED_WARN_ON(!se->on_rq);
 
-	if (sched_feat(DELAY_ZERO)) {
-		update_entity_lag(cfs_rq, se);
-		if (se->vlag > 0) {
-			cfs_rq->nr_queued--;
-			if (se != cfs_rq->curr)
-				__dequeue_entity(cfs_rq, se);
-			se->vlag = 0;
-			place_entity(cfs_rq, se, 0);
-			if (se != cfs_rq->curr)
-				__enqueue_entity(cfs_rq, se);
-			cfs_rq->nr_queued++;
-		}
+	if (update_entity_lag(cfs_rq, se)) {
+		cfs_rq->nr_queued--;
+		if (se != cfs_rq->curr)
+			__dequeue_entity(cfs_rq, se);
+		place_entity(cfs_rq, se, 0);
+		if (se != cfs_rq->curr)
+			__enqueue_entity(cfs_rq, se);
+		cfs_rq->nr_queued++;
 	}
 
 	update_load_avg(cfs_rq, se, 0);
