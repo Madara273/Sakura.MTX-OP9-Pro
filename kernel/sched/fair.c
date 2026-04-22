@@ -1136,11 +1136,6 @@ found:
 	return best;
 }
 
-static struct sched_entity *pick_eevdf(struct cfs_rq *cfs_rq)
-{
-	return __pick_eevdf(cfs_rq, true);
-}
-
 struct sched_entity *__pick_last_entity(struct cfs_rq *cfs_rq)
 {
 	struct rb_node *last = rb_last(&cfs_rq->tasks_timeline.rb_root);
@@ -5387,7 +5382,7 @@ static int dequeue_entities(struct rq *rq, struct sched_entity *se, int flags);
  * 4) do not run the "skip" process, if something else is available
  */
 static struct sched_entity *
-pick_next_entity(struct rq *rq, struct cfs_rq *cfs_rq)
+pick_next_entity(struct rq *rq, struct cfs_rq *cfs_rq, bool protect)
 {
 	struct sched_entity *se;
 
@@ -5401,7 +5396,7 @@ pick_next_entity(struct rq *rq, struct cfs_rq *cfs_rq)
 		return cfs_rq->next;
 	}
 
-	se = pick_eevdf(cfs_rq);
+	se = __pick_eevdf(cfs_rq, protect);
 	if (se->sched_delayed) {
 		dequeue_entities(rq, se, DEQUEUE_SLEEP | DEQUEUE_DELAYED);
 		/* __block_task() released the task; do not reference se again. */
@@ -8641,95 +8636,70 @@ static int se_is_idle(struct sched_entity *se)
 static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_flags)
 {
 	struct task_struct *curr = rq->curr;
-	struct sched_entity *se = &curr->se, *pse = &p->se;
-	struct cfs_rq *cfs_rq = task_cfs_rq(curr);
-	int cse_is_idle, pse_is_idle;
+	struct sched_entity *se = &curr->se, *pse = &p->se, *next;
+	struct cfs_rq *cfs_rq;
 	bool do_preempt_short = false;
+	int cse_is_idle, pse_is_idle;
 
-	if (unlikely(se == pse))
+	if (unlikely(se == pse) ||
+	    unlikely(throttled_hierarchy(cfs_rq_of(pse))))
 		return;
 
-	/*
-	 * This is possible from callers such as attach_tasks(), in which we
-	 * unconditionally check_preempt_curr() after an enqueue (which may have
-	 * lead to a throttle).  This both saves work and prevents false
-	 * next-buddy nomination below.
-	 */
-	if (unlikely(throttled_hierarchy(cfs_rq_of(pse))))
+	find_matching_se(&se, &pse);
+	if (WARN_ON_ONCE(!pse))
 		return;
+	cfs_rq = cfs_rq_of(se);
+	update_curr(cfs_rq);
 
-	if (sched_feat(NEXT_BUDDY) && !(wake_flags & WF_FORK) && !pse->sched_delayed) {
+	/* Queued sleeping tasks must not request preemption. */
+	if (p->se.sched_delayed || pse->sched_delayed)
+		goto update;
+
+	if (sched_feat(NEXT_BUDDY) && !(wake_flags & WF_FORK))
 		set_next_buddy(pse);
-	}
 
-	/*
-	 * We can come here with TIF_NEED_RESCHED already set from new task
-	 * wake up path.
-	 *
-	 * Note: this also catches the edge-case of curr being in a throttled
-	 * group (e.g. via set_curr_task), since update_curr() (in the
-	 * enqueue of curr) will have resulted in resched being set.  This
-	 * prevents us from potentially nominating it as a false LAST_BUDDY
-	 * below.
-	 */
-	if (test_tsk_need_resched(curr))
-		return;
+	if (!sched_feat(PREEMPT_SHORT) && test_tsk_need_resched(curr))
+		goto update;
+	if (!sched_feat(WAKEUP_PREEMPTION))
+		goto update;
 
-	/* Idle tasks are by definition preempted by non-idle tasks. */
+	/* Preserve the legacy task-idle shortcut across the hierarchy. */
 	if (unlikely(task_has_idle_policy(curr)) &&
 	    likely(!task_has_idle_policy(p))) {
-		struct sched_entity *ise = se;
+		struct sched_entity *ise = &curr->se;
 
 		for_each_sched_entity(ise)
 			cancel_protect_slice(ise);
 		goto preempt;
 	}
 
-	/*
-	 * Batch and idle tasks do not preempt non-idle tasks (their preemption
-	 * is driven by the tick):
-	 */
-	if (unlikely(p->policy != SCHED_NORMAL) || !sched_feat(WAKEUP_PREEMPTION))
-		return;
-
-	find_matching_se(&se, &pse);
-	WARN_ON_ONCE(!pse);
-
 	cse_is_idle = se_is_idle(se);
 	pse_is_idle = se_is_idle(pse);
-
-	/*
-	 * Preempt an idle group in favor of a non-idle group (and don't preempt
-	 * in the inverse case).
-	 */
 	if (cse_is_idle && !pse_is_idle) {
 		do_preempt_short = true;
 		goto preempt;
 	}
-	if (cse_is_idle != pse_is_idle)
-		return;
+	if (cse_is_idle != pse_is_idle || p->policy != SCHED_NORMAL)
+		goto update;
 
-	cfs_rq = cfs_rq_of(se);
-	update_curr(cfs_rq);
-
-	/*
-	 * XXX pick_eevdf(cfs_rq) != se ?
-	 */
-	/* A shorter eligible request may cancel current's slice protection. */
-	do_preempt_short = sched_feat(PREEMPT_SHORT) && (pse->slice < se->slice);
-
-	if (__pick_eevdf(cfs_rq, !do_preempt_short) == pse)
+	do_preempt_short = sched_feat(PREEMPT_SHORT) && pse->slice < se->slice;
+pick:
+	if (!cfs_rq->nr_queued)
+		goto update;
+	next = pick_next_entity(rq, cfs_rq, !do_preempt_short);
+	if (next == pse)
 		goto preempt;
+	if (!next && cfs_rq->nr_queued)
+		goto pick;
 
-	if (sched_feat(RUN_TO_PARITY) && do_preempt_short)
+	if (do_preempt_short && entity_eligible(cfs_rq, pse))
+		goto preempt;
+update:
+	if (sched_feat(RUN_TO_PARITY))
 		update_protect_slice(cfs_rq, se);
-
 	return;
-
 preempt:
-	if (do_preempt_short)
-		cancel_protect_slice(se);
-
+	cancel_protect_slice(se);
 	resched_curr_lazy(rq);
 }
 
@@ -8750,7 +8720,7 @@ again:
 		if (unlikely(check_cfs_rq_runtime(cfs_rq)))
 			goto again;
 
-		se = pick_next_entity(rq, cfs_rq);
+		se = pick_next_entity(rq, cfs_rq, true);
 		if (!se)
 			goto again;
 		cfs_rq = group_cfs_rq(se);
