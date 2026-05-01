@@ -25,6 +25,7 @@
  */
 #include "sched.h"
 #include <linux/rbtree_augmented.h>
+#include <linux/overflow.h>
 
 #include <trace/events/sched.h>
 #include <trace/hooks/sched.h>
@@ -838,7 +839,7 @@ static void update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
 static int vruntime_eligible(struct cfs_rq *cfs_rq, u64 vruntime)
 {
 	struct sched_entity *curr = cfs_rq->curr;
-	s64 avg = cfs_rq->avg_vruntime;
+	s64 key, avg = cfs_rq->avg_vruntime;
 	long load = cfs_rq->avg_load;
 
 	if (curr && curr->on_rq) {
@@ -848,7 +849,22 @@ static int vruntime_eligible(struct cfs_rq *cfs_rq, u64 vruntime)
 		load += weight;
 	}
 
-	return avg >= (s64)(vruntime - cfs_rq->zero_vruntime) * load;
+	key = (s64)(vruntime - cfs_rq->zero_vruntime);
+#ifdef CONFIG_64BIT
+#ifdef CONFIG_ARCH_SUPPORTS_INT128
+	return avg >= (__int128)key * load;
+#else
+	{
+		s64 rhs;
+
+		if (check_mul_overflow(key, load, &rhs))
+			return key <= 0;
+		return avg >= rhs;
+	}
+#endif
+#else
+	return avg >= key * load;
+#endif
 }
 
 int entity_eligible(struct cfs_rq *cfs_rq, struct sched_entity *se)
