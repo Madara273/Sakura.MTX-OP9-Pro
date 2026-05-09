@@ -2284,9 +2284,8 @@ static int cpuset_can_attach(struct cgroup_taskset *tset)
 	}
 
 	ret = dl_bw_alloc(cpu, cs->sum_migrate_dl_bw);
-	if (ret) {
+	if (ret)
 		goto out_unlock;
-	}
 	cs->dl_bw_cpu = cpu;
 
 out_success:
