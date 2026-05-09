@@ -2325,20 +2325,18 @@ static void set_cpus_allowed_dl(struct task_struct *p,
 				const struct cpumask *new_mask,
 				u32 flags)
 {
-	struct root_domain *src_rd;
 	struct rq *rq;
 
 	BUG_ON(!dl_task(p));
 
 	rq = task_rq(p);
-	src_rd = rq->rd;
 	/*
 	 * Migrating a SCHED_DEADLINE task between exclusive
 	 * cpusets (different root_domains) entails a bandwidth
 	 * update. We already made space for us in the destination
 	 * domain (see cpuset_can_attach()).
 	 */
-	if (!cpumask_intersects(src_rd->span, new_mask)) {
+	if (dl_task_needs_bw_move(p, new_mask)) {
 		struct dl_bw *src_dl_b;
 
 		src_dl_b = dl_bw_of(cpu_of(rq));
@@ -2353,6 +2351,15 @@ static void set_cpus_allowed_dl(struct task_struct *p,
 	}
 
 	set_cpus_allowed_common(p, new_mask, flags);
+}
+
+bool dl_task_needs_bw_move(struct task_struct *p,
+			   const struct cpumask *new_mask)
+{
+	if (!dl_task(p))
+		return false;
+
+	return !cpumask_intersects(task_rq(p)->rd->span, new_mask);
 }
 
 /* Assumes rq->lock is held */
