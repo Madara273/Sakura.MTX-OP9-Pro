@@ -5351,6 +5351,8 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		if (sched_feat(DELAY_DEQUEUE) && delay &&
 		    !entity_eligible(cfs_rq, se)) {
 			update_load_avg(cfs_rq, se, 0);
+			if (entity_is_task(se))
+				util_est_update(&rq_of(cfs_rq)->cfs, task_of(se), true);
 			update_entity_lag(cfs_rq, se);
 			set_delayed(se);
 			return false;
@@ -5366,6 +5368,8 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 	 *     of its group cfs_rq.
 	 */
 	update_load_avg(cfs_rq, se, UPDATE_TG);
+	if (entity_is_task(se) && sleep && !se->sched_delayed)
+		util_est_update(&rq_of(cfs_rq)->cfs, task_of(se), true);
 	se_update_runnable(se);
 
 	update_stats_dequeue(cfs_rq, se, flags);
@@ -6840,10 +6844,8 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	}
 #endif // CONFIG_SCHED_BORE
 	/* Logical sleep already removed a delayed task's estimated util. */
-	if (!p->se.sched_delayed) {
+	if (!p->se.sched_delayed)
 		util_est_dequeue(&rq->cfs, p);
-		util_est_update(&rq->cfs, p, flags & DEQUEUE_SLEEP);
-	}
 	if (dequeue_entities(rq, &p->se, flags) < 0)
 		return false;
 	hrtick_update(rq);
