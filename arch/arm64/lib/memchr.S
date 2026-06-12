@@ -1,75 +1,113 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /*
- * Copyright (C) 2021 Arm Ltd.
+ * Copyright (c) 2014-2026, Arm Limited.
+ *
+ * Adapted from the original at:
+ * https://github.com/ARM-software/optimized-routines/blob/a962f8a384e838e8862e6900137710116fc77e78/string/aarch64/memchr-scalar.S
+ */
+
+/* Assumptions:
+ *
+ * ARMv8-a, AArch64 only
  */
 
 #include <linux/linkage.h>
 #include <asm/assembler.h>
 
-/*
- * Find a character in an area of memory.
- *
- * Parameters:
- *	x0 - buf
- *	x1 - c
- *	x2 - n
- * Returns:
- *	x0 - address of first occurrence of 'c' or 0
- */
-
 #define L(label) .L ## label
+
+#define result		x0
+#define src_in		x0
+#define chr_in		w1
+#define chr_repeated	x1
+#define count_in	x2
+
+#define src		x3
+#define zeroones	x4
+#define	data1		x5
+#define	tmp1		x6
+#define tmp2		x7
+#define found1		x8
+#define src_end		x9
 
 #define REP8_01 0x0101010101010101
 #define REP8_7f 0x7f7f7f7f7f7f7f7f
 
-#define srcin		x0
-#define chrin		w1
-#define cntin		x2
+/* This function implements the hacker's delight algorithm for searching
+   matching values. We find them in words by performing an XOR against the
+   repeated searched char. Then, x being the xor result, we calculate
+   (x - 0x0101010101010101) & ~(x | 0x7f7f7f7f7f7f7f7f). Words with a matching
+   byte will produce a non-zero result. */
 
-#define result		x0
+SYM_FUNC_START_WEAK_PI(memchr)
+	cbz	count_in, L(no_match)
 
-#define wordcnt		x3
-#define rep01		x4
-#define repchr		x5
-#define cur_word	x6
-#define cur_byte	w6
-#define tmp		x7
-#define tmp2		x8
+	/* Replicate the needle byte across the rest of the word.  */
+	and	chr_in, chr_in, 255
+	orr	chr_in, chr_in, chr_in, lsl 8
+	orr	chr_in, chr_in, chr_in, lsl 16
+	orr	chr_repeated, chr_repeated, chr_repeated, lsl 32
+	mov	zeroones, REP8_01
+
+	bic	src, src_in, 7
+	ldr	data1, [src], 8
+#ifdef __AARCH64EB__
+	rev	data1, data1
+#endif
+	/* Skip unused bytes before src_in.  */
+	lsl	tmp1, src_in, 3
+	lsr	tmp2, zeroones, tmp1
+	lsr	data1, data1, tmp1
+
+	eor	data1, data1, chr_repeated
+	sub	tmp1, data1, tmp2
+	orr	tmp2, data1, REP8_7f
+	bic	found1, tmp1, tmp2
+	cbz	found1, L(loop_start)
+
+	/* Calculate the offset and return it if offset < count_in.  */
+	rbit	found1, found1
+	clz	tmp1, found1
+	cmp	count_in, tmp1, lsr 3
+	add	result, src_in, tmp1, lsr 3
+	csel	result, result, xzr, hi
+	ret
 
 	.p2align 4
-	nop
-SYM_FUNC_START_WEAK_PI(memchr)
-	and	chrin, chrin, #0xff
-	lsr	wordcnt, cntin, #3
-	cbz	wordcnt, L(byte_loop)
-	mov	rep01, #REP8_01
-	mul	repchr, x1, rep01
-	and	cntin, cntin, #7
-L(word_loop):
-	ldr	cur_word, [srcin], #8
-	sub	wordcnt, wordcnt, #1
-	eor	cur_word, cur_word, repchr
-	sub	tmp, cur_word, rep01
-	orr	tmp2, cur_word, #REP8_7f
-	bics	tmp, tmp, tmp2
-	b.ne	L(found_word)
-	cbnz	wordcnt, L(word_loop)
-L(byte_loop):
-	cbz	cntin, L(not_found)
-	ldrb	cur_byte, [srcin], #1
-	sub	cntin, cntin, #1
-	cmp	cur_byte, chrin
-	b.ne	L(byte_loop)
-	sub	srcin, srcin, #1
+L(no_match):
+	mov	result, 0
 	ret
-L(found_word):
-CPU_LE(	rev	tmp, tmp)
-	clz	tmp, tmp
-	sub	tmp, tmp, #64
-	add	result, srcin, tmp, asr #3
+
+L(loop_start):
+	/* Deal with count_in being so large that src_end comes before src_in
+	   due to wraparound. When this happens, set src_end to SIZE_MAX so
+	   that we do not reject results based on the address.  */
+	adds	src_end, src_in, count_in
+	csinv	src_end, src_end, xzr, cc
+
+	.p2align 4
+L(loop):
+	cmp	src, src_end
+	b.hs	L(no_match)
+	ldr	data1, [src], 8
+#ifdef __AARCH64EB__
+	rev	data1, data1
+#endif
+	eor	data1, data1, chr_repeated
+	sub	tmp1, data1, zeroones
+	orr	tmp2, data1, REP8_7f
+	bics	xzr, tmp1, tmp2
+	b.eq	L(loop)
+
+	/* Found a match - return the address if it is before src_end.  */
+	bic	found1, tmp1, tmp2
+	sub	src, src, 8
+	rbit	found1, found1
+	clz	tmp1, found1
+	add	result, src, tmp1, lsr 3
+	cmp	src_end, result
+	csel	result, result, xzr, hi
 	ret
-L(not_found):
-	mov	result, #0
-	ret
+
 SYM_FUNC_END_PI(memchr)
 EXPORT_SYMBOL_NOKASAN(memchr)
