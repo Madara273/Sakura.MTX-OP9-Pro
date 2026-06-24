@@ -778,12 +778,35 @@ u64 avg_vruntime(struct cfs_rq *cfs_rq)
 		/* Left bias keeps the zero-lag point eligible. */
 		if (runtime < 0)
 			runtime -= weight - 1;
-		delta = div_s64(runtime, weight);
+		delta = div64_long(runtime, weight);
 	} else if (curr) {
 		delta = curr->vruntime - cfs_rq->zero_vruntime;
 	}
 	update_zero_vruntime(cfs_rq, delta);
 	return cfs_rq->zero_vruntime;
+}
+
+/* First virtual instant at which current is no longer eligible. */
+static u64 ineligible_vruntime(struct cfs_rq *cfs_rq)
+{
+	long weight = cfs_rq->avg_load;
+	s64 delta = 0;
+
+	if (weight) {
+		s64 runtime = cfs_rq->avg_vruntime;
+
+		/*
+		 * Do not add @curr to obtain the effective '- w_j' terms.
+		 */
+
+		/* sign flips effective floor / ceiling */
+		if (runtime < 0)
+			runtime -= (weight - 1);
+
+		delta = div64_long(runtime, weight);
+	}
+
+	return cfs_rq->zero_vruntime + delta + 1;
 }
 
 static inline u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq);
@@ -1031,18 +1054,32 @@ static inline void set_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity 
 		slice = cfs_rq_min_slice(cfs_rq);
 
 	slice = min(slice, se->slice);
-	if (slice != se->slice)
+
+	/* If there are shorter slices than se's one */
+	if (slice != se->slice) {
 		vprot = min_vruntime(vprot, se->vruntime + calc_delta_fair(slice, se));
+		if (sched_feat(PREEMPT_SHORT))
+			vprot = min_vruntime(vprot, ineligible_vruntime(cfs_rq));
+	}
 
 	se->vprot = vprot;
 }
 
 static inline void update_protect_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	u64 slice = cfs_rq_min_slice(cfs_rq);
 	u64 vruntime = min_vruntime(se->vruntime, avg_vruntime(cfs_rq));
+	u64 slice = normalized_sysctl_sched_base_slice;
+	u64 vprot;
 
-	se->vprot = min_vruntime(se->vprot, vruntime + calc_delta_fair(slice, se));
+	if (sched_feat(RUN_TO_PARITY))
+		slice = cfs_rq_min_slice(cfs_rq);
+
+	vprot = min_vruntime(se->vprot, vruntime + calc_delta_fair(slice, se));
+
+	if (sched_feat(PREEMPT_SHORT) && slice != se->slice)
+		vprot = min_vruntime(vprot, ineligible_vruntime(cfs_rq));
+
+	se->vprot = vprot;
 }
 
 static inline bool protect_slice(struct sched_entity *se)
@@ -5094,7 +5131,7 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		if (WARN_ON_ONCE(!load))
 			lag *= weight;
 		else
-			lag += div_s64(lag * weight, load);
+			lag += div64_long(lag * weight, load);
 		if (weight > load)
 			update_zero = true;
 
@@ -5389,7 +5426,7 @@ pick_next_entity(struct rq *rq, struct cfs_rq *cfs_rq, bool protect)
 	/*
 	 * Picking the ->next buddy will affect latency but not fairness.
 	 */
-	if (sched_feat(PICK_BUDDY) &&
+	if (sched_feat(PICK_BUDDY) && protect &&
 	    cfs_rq->next && entity_eligible(cfs_rq, cfs_rq->next)) {
 		/* ->next will never be delayed */
 		SCHED_WARN_ON(cfs_rq->next->sched_delayed);
@@ -8633,6 +8670,19 @@ static int se_is_idle(struct sched_entity *se)
 	return 0;
 }
 
+static bool set_short_buddy(struct cfs_rq *cfs_rq, struct sched_entity *se)
+{
+	if (cfs_rq->next) {
+		if (cfs_rq->next->slice < se->slice)
+			return false;
+		if (cfs_rq->next->slice == se->slice &&
+		    entity_before(cfs_rq->next, se))
+			return false;
+	}
+	set_next_buddy(se);
+	return true;
+}
+
 static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_flags)
 {
 	struct task_struct *curr = rq->curr;
@@ -8700,6 +8750,8 @@ update:
 	return;
 preempt:
 	cancel_protect_slice(se);
+	if (do_preempt_short)
+		set_short_buddy(cfs_rq, pse);
 	resched_curr_lazy(rq);
 }
 
