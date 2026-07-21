@@ -9414,6 +9414,12 @@ static bool update_sd_pick_busiest(struct lb_env *env,
 	     !group_has_capacity(env, &sds->local_stat)))
 		return false;
 
+	/* Check capacity before a higher group type selects the candidate. */
+	if ((env->sd->flags & SD_ASYM_CPUCAPACITY) &&
+	    sgs->sum_nr_running <= sgs->group_weight &&
+	    capacity_greater(sg->sgc->min_capacity, capacity_of(env->dst_cpu)))
+		return false;
+
 	if (sgs->group_type > busiest->group_type)
 		return true;
 
@@ -9439,16 +9445,6 @@ static bool update_sd_pick_busiest(struct lb_env *env,
 
 	if (!(env->sd->flags & SD_ASYM_CPUCAPACITY))
 		goto asym_packing;
-
-	/*
-	 * Candidate sg has no more than one task per CPU and
-	 * has higher per-CPU capacity. Migrating tasks to less
-	 * capable CPUs may harm throughput. Maximize throughput,
-	 * power/energy consequences are not considered.
-	 */
-	if (sgs->sum_nr_running <= sgs->group_weight &&
-	    capacity_greater(sg->sgc->min_capacity, capacity_of(env->dst_cpu)))
-		return false;
 
 	/*
 	 * If we have more than one misfit sg go with the biggest misfit.
