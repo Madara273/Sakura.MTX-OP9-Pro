@@ -231,7 +231,7 @@ check_transfer()
 		fi
 		bytes="--bytes=${bytes}"
 	fi
-	cmp -l "$in" "$out" ${bytes} | while read -r i a b; do
+	while read -r i a b; do
 		local sum=$((0${a} + 0${b}))
 		if [ $check_invert -eq 0 ] || [ $sum -ne $((0xff)) ]; then
 			echo "[ FAIL ] $what does not match (in, out):"
@@ -243,7 +243,7 @@ check_transfer()
 		else
 			echo "$what has inverted byte at ${i}"
 		fi
-	done
+	done < <(cmp -l "$in" "$out" ${bytes})
 
 	return 0
 }
