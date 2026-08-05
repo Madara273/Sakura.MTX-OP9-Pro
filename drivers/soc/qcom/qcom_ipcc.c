@@ -205,7 +205,7 @@ static struct mbox_chan *qcom_ipcc_mbox_xlate(struct mbox_controller *mbox,
 	struct ipcc_protocol_data *proto_data;
 	struct ipcc_mbox_chan *ipcc_mbox_chan;
 	struct device *dev;
-	int chan_id;
+	int chan_id, free_chan = -1;
 
 	proto_data = container_of(mbox, struct ipcc_protocol_data, mbox);
 	if (WARN_ON(!proto_data))
@@ -219,15 +219,19 @@ static struct mbox_chan *qcom_ipcc_mbox_xlate(struct mbox_controller *mbox,
 	for (chan_id = 0; chan_id < mbox->num_chans; chan_id++) {
 		ipcc_mbox_chan = proto_data->chans[chan_id].con_priv;
 
-		if (!ipcc_mbox_chan)
-			break;
-		else if (ipcc_mbox_chan->client_id == ph->args[0] &&
-				ipcc_mbox_chan->signal_id == ph->args[1])
+		if (!ipcc_mbox_chan) {
+			if (free_chan < 0)
+				free_chan = chan_id;
+		} else if (ipcc_mbox_chan->client_id == ph->args[0] &&
+			   ipcc_mbox_chan->signal_id == ph->args[1]) {
 			return ERR_PTR(-EBUSY);
+		}
 	}
 
-	if (chan_id >= mbox->num_chans)
+	if (free_chan < 0)
 		return ERR_PTR(-EBUSY);
+
+	chan_id = free_chan;
 
 	ipcc_mbox_chan = devm_kzalloc(dev, sizeof(*ipcc_mbox_chan), GFP_KERNEL);
 	if (!ipcc_mbox_chan)
