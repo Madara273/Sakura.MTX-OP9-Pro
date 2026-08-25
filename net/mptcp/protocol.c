@@ -3281,6 +3281,11 @@ void mptcp_destroy_common(struct mptcp_sock *msk)
 	sk->sk_forward_alloc += msk->rmem_fwd_alloc;
 	msk->rmem_fwd_alloc = 0;
 	mptcp_token_destroy(msk);
+
+	spin_lock_bh(&msk->pm.lock);
+	msk->pm.status |= BIT(MPTCP_PM_DESTROYING);
+	spin_unlock_bh(&msk->pm.lock);
+
 	mptcp_pm_free_anno_list(msk);
 	mptcp_free_local_addr_list(msk);
 }
