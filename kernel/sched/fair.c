@@ -5055,10 +5055,11 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 			load += scale_load_down(curr->load.weight);
 
 		weight = scale_load_down(se->load.weight);
-		lag *= load + weight;
+		/* Avoid forming (load + weight) * lag before division. */
 		if (WARN_ON_ONCE(!load))
-			load = 1;
-		lag = div_s64(lag, load);
+			lag *= weight;
+		else
+			lag += div_s64(lag * weight, load);
 		if (weight > load)
 			update_zero = true;
 
