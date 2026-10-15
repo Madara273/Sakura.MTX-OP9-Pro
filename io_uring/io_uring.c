@@ -1827,11 +1827,32 @@ static bool io_cqring_event_overflow(struct io_ring_ctx *ctx, u64 user_data,
 	return true;
 }
 
+static inline ssize_t io_fixup_restart_res(ssize_t ret)
+{
+	switch (ret) {
+	case -ERESTARTSYS:
+	case -ERESTARTNOINTR:
+	case -ERESTARTNOHAND:
+	case -ERESTART_RESTARTBLOCK:
+		/*
+		 * We can't just restart the syscall, since previously
+		 * submitted sqes may already be in progress. Just fail
+		 * this IO with EINTR.
+		 */
+		return -EINTR;
+	default:
+		return ret;
+	}
+}
+
 static inline bool __io_fill_cqe(struct io_ring_ctx *ctx, u64 user_data,
 				 s32 res, u32 cflags)
 {
 	struct io_uring_cqe *cqe;
 
+	/* Some opcode handlers complete requests without returning an error. */
+	if (unlikely(res <= -ERESTARTSYS))
+		res = io_fixup_restart_res(res);
 	trace_io_uring_complete(ctx, user_data, res, cflags);
 
 	/*
@@ -2533,6 +2554,9 @@ static void io_iopoll_complete(struct io_ring_ctx *ctx, unsigned int *nr_events,
 		cflags = io_put_rw_kbuf(req);
 		(*nr_events)++;
 
+		/* IOPOLL completions bypass __io_fill_cqe(). */
+		if (unlikely((s32)req->result <= -ERESTARTSYS))
+			req->result = io_fixup_restart_res((s32)req->result);
 		cqe = io_get_cqe(ctx);
 		if (cqe) {
 			WRITE_ONCE(cqe->user_data, req->user_data);
@@ -3049,23 +3073,8 @@ static int io_prep_rw(struct io_kiocb *req, const struct io_uring_sqe *sqe,
 
 static inline void io_rw_done(struct kiocb *kiocb, ssize_t ret)
 {
-	switch (ret) {
-	case -EIOCBQUEUED:
-		break;
-	case -ERESTARTSYS:
-	case -ERESTARTNOINTR:
-	case -ERESTARTNOHAND:
-	case -ERESTART_RESTARTBLOCK:
-		/*
-		 * We can't just restart the syscall, since previously
-		 * submitted sqes may already be in progress. Just fail this
-		 * IO with EINTR.
-		 */
-		ret = -EINTR;
-		fallthrough;
-	default:
-		kiocb->ki_complete(kiocb, ret, 0);
-	}
+	if (ret != -EIOCBQUEUED)
+		kiocb->ki_complete(kiocb, io_fixup_restart_res(ret), 0);
 }
 
 static inline loff_t *io_kiocb_update_pos(struct io_kiocb *req)
