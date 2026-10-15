@@ -197,6 +197,8 @@ struct io_rings {
 enum io_uring_cmd_flags {
 	IO_URING_F_NONBLOCK		= 1,
 	IO_URING_F_COMPLETE_DEFER	= 2,
+	/* executed by io-wq */
+	IO_URING_F_IOWQ			= 4,
 };
 
 struct io_mapped_ubuf {
@@ -6342,6 +6344,18 @@ static int io_timeout_prep(struct io_kiocb *req, const struct io_uring_sqe *sqe,
 	return 0;
 }
 
+/*
+ * Called under the lock used to find parked requests for cancellation. If
+ * the search ran before the request was parked, it has already flagged the
+ * running io-wq work. Timeouts use ->timeout_lock for this handshake.
+ */
+static inline bool __io_wq_cancel_seen(struct io_kiocb *req,
+				       unsigned int issue_flags)
+{
+	return (issue_flags & IO_URING_F_IOWQ) &&
+	       (req->work.flags & IO_WQ_WORK_CANCEL);
+}
+
 static int io_timeout(struct io_kiocb *req, unsigned int issue_flags)
 {
 	struct io_ring_ctx *ctx = req->ctx;
@@ -6350,6 +6364,12 @@ static int io_timeout(struct io_kiocb *req, unsigned int issue_flags)
 	u32 tail, off = req->timeout.off;
 
 	spin_lock_irq(&ctx->timeout_lock);
+
+	if (__io_wq_cancel_seen(req, issue_flags)) {
+		spin_unlock_irq(&ctx->timeout_lock);
+		io_req_task_queue_fail(req, -ECANCELED);
+		return 0;
+	}
 
 	/*
 	 * sqe->off holds how many events that need to occur for this
@@ -6956,7 +6976,7 @@ static void io_wq_submit_work(struct io_wq_work *work)
 
 	if (!ret) {
 		do {
-			ret = io_issue_sqe(req, 0);
+			ret = io_issue_sqe(req, IO_URING_F_IOWQ);
 			/*
 			 * We can get EAGAIN for polled IO even though we're
 			 * forcing a sync submission from here, since we can't
