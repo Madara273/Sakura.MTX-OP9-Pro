@@ -913,6 +913,7 @@ struct task_struct {
 #endif
 
 	unsigned int			policy;
+	unsigned int			iowait_cpu;
 	int				nr_cpus_allowed;
 	const cpumask_t			*cpus_ptr;
 	cpumask_t			cpus_mask;
@@ -979,6 +980,7 @@ struct task_struct {
 	/* Scheduler bits, serialized by scheduler locks: */
 	unsigned			sched_reset_on_fork:1;
 	unsigned			sched_contributes_to_load:1;
+	unsigned			sched_is_blocked:1;
 	unsigned			sched_migrated:1;
 #ifdef CONFIG_PSI
 	unsigned			sched_psi_wake_requeue:1;
