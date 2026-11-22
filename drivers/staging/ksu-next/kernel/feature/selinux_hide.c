@@ -533,10 +533,12 @@ static int ksu_selinux_hide_enable()
     }
     hook_selinux_status_open();
 
+#ifdef CONFIG_AUDIT
     security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
     if (!security_dump_masked_av_fn) {
         pr_warn("security_dump_masked_av not found!\n");
     }
+#endif
     context_struct_compute_av_fn = find_kernel_symbol_exact("context_struct_compute_av");
     if (!context_struct_compute_av_fn) {
         pr_warn("context_struct_compute_av not found!\n");
