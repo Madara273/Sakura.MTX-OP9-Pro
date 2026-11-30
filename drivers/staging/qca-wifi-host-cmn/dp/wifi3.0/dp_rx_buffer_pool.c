@@ -509,18 +509,20 @@ dp_rx_page_pool_nbuf_alloc_and_map(struct dp_soc *soc,
 		return QDF_STATUS_E_FAILURE;
 	}
 
+	qdf_spin_lock_bh(&rx_pp->pp_lock);
+	if (!rx_pp->page_pool_init) {
+		ret = QDF_STATUS_E_FAILURE;
+		goto out_fail;
+	}
+
 	if (qdf_atomic_read(&rx_pp->update_in_progress)) {
 		pp_params = dp_rx_get_base_pp(rx_pp);
 		if (!pp_params) {
-			rx_pp->alloc_fail++;
-			return QDF_STATUS_E_FAILURE;
+			ret = QDF_STATUS_E_FAILURE;
+			goto out_fail;
 		}
-
-		qdf_spin_lock_bh(&rx_pp->pp_lock);
 		goto nbuf_alloc;
 	}
-
-	qdf_spin_lock_bh(&rx_pp->pp_lock);
 
 	pp_params = &rx_pp->main_pool[rx_pp->active_pp_idx];
 	if (pp_params->pp && !qdf_page_pool_empty(pp_params->pp))
@@ -642,6 +644,8 @@ static void dp_rx_page_pool_inactive_work(void *arg)
 	qdf_list_create(&destroy_list, 0);
 
 	qdf_spin_lock_bh(&rx_pp->pp_lock);
+	if (!rx_pp->page_pool_init)
+		goto unlock;
 	qdf_list_for_each_del(&rx_pp->inactive_list, curr, next, node) {
 		if (!curr->pp)
 			continue;
@@ -652,11 +656,12 @@ static void dp_rx_page_pool_inactive_work(void *arg)
 		qdf_list_remove_node(&rx_pp->inactive_list, &curr->node);
 		qdf_list_insert_back(&destroy_list, &curr->node);
 	}
-	qdf_spin_unlock_bh(&rx_pp->pp_lock);
-
 	if (rx_pp->page_pool_init && !qdf_list_empty(&rx_pp->inactive_list))
 		qdf_delayed_work_start(&rx_pp->pool_inactivity_work,
 				       DP_RX_PP_INACTIVE_WORK_DELAY_MS);
+
+unlock:
+	qdf_spin_unlock_bh(&rx_pp->pp_lock);
 
 	qdf_list_for_each_del(&destroy_list, curr, next, node) {
 		dp_rx_pp_destroy(soc, curr);
@@ -762,8 +767,10 @@ void dp_rx_page_pool_deinit(struct dp_soc *soc, uint32_t pool_id)
 	if (!rx_pp->page_pool_init)
 		return;
 
+	qdf_spin_lock_bh(&rx_pp->pp_lock);
 	rx_pp->active_pp_idx = 0;
 	rx_pp->page_pool_init = false;
+	qdf_spin_unlock_bh(&rx_pp->pp_lock);
 
 	dp_rx_pp_ipa_ref_cntrs_deinit(soc, rx_pp);
 	qdf_delayed_work_destroy(&rx_pp->pool_inactivity_work);
@@ -1130,13 +1137,7 @@ dp_rx_page_pool_upsize(struct dp_soc *soc, struct dp_rx_page_pool *rx_pp,
 	return QDF_STATUS_SUCCESS;
 
 out_pp_fail:
-	while (i > 1) {
-		pp_params = &rx_pp->main_pool[--i];
-		if (!pp_params->pp)
-			continue;
-		dp_rx_pp_destroy(soc, pp_params);
-		pp_params->pp = NULL;
-	}
+	/* Published and reattached pools may still have RX borrowers. */
 	return QDF_STATUS_E_FAILURE;
 }
 
@@ -1145,10 +1146,10 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 {
 	struct dp_rx_page_pool *rx_pp = &soc->rx_pp[pool_id];
 	struct dp_rx_pp_params *pp_params;
-	struct dp_rx_pp_params *inactive_pp;
-	struct dp_rx_pp_params *curr, *next;
+	struct dp_rx_pp_params *inactive_pp[DP_PAGE_POOL_MAX] = {0};
+	struct dp_rx_pp_params retired[DP_PAGE_POOL_MAX];
+	int retired_count = 0;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
-	qdf_list_t destroy_list;
 	int i;
 
 	if (!wlan_cfg_get_dp_rx_buffer_recycle(soc->wlan_cfg_ctx))
@@ -1169,9 +1170,24 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 		goto resize_done;
 	}
 
-	qdf_list_create(&destroy_list, 0);
-
 	qdf_spin_lock_bh(&rx_pp->pp_lock);
+	/* Reserve inactive-list nodes before detaching any pool. On allocation
+	 * failure, leave the current capacity and every RX mapping unchanged.
+	 */
+	for (i = 1; i < DP_PAGE_POOL_MAX; i++) {
+		pp_params = &rx_pp->main_pool[i];
+		if (!pp_params->pp || qdf_page_pool_full_bh(pp_params->pp))
+			continue;
+
+		inactive_pp[i] = qdf_mem_malloc(sizeof(*inactive_pp[i]));
+		if (!inactive_pp[i]) {
+			dp_info("Failed to alloc inactive pp node for %pK",
+				pp_params);
+			status = QDF_STATUS_E_NOMEM;
+			goto resize_unlock;
+		}
+	}
+
 	/* Base page pool at 0th index is always present,
 	 * so destroy page pools from 1st index.
 	 */
@@ -1184,22 +1200,18 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 		/* Immediately destroy the page pool if there
 		 * are no inflight pages.
 		 */
-		if (qdf_page_pool_full_bh(pp_params->pp)) {
-			qdf_list_insert_back(&destroy_list, &pp_params->node);
+		if (!inactive_pp[i]) {
+			qdf_mem_copy(&retired[retired_count++], pp_params,
+				     sizeof(*pp_params));
+			qdf_mem_set(pp_params, sizeof(*pp_params), 0);
 			continue;
 		}
 
-		inactive_pp = qdf_mem_malloc(sizeof(*inactive_pp));
-		if (!inactive_pp) {
-			dp_info("Failed to alloc inactive pp node for %pK",
-				pp_params);
-			qdf_list_insert_back(&destroy_list, &pp_params->node);
-			continue;
-		}
-
-		qdf_mem_copy(inactive_pp, pp_params, sizeof(*pp_params));
+		qdf_mem_copy(inactive_pp[i], pp_params, sizeof(*pp_params));
 		qdf_mem_set(pp_params, sizeof(*pp_params), 0);
-		qdf_list_insert_back(&rx_pp->inactive_list, &inactive_pp->node);
+		qdf_list_insert_back(&rx_pp->inactive_list,
+				     &inactive_pp[i]->node);
+		inactive_pp[i] = NULL;
 	}
 
 	if (!qdf_list_empty(&rx_pp->inactive_list))
@@ -1207,13 +1219,14 @@ QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
 				       DP_RX_PP_INACTIVE_WORK_DELAY_MS);
 
 	rx_pp->active_pp_idx = 0;
+resize_unlock:
 	qdf_spin_unlock_bh(&rx_pp->pp_lock);
 
-	qdf_list_for_each_del(&destroy_list, curr, next, node) {
-		dp_rx_pp_destroy(soc, curr);
-		qdf_list_remove_node(&destroy_list, &curr->node);
-		qdf_mem_set(pp_params, sizeof(*pp_params), 0);
-	}
+	for (i = 1; i < DP_PAGE_POOL_MAX; i++)
+		qdf_mem_free(inactive_pp[i]);
+
+	for (i = 0; i < retired_count; i++)
+		dp_rx_pp_destroy(soc, &retired[i]);
 
 resize_done:
 	if (QDF_IS_STATUS_SUCCESS(status))

@@ -32,8 +32,10 @@
 #include "wlan_hdd_p2p.h"
 #include "sap_api.h"
 #include "wlan_hdd_main.h"
+#include "wlan_mlme_sta_mon.h"
 #include "qdf_trace.h"
 #include <linux/netdevice.h>
+#include <linux/rtnetlink.h>
 #include <linux/skbuff.h>
 #include <linux/etherdevice.h>
 #include <net/ieee80211_radiotap.h>
@@ -202,9 +204,11 @@ static int __wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 	}
 	psoc = hdd_ctx->psoc;
 
+	wlan_mlme_sta_mon_invalidate(psoc, WLAN_INVALID_VDEV_ID);
 	wlan_hdd_lpc_handle_concurrency(hdd_ctx, false);
 	if (policy_mgr_is_sta_mon_concurrency(psoc) &&
-	    !hdd_lpc_is_work_scheduled(hdd_ctx)) {
+	    !hdd_lpc_is_work_scheduled(hdd_ctx) &&
+	    !wlan_mlme_sta_mon_can_connect(psoc)) {
 		return -EINVAL;
 	} else if (policy_mgr_mode_specific_connection_count(hdd_ctx->psoc,
 							     PM_PASSTHRU_MODE,
@@ -259,14 +263,21 @@ int wlan_hdd_cfg80211_remain_on_channel(struct wiphy *wiphy,
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
 
 	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
 	if (errno)
 		return errno;
 
+	if (!wlan_mlme_sta_mon_admission_begin(hdd_ctx->psoc)) {
+		errno = -EBUSY;
+		goto out;
+	}
 	errno = __wlan_hdd_cfg80211_remain_on_channel(wiphy, wdev, chan,
 						      duration, cookie);
+	wlan_mlme_sta_mon_admission_end(hdd_ctx->psoc);
 
+out:
 	osif_vdev_sync_op_stop(vdev_sync);
 
 	return errno;
@@ -508,11 +519,26 @@ int wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(wdev->netdev);
 	int link_id = -1;
 	errno = osif_vdev_sync_op_start(wdev->netdev, &vdev_sync);
 	if (errno)
 		return errno;
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+	if (!wlan_mlme_sta_mon_mgmt_admission_begin(hdd_ctx->psoc,
+			adapter->deflink->vdev_id,
+			params->chan ? params->chan->center_freq : 0,
+			params->offchan)) {
+#else
+	if (!wlan_mlme_sta_mon_mgmt_admission_begin(hdd_ctx->psoc,
+			adapter->deflink->vdev_id, chan ? chan->center_freq : 0,
+			offchan)) {
+#endif
+		errno = -EBUSY;
+		goto out;
+	}
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || \
 	(defined(WLAN_FEATURE_MULTI_LINK_SAP))
 	link_id = hdd_nb_get_link_id_from_params((void *)params, NB_MGMT_TX);
@@ -531,6 +557,8 @@ int wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 				   dont_wait_for_ack, cookie, link_id);
 #endif /* LINUX_VERSION_CODE */
 
+	wlan_mlme_sta_mon_admission_end(hdd_ctx->psoc);
+out:
 	osif_vdev_sync_op_stop(vdev_sync);
 
 	return errno;
@@ -845,6 +873,21 @@ bool hdd_allow_new_intf(struct hdd_context *hdd_ctx,
 	return num_active_adapter < QDF_MAX_NO_OF_SAP_MODE;
 }
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+static void hdd_monitor_set_wext_compat(struct wiphy *wiphy, bool enable)
+{
+	if (enable)
+		wiphy->flags &= ~WIPHY_FLAG_SUPPORTS_MLO;
+	else
+		wiphy->flags |= WIPHY_FLAG_SUPPORTS_MLO;
+}
+#else
+static inline void
+hdd_monitor_set_wext_compat(struct wiphy *wiphy, bool enable)
+{
+}
+#endif
+
 /**
  * __wlan_hdd_add_virtual_intf() - Add virtual interface
  * @wiphy: wiphy pointer
@@ -875,6 +918,9 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 	uint8_t *device_address = NULL;
 
 	hdd_enter();
+	/* Internal provenance can only be set after real-owner admission. */
+	if (flags)
+		*flags &= ~QDF_MONITOR_FLAG_STA_COEX;
 
 	if (hdd_get_conparam() == QDF_GLOBAL_FTM_MODE) {
 		hdd_err("Command not allowed in FTM mode");
@@ -893,6 +939,13 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 	status = hdd_nl_to_qdf_iface_type(type, &mode);
 	if (QDF_IS_STATUS_ERROR(status))
 		return ERR_PTR(qdf_status_to_os_return(status));
+
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	/* Treat an unflagged iw/airmon-ng monitor VIF as full RX capture. */
+	if (mode == QDF_MONITOR_MODE &&
+	    !(*flags & QDF_MONITOR_FLAG_OTHER_BSS))
+		*flags |= QDF_MONITOR_FLAG_OTHER_BSS;
+#endif
 
 	if (mode == QDF_MONITOR_MODE &&
 	    !(QDF_MONITOR_FLAG_OTHER_BSS & *flags) &&
@@ -930,7 +983,9 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 	create_params.is_add_virtual_iface = 1;
 
 	adapter = hdd_get_adapter(hdd_ctx, QDF_STA_MODE);
-	if (adapter && !wlan_hdd_validate_vdev_id(adapter->deflink->vdev_id)) {
+	if (adapter && !wlan_hdd_validate_vdev_id(adapter->deflink->vdev_id) &&
+	    !(type == NL80211_IFTYPE_MONITOR &&
+	      hdd_monitor_coexist_enabled())) {
 		vdev = hdd_objmgr_get_vdev_by_user(adapter->deflink,
 						   WLAN_OSIF_P2P_ID);
 		if (vdev) {
@@ -957,10 +1012,12 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 		 * interface flag STA+MON concurrency is not supported
 		 * reject the request.
 		 **/
-		if ((ucfg_dp_is_local_pkt_capture_enabled(hdd_ctx->psoc) &&
+		if (
+		    (ucfg_dp_is_local_pkt_capture_enabled(hdd_ctx->psoc) &&
 		     !is_rx_mon) ||
 		    (ucfg_mlme_is_sta_mon_conc_supported(hdd_ctx->psoc) &&
 		     is_rx_mon) ||
+		    (hdd_monitor_coexist_enabled() && is_rx_mon) ||
 		    ucfg_pkt_capture_get_mode(hdd_ctx->psoc) !=
 						PACKET_CAPTURE_MODE_DISABLE) {
 			ret = wlan_hdd_add_monitor_check(hdd_ctx,
@@ -968,11 +1025,15 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 							 name_assign_type,
 							 is_rx_mon);
 			if (ret)
-				return ERR_PTR(-EINVAL);
+				return ERR_PTR(ret);
+			if (adapter && adapter->sta_mon_coexist)
+				*flags |= QDF_MONITOR_FLAG_STA_COEX;
 
 			ucfg_dp_set_mon_conf_flags(hdd_ctx->psoc, *flags);
 
 			if (adapter) {
+				if (!adapter->sta_mon_coexist)
+					hdd_monitor_set_wext_compat(wiphy, true);
 				hdd_exit();
 				return adapter->dev->ieee80211_ptr;
 			}
@@ -1039,6 +1100,9 @@ struct wireless_dev *__wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 		hdd_objmgr_put_vdev_by_user(vdev, WLAN_DP_ID);
 	}
 
+	if (mode == QDF_MONITOR_MODE)
+		hdd_monitor_set_wext_compat(wiphy, true);
+
 	hdd_exit();
 
 	return adapter->dev->ieee80211_ptr;
@@ -1061,14 +1125,34 @@ _wlan_hdd_add_virtual_intf(struct wiphy *wiphy,
 {
 	struct wireless_dev *wdev;
 	struct osif_vdev_sync *vdev_sync;
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
 	int errno;
 
 	errno = osif_vdev_sync_create_and_trans(wiphy_dev(wiphy), &vdev_sync);
 	if (errno)
 		return ERR_PTR(errno);
 
+	/* Airmon-ng can let the psoc idle after downing its station.  Restore
+	 * component state before monitor admission queries, and before taking
+	 * the controller admission reference across possible reinitialization.
+	 */
+	if (type == NL80211_IFTYPE_MONITOR && hdd_monitor_coexist_enabled()) {
+		errno = wlan_hdd_validate_context(hdd_ctx);
+		if (!errno)
+			errno = hdd_trigger_psoc_idle_restart(hdd_ctx);
+		if (errno) {
+			wdev = ERR_PTR(errno);
+			goto destroy_sync;
+		}
+	}
+
+	if (!wlan_mlme_sta_mon_admission_begin(hdd_ctx->psoc)) {
+		wdev = ERR_PTR(-EBUSY);
+		goto destroy_sync;
+	}
 	wdev = __wlan_hdd_add_virtual_intf(wiphy, name, name_assign_type,
 					   type, flags, params);
+	wlan_mlme_sta_mon_admission_end(hdd_ctx->psoc);
 
 	if (IS_ERR_OR_NULL(wdev))
 		goto destroy_sync;
@@ -1167,11 +1251,124 @@ void hdd_clean_up_interface(struct hdd_context *hdd_ctx,
 	hdd_close_adapter(hdd_ctx, adapter, true);
 }
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+static void hdd_monitor_restore_work_handler(void *arg)
+{
+	struct hdd_context *hdd_ctx = arg;
+	struct hdd_adapter *adapter;
+	int ret = 0;
+
+	rtnl_lock();
+	if (!hdd_ctx->monitor_restore_pending)
+		goto unlock;
+
+	adapter = hdd_get_adapter_by_iface_name(
+					hdd_ctx, hdd_ctx->monitor_restore_iface);
+	if (!adapter || adapter->delete_in_progress) {
+		hdd_err("Unable to restore preserved station %s",
+			hdd_ctx->monitor_restore_iface);
+		goto clear;
+	}
+
+	if (!(adapter->dev->flags & IFF_UP))
+		ret = dev_open(adapter->dev, NULL);
+
+	if (ret)
+		hdd_err("Failed to reopen preserved station %s: %d",
+			adapter->dev->name, ret);
+	else
+		hdd_info("Restored station interface %s after monitor teardown",
+			 adapter->dev->name);
+
+clear:
+	hdd_ctx->monitor_restore_pending = false;
+	hdd_ctx->monitor_restore_iface[0] = '\0';
+unlock:
+	rtnl_unlock();
+}
+
+QDF_STATUS hdd_monitor_restore_work_init(struct hdd_context *hdd_ctx)
+{
+	QDF_STATUS status;
+
+	status = qdf_create_work(0, &hdd_ctx->monitor_restore_work,
+				 hdd_monitor_restore_work_handler, hdd_ctx);
+	if (QDF_IS_STATUS_SUCCESS(status))
+		hdd_ctx->monitor_restore_work_status = HDD_WORK_INITIALIZED;
+
+	return status;
+}
+
+void hdd_monitor_restore_work_deinit(struct hdd_context *hdd_ctx)
+{
+	if (hdd_ctx->monitor_restore_work_status != HDD_WORK_INITIALIZED)
+		return;
+
+	qdf_cancel_work(&hdd_ctx->monitor_restore_work);
+	qdf_flush_work(&hdd_ctx->monitor_restore_work);
+	hdd_ctx->monitor_restore_work_status = HDD_WORK_UNINITIALIZED;
+	hdd_ctx->monitor_restore_pending = false;
+	hdd_ctx->monitor_restore_iface[0] = '\0';
+}
+
+static bool hdd_preserve_station_for_monitor(struct hdd_context *hdd_ctx,
+					     struct hdd_adapter *adapter)
+{
+	struct hdd_adapter *monitor;
+
+	if (adapter->device_mode != QDF_STA_MODE)
+		return false;
+
+	monitor = hdd_get_adapter(hdd_ctx, QDF_MONITOR_MODE);
+	if (!monitor || monitor->delete_in_progress)
+		return false;
+	/* An AP lease requires explicit admission; STA-only keeps airmon restore. */
+	if (hdd_sta_ap_monitor_coexist_enabled() && monitor->sta_mon_coexist &&
+	    wlan_mlme_sta_mon_ap_is_owner(hdd_ctx->psoc, WLAN_INVALID_VDEV_ID))
+		return false;
+
+	if (hdd_ctx->monitor_restore_pending &&
+	    qdf_str_cmp(hdd_ctx->monitor_restore_iface, adapter->dev->name))
+		return false;
+
+	strscpy(hdd_ctx->monitor_restore_iface, adapter->dev->name,
+		IFNAMSIZ);
+	hdd_ctx->monitor_restore_pending = true;
+	hdd_info("Preserving station interface %s during monitor session",
+		 adapter->dev->name);
+
+	return true;
+}
+
+static void hdd_queue_monitor_station_restore(struct hdd_context *hdd_ctx)
+{
+	if (!hdd_ctx->monitor_restore_pending || !hdd_ctx->adapter_ops_wq ||
+	    hdd_ctx->monitor_restore_work_status != HDD_WORK_INITIALIZED)
+		return;
+
+	qdf_queue_work(0, hdd_ctx->adapter_ops_wq,
+		       &hdd_ctx->monitor_restore_work);
+}
+#else
+static inline bool
+hdd_preserve_station_for_monitor(struct hdd_context *hdd_ctx,
+				 struct hdd_adapter *adapter)
+{
+	return false;
+}
+
+static inline void
+hdd_queue_monitor_station_restore(struct hdd_context *hdd_ctx)
+{
+}
+#endif
+
 int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
 	struct net_device *dev = wdev->netdev;
 	struct hdd_context *hdd_ctx = (struct hdd_context *) wiphy_priv(wiphy);
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	bool is_monitor = wlan_hdd_is_session_type_monitor(adapter->device_mode);
 	int errno;
 
 	hdd_enter();
@@ -1203,10 +1400,15 @@ int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 	if (errno)
 		return errno;
 
-	if (wlan_hdd_is_session_type_monitor(adapter->device_mode))
-		ucfg_dp_set_mon_conf_flags(hdd_ctx->psoc, 0);
+	if (adapter->sta_mon_coexist) {
+		QDF_STATUS status = hdd_stop_adapter(hdd_ctx, adapter);
 
-	if (adapter->device_mode == QDF_SAP_MODE &&
+		if (QDF_IS_STATUS_ERROR(status))
+			return qdf_status_to_os_return(status);
+		wlan_hdd_release_intf_addr(hdd_ctx, adapter->mac_addr.bytes);
+		hdd_deinit_adapter(hdd_ctx, adapter, true);
+		hdd_close_adapter(hdd_ctx, adapter, true);
+	} else if (adapter->device_mode == QDF_SAP_MODE &&
 	    ucfg_pre_cac_is_active(hdd_ctx->psoc)) {
 		ucfg_pre_cac_clean_up(hdd_ctx->psoc);
 		hdd_clean_up_interface(hdd_ctx, adapter);
@@ -1218,6 +1420,10 @@ int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 	} else {
 		hdd_clean_up_interface(hdd_ctx, adapter);
 	}
+
+	/* Filter reset during cleanup still needs the monitor configuration. */
+	if (is_monitor)
+		ucfg_dp_set_mon_conf_flags(hdd_ctx->psoc, 0);
 
 	if (!hdd_is_any_interface_open(hdd_ctx))
 		hdd_psoc_idle_timer_start(hdd_ctx);
@@ -1231,20 +1437,60 @@ int wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev)
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(wdev->netdev);
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	bool restore_station;
+	bool coex = adapter->sta_mon_coexist;
+	bool ap_delete = adapter->device_mode == QDF_SAP_MODE &&
+		(hdd_ap_monitor_coexist_enabled() || hdd_sta_ap_monitor_coexist_enabled());
+	bool sta_delete = adapter->device_mode == QDF_STA_MODE &&
+		hdd_sta_ap_monitor_coexist_enabled();
+	bool owner_delete = ap_delete || sta_delete;
+
+	if (hdd_preserve_station_for_monitor(hdd_ctx, adapter))
+		return 0;
+	/* Keep real owners registered while the optional monitor owns resources.
+	 * Holding admission also excludes a new arm throughout their destruction.
+	 */
+	if (owner_delete && !wlan_mlme_sta_mon_admission_begin(hdd_ctx->psoc))
+		return -EBUSY;
+
+	restore_station =
+		wlan_hdd_is_session_type_monitor(adapter->device_mode);
 
 	adapter->delete_in_progress = true;
 	errno = osif_vdev_sync_trans_start_wait(wdev->netdev, &vdev_sync);
-	if (errno)
+	if (errno) {
+		if (coex || owner_delete)
+			adapter->delete_in_progress = false;
+		if (owner_delete)
+			wlan_mlme_sta_mon_admission_end(hdd_ctx->psoc);
 		return errno;
+	}
 
 	osif_vdev_sync_unregister(wdev->netdev);
 	osif_vdev_sync_wait_for_ops(vdev_sync);
 
 	adapter->is_virtual_iface = true;
 	errno = __wlan_hdd_del_virtual_intf(wiphy, wdev);
+	if (errno && (coex || owner_delete)) {
+		/* Failed drains retain the registered owner for a later retry. */
+		osif_vdev_sync_register(wdev->netdev, vdev_sync);
+		adapter->delete_in_progress = false;
+		osif_vdev_sync_trans_stop(vdev_sync);
+		if (owner_delete)
+			wlan_mlme_sta_mon_admission_end(hdd_ctx->psoc);
+		return errno;
+	}
 
 	osif_vdev_sync_trans_stop(vdev_sync);
 	osif_vdev_sync_destroy(vdev_sync);
+	if (owner_delete)
+		wlan_mlme_sta_mon_admission_end(hdd_ctx->psoc);
+
+	if (!errno && restore_station && !coex) {
+		hdd_monitor_set_wext_compat(wiphy, false);
+		hdd_queue_monitor_station_restore(hdd_ctx);
+	}
 
 	return errno;
 }

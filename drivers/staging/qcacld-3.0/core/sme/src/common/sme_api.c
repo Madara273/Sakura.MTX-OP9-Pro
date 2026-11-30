@@ -4546,6 +4546,7 @@ static uint8_t sme_get_nss_chain_shift(enum QDF_OPMODE device_mode)
 {
 	switch (device_mode) {
 	case QDF_STA_MODE:
+	case QDF_MONITOR_MODE:
 		return STA_NSS_CHAINS_SHIFT;
 	case QDF_SAP_MODE:
 		return SAP_NSS_CHAINS_SHIFT;
@@ -5278,6 +5279,9 @@ QDF_STATUS sme_vdev_post_vdev_create_setup(mac_handle_t mac_handle,
 	return status;
 
 csr_cleanup_vdev_session:
+	/* Native injection owner unwinds partial creation through FW responses. */
+	if (wlan_vdev_is_injection_helper(vdev))
+		return status;
 	csr_cleanup_vdev_session(mac_ctx, vdev_id);
 	return status;
 }
@@ -5304,13 +5308,16 @@ struct wlan_objmgr_vdev
 		return NULL;
 	}
 
-	if (wlan_objmgr_vdev_try_get_ref(vdev, WLAN_LEGACY_SME_ID) !=
+	/* The helper took this ref before native firmware creation began. */
+	if (!wlan_vdev_is_injection_helper(vdev) &&
+	    wlan_objmgr_vdev_try_get_ref(vdev, WLAN_LEGACY_SME_ID) !=
 	    QDF_STATUS_SUCCESS) {
 		wlan_objmgr_vdev_obj_delete(vdev);
 		return NULL;
 	}
 
-	cm_utf_attach(vdev);
+	if (!wlan_vdev_is_injection_helper(vdev))
+		cm_utf_attach(vdev);
 	MTRACE(qdf_trace(QDF_MODULE_ID_SME,
 			 TRACE_CODE_SME_RX_HDD_OPEN_SESSION,
 			 wlan_vdev_get_id(vdev), 0));
@@ -5332,6 +5339,10 @@ void sme_vdev_del_resp(uint8_t vdev_id)
 	mac = MAC_CONTEXT(mac_handle);
 	csr_cleanup_vdev_session(mac, vdev_id);
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (wma_injection_helper_deleted(vdev_id))
+		return;
+#endif
 	if (mac->session_close_cb)
 		mac->session_close_cb(vdev_id);
 }
@@ -5348,6 +5359,14 @@ QDF_STATUS sme_vdev_self_peer_delete_resp(struct del_vdev_params *del_vdev_req)
 	}
 
 	if (vdev->obj_state == WLAN_OBJ_STATE_LOGICALLY_DELETED) {
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+		if (wma_injection_helper_self_peer_deleted(
+				vdev, del_vdev_req->status)) {
+			status = del_vdev_req->status;
+			qdf_mem_free(del_vdev_req);
+			return status;
+		}
+#endif
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 		wma_debug("vdev delete");
 	} else {
@@ -5375,6 +5394,7 @@ QDF_STATUS sme_vdev_delete(mac_handle_t mac_handle,
 			 TRACE_CODE_SME_RX_HDD_CLOSE_SESSION, vdev_id, 0));
 
 	is_pasn_peer_delete_all_required =
+		!wlan_vdev_is_injection_helper(vdev) &&
 		wlan_wifi_pos_pasn_peer_delete_all(mac->psoc, vdev_id);
 	if (is_pasn_peer_delete_all_required) {
 		sme_info("Resume vdev delete after pasn peers deletion");
@@ -5402,14 +5422,23 @@ QDF_STATUS sme_vdev_delete(mac_handle_t mac_handle,
 	 * resulting in the last reference of vdev object and sending the
 	 * vdev_delete to firmware.
 	 */
-	status = wlan_objmgr_vdev_obj_delete(vdev);
+	if (wlan_vdev_is_injection_helper(vdev) &&
+	    vdev->obj_state == WLAN_OBJ_STATE_LOGICALLY_DELETED)
+		status = QDF_STATUS_SUCCESS;
+	else
+		status = wlan_objmgr_vdev_obj_delete(vdev);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		sme_nofl_err("Failed to mark vdev as logical delete %d",
 			     status);
 		return status;
 	}
 
-	cm_utf_detach(vdev);
+	if (!wlan_vdev_is_injection_helper(vdev))
+		cm_utf_detach(vdev);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	else if (!wma_injection_helper_has_self_peer(vdev))
+		return wma_injection_helper_delete_no_peer(vdev);
+#endif
 
 	del_self_peer = qdf_mem_malloc(sizeof(*del_self_peer));
 	if (!del_self_peer)
@@ -5433,7 +5462,8 @@ QDF_STATUS sme_vdev_delete(mac_handle_t mac_handle,
 
 	if (QDF_IS_STATUS_ERROR(status)) {
 		sme_err("Failed to post vdev selfpeer for vdev:%d", vdev_id);
-		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+		if (!wlan_vdev_is_injection_helper(vdev))
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
 		qdf_mem_free(del_self_peer);
 	}
 
@@ -11020,6 +11050,40 @@ QDF_STATUS sme_wifi_start_logger(mac_handle_t mac_handle,
 	}
 
 	return status;
+}
+
+bool sme_is_ap_channel_update_pending(mac_handle_t mac_handle,
+				      struct wlan_objmgr_vdev *vdev)
+{
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct pe_session *session;
+
+	if (!mac || !vdev)
+		return true;
+	/* PE sessions live in the MAC session array. The caller's epoch detects
+	 * concurrent stop/reuse; compare the referenced native identity as well.
+	 */
+	session = pe_find_session_by_vdev_id(mac, wlan_vdev_get_id(vdev));
+	return !session || READ_ONCE(session->vdev) != vdev ||
+		READ_ONCE(session->opmode) != QDF_SAP_MODE ||
+		READ_ONCE(session->bw_update_include_ch_sw_ie) ||
+		READ_ONCE(session->dfsIncludeChanSwIe);
+}
+
+bool sme_is_sta_channel_update_pending(mac_handle_t mac_handle,
+				       struct wlan_objmgr_vdev *vdev)
+{
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct pe_session *session;
+
+	if (!mac || !vdev)
+		return true;
+	/* As for AP admission, the caller holds the vdev and checks its epoch. */
+	session = pe_find_session_by_vdev_id(mac, wlan_vdev_get_id(vdev));
+	return !session || READ_ONCE(session->vdev) != vdev ||
+		READ_ONCE(session->opmode) != QDF_STA_MODE ||
+		READ_ONCE(session->gLimSpecMgmt.dot11hChanSwState) !=
+			eLIM_11H_CHANSW_INIT;
 }
 
 bool sme_is_any_session_in_middle_of_roaming(mac_handle_t mac_handle)
