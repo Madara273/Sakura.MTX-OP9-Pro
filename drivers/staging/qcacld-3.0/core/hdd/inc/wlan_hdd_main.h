@@ -1592,6 +1592,10 @@ struct hdd_adapter {
 #ifdef FEATURE_MONITOR_MODE_SUPPORT
 	bool monitor_mode_vdev_up_in_progress;
 #endif
+	bool sta_mon_coexist;
+	bool sta_mon_pm_held;
+	bool sta_mon_stop_failed;
+	bool sta_mon_module_held;
 
 	struct rcpi_info rcpi;
 	bool send_mode_change;
@@ -2298,6 +2302,10 @@ struct hdd_tx_powerboost {
  *			userspace application close/abort
  * @usd_adapter: adapter on which USD frames to be forwarded to userspace
  * @tx_pb: Tx powerboost context
+ * @monitor_restore_work: work that reopens a station preserved for monitor use
+ * @monitor_restore_work_status: initialization state of monitor restore work
+ * @monitor_restore_iface: name of the preserved station interface
+ * @monitor_restore_pending: whether a preserved station needs reopening
  */
 struct hdd_context {
 	struct wlan_objmgr_psoc *psoc;
@@ -2607,6 +2615,24 @@ struct hdd_context {
 #endif
 #ifdef FEATURE_WLAN_TX_POWERBOOST
 	struct hdd_tx_powerboost tx_pb;
+#endif
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	qdf_work_t monitor_restore_work;
+	enum hdd_work_status monitor_restore_work_status;
+	char monitor_restore_iface[IFNAMSIZ];
+	bool monitor_restore_pending;
+#endif
+	struct qdf_delayed_work sta_mon_stop_work;
+	bool sta_mon_work_initialized;
+	bool sta_mon_shutdown_blocked;
+#ifdef FEATURE_WLAN_SCAN_PNO
+	/* One cfg80211 PNO request may wait for native exclusive ownership. */
+	struct mutex sta_mon_pno_lock;
+	struct qdf_delayed_work sta_mon_pno_work;
+	struct pno_scan_req_params *sta_mon_pno_req;
+	struct net_device *sta_mon_pno_dev;
+	uint64_t sta_mon_pno_reqid;
+	bool sta_mon_pno_initialized;
 #endif
 };
 
@@ -6270,4 +6296,16 @@ static inline void hdd_lpc_disable_powersave(struct hdd_context *hdd_ctx)
 {
 }
 #endif
+bool hdd_sta_monitor_coexist_enabled(void);
+bool hdd_ap_monitor_coexist_enabled(void);
+bool hdd_sta_ap_monitor_coexist_enabled(void);
+bool hdd_monitor_coexist_enabled(void);
+/* Success holds an MLME update reference until the AP stop path exits. */
+int hdd_ap_mon_stop_begin(struct wlan_hdd_link_info *link_info);
+bool hdd_sta_mon_prepare_stop(struct hdd_context *hdd_ctx);
+int hdd_sta_mon_get_channel(struct hdd_adapter *adapter,
+			    struct wlan_channel *channel);
+int hdd_sta_mon_set_channel(struct hdd_adapter *adapter,
+			    const struct wlan_channel *channel);
+
 #endif /* end #if !defined(WLAN_HDD_MAIN_H) */

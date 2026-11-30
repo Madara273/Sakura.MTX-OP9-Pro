@@ -33,22 +33,26 @@
 #include <linux/skbuff.h>
 #include <linux/etherdevice.h>
 #include <linux/if_ether.h>
+#include <linux/unaligned.h>
 #include <linux/inetdevice.h>
 #include <cds_sched.h>
 #include <cds_utils.h>
 
 #include <linux/wireless.h>
 #include <net/cfg80211.h>
+#include <net/ieee80211_radiotap.h>
 #include "sap_api.h"
 #include "wlan_hdd_wmm.h"
 #include <cdp_txrx_cmn.h>
 #include <cdp_txrx_peer_ops.h>
 #include <cdp_txrx_flow_ctrl_v2.h>
 #include <cdp_txrx_misc.h>
+#include <cdp_txrx_injection.h>
 #include "wlan_hdd_power.h"
 #include "wlan_hdd_cfg80211.h"
 #include <wlan_hdd_tsf.h>
 #include <net/tcp.h>
+#include "wma_api.h"
 
 #include <ol_defines.h>
 #include "cfg_ucfg_api.h"
@@ -61,6 +65,7 @@
 #include "wlan_ipa_ucfg_api.h"
 #include "wlan_hdd_stats.h"
 #include "wlan_psoc_mlme_ucfg_api.h"
+#include "wlan_hdd_main.h"
 
 #ifdef TX_MULTIQ_PER_AC
 #if defined(QCA_LL_TX_FLOW_CONTROL_V2) || defined(QCA_LL_PDEV_TX_FLOW_CONTROL)
@@ -560,6 +565,368 @@ hdd_drop_tx_packet_on_ftm(struct sk_buff *skb)
 }
 #endif
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+#define HDD_IEEE80211_FCS_LEN 4
+#define HDD_INJECTION_HEADROOM 64
+
+static bool hdd_monitor_tx_dev(struct hdd_adapter *adapter,
+			       struct net_device *dev)
+{
+	if (!adapter || !dev)
+		return false;
+
+	return hdd_get_conparam() == QDF_GLOBAL_MONITOR_MODE ||
+	       wlan_hdd_is_session_type_monitor(adapter->device_mode) ||
+	       dev->type == ARPHRD_IEEE80211_RADIOTAP;
+}
+
+static int hdd_injection_legacy_rate(uint8_t rate,
+				     struct cdp_tx_injection_params *params)
+{
+	static const uint8_t rates[] = {
+		2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108
+	};
+	unsigned int i;
+
+	if (params->rate_valid)
+		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(rates); i++) {
+		if (rates[i] != rate)
+			continue;
+		params->rate_valid = true;
+		params->mcs_mask = BIT(i);
+		params->nss_mask = 1;
+		params->preamble = i < 4 ? CDP_INJECTION_CCK :
+					 CDP_INJECTION_OFDM;
+		params->bandwidth_valid = true;
+		params->bw_mask = BIT(2);
+		return 0;
+	}
+	return -EOPNOTSUPP;
+}
+
+static int hdd_injection_mcs(const uint8_t *mcs,
+			     struct cdp_tx_injection_params *params)
+{
+	uint8_t known = mcs[0], flags = mcs[1];
+	uint8_t bw = flags & IEEE80211_RADIOTAP_MCS_BW_MASK;
+
+	if (params->rate_valid)
+		return -EINVAL;
+	/* The injection helper advertises one spatial stream. */
+	if (!(known & IEEE80211_RADIOTAP_MCS_HAVE_MCS) || mcs[2] > 7 ||
+	    known & ~(IEEE80211_RADIOTAP_MCS_HAVE_BW |
+		      IEEE80211_RADIOTAP_MCS_HAVE_MCS |
+		      IEEE80211_RADIOTAP_MCS_HAVE_GI |
+		      IEEE80211_RADIOTAP_MCS_HAVE_FMT |
+		      IEEE80211_RADIOTAP_MCS_HAVE_FEC |
+		      IEEE80211_RADIOTAP_MCS_HAVE_STBC))
+		return -EOPNOTSUPP;
+	if (((known & IEEE80211_RADIOTAP_MCS_HAVE_FMT) &&
+	     (flags & IEEE80211_RADIOTAP_MCS_FMT_GF)) ||
+	    ((known & IEEE80211_RADIOTAP_MCS_HAVE_FEC) &&
+	     (flags & IEEE80211_RADIOTAP_MCS_FEC_LDPC)) ||
+	    ((known & IEEE80211_RADIOTAP_MCS_HAVE_STBC) &&
+	     (flags & IEEE80211_RADIOTAP_MCS_STBC_MASK)))
+		return -EOPNOTSUPP;
+	if ((known & IEEE80211_RADIOTAP_MCS_HAVE_BW) &&
+	    bw != IEEE80211_RADIOTAP_MCS_BW_20 &&
+	    bw != IEEE80211_RADIOTAP_MCS_BW_40)
+		return -EOPNOTSUPP;
+
+	params->rate_valid = true;
+	params->mcs_mask = BIT(mcs[2]);
+	params->nss_mask = 1;
+	params->preamble = CDP_INJECTION_HT;
+	if (known & IEEE80211_RADIOTAP_MCS_HAVE_BW) {
+		params->bandwidth_valid = true;
+		params->bw_mask = bw == IEEE80211_RADIOTAP_MCS_BW_40 ?
+				 BIT(3) : BIT(2);
+	}
+	if (known & IEEE80211_RADIOTAP_MCS_HAVE_GI) {
+		params->gi_valid = true;
+		params->guard_interval =
+			!(flags & IEEE80211_RADIOTAP_MCS_SGI);
+	}
+	return 0;
+}
+
+static int hdd_injection_radiotap_present(const uint8_t *data, uint16_t len)
+{
+	uint32_t present, allowed;
+	unsigned int offset = 4;
+	bool standard = true;
+
+	/*
+	 * cfg80211 ends iteration on unknown standard fields. Reject those up
+	 * front so a later requested TX setting cannot be silently skipped.
+	 * Empty extension words and explicit standard namespace resets work.
+	 */
+	do {
+		if (offset + sizeof(uint32_t) > len)
+			return -EINVAL;
+		present = get_unaligned_le32(data + offset);
+		allowed = BIT(IEEE80211_RADIOTAP_EXT) |
+			  BIT(IEEE80211_RADIOTAP_RADIOTAP_NAMESPACE);
+		if (standard)
+			allowed |= GENMASK(IEEE80211_RADIOTAP_VHT, 0) & ~BIT(18);
+		if (present & ~allowed)
+			return -EOPNOTSUPP;
+		standard = present & BIT(IEEE80211_RADIOTAP_RADIOTAP_NAMESPACE);
+		offset += sizeof(uint32_t);
+	} while (present & BIT(IEEE80211_RADIOTAP_EXT));
+	return 0;
+}
+
+static int hdd_parse_injection_radiotap(struct sk_buff *skb,
+				       struct cdp_tx_injection_params *params,
+				       uint8_t *flags)
+{
+	struct ieee80211_radiotap_iterator iter;
+	struct ieee80211_radiotap_header *rtap;
+	uint16_t rtap_len;
+	int ret;
+
+	if (skb->len < sizeof(*rtap))
+		return -EINVAL;
+	rtap = (struct ieee80211_radiotap_header *)skb->data;
+	rtap_len = get_unaligned_le16(&rtap->it_len);
+	if (rtap_len < sizeof(*rtap) || rtap_len >= skb->len)
+		return -EINVAL;
+	ret = hdd_injection_radiotap_present(skb->data, rtap_len);
+	if (ret)
+		return ret;
+	ret = ieee80211_radiotap_iterator_init(&iter, rtap, rtap_len, NULL);
+	if (ret)
+		return ret;
+
+	while (!(ret = ieee80211_radiotap_iterator_next(&iter))) {
+		if (!iter.is_radiotap_ns)
+			return -EOPNOTSUPP;
+		switch (iter.this_arg_index) {
+		case IEEE80211_RADIOTAP_FLAGS:
+			*flags = *iter.this_arg;
+			if (*flags & (IEEE80211_RADIOTAP_F_WEP |
+				      IEEE80211_RADIOTAP_F_FRAG |
+				      IEEE80211_RADIOTAP_F_SHORTPRE))
+				return -EOPNOTSUPP;
+			break;
+		case IEEE80211_RADIOTAP_RATE:
+			ret = hdd_injection_legacy_rate(*iter.this_arg, params);
+			if (ret)
+				return ret;
+			break;
+		case IEEE80211_RADIOTAP_MCS:
+			ret = hdd_injection_mcs(iter.this_arg, params);
+			if (ret)
+				return ret;
+			break;
+		case IEEE80211_RADIOTAP_CHANNEL:
+			params->chanfreq = get_unaligned_le16(iter.this_arg);
+			if (get_unaligned_le16(iter.this_arg + 2) &
+			    (IEEE80211_CHAN_HALF | IEEE80211_CHAN_QUARTER))
+				return -EOPNOTSUPP;
+			break;
+		case IEEE80211_RADIOTAP_TX_FLAGS:
+			params->tx_flags = get_unaligned_le16(iter.this_arg);
+			if (params->tx_flags &
+			    ~(IEEE80211_RADIOTAP_F_TX_NOACK |
+			      IEEE80211_RADIOTAP_F_TX_NOSEQNO))
+				return -EOPNOTSUPP;
+			break;
+		case IEEE80211_RADIOTAP_DATA_RETRIES:
+			if (*iter.this_arg > 14)
+				return -EOPNOTSUPP;
+			params->retries_valid = true;
+			params->retries = *iter.this_arg + 1;
+			break;
+		case IEEE80211_RADIOTAP_TSFT:
+		case IEEE80211_RADIOTAP_FHSS:
+		case IEEE80211_RADIOTAP_DBM_ANTSIGNAL:
+		case IEEE80211_RADIOTAP_DBM_ANTNOISE:
+		case IEEE80211_RADIOTAP_LOCK_QUALITY:
+		case IEEE80211_RADIOTAP_DB_ANTSIGNAL:
+		case IEEE80211_RADIOTAP_DB_ANTNOISE:
+		case IEEE80211_RADIOTAP_RX_FLAGS:
+			/* Receive-only observations do not select TX parameters. */
+			break;
+		default:
+			return -EOPNOTSUPP;
+		}
+	}
+	if (ret != -ENOENT)
+		return ret;
+	if (params->tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK) {
+		params->no_ack = true;
+		params->retries_valid = true;
+		params->retries = 1;
+	}
+
+	skb_pull(skb, rtap_len);
+	if (*flags & IEEE80211_RADIOTAP_F_FCS) {
+		if (skb->len <= HDD_IEEE80211_FCS_LEN)
+			return -EINVAL;
+		skb_trim(skb, skb->len - HDD_IEEE80211_FCS_LEN);
+	}
+	return 0;
+}
+
+static int hdd_injection_frame(struct sk_buff *skb, uint8_t rtap_flags,
+			       struct cdp_tx_injection_params *params)
+{
+	static const uint8_t eapol_snap[] = {
+		0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8e
+	};
+	unsigned int hdr_len, pad, min_len;
+	uint16_t fc, ba_control;
+	__le16 frame_control;
+	const uint8_t *payload;
+
+	if (skb->len < sizeof(__le16) || skb->len > IEEE80211_MAX_FRAME_LEN)
+		return -EINVAL;
+	fc = get_unaligned_le16(skb->data);
+	frame_control = cpu_to_le16(fc);
+	if (fc & IEEE80211_FCTL_VERS)
+		return -EINVAL;
+	hdr_len = ieee80211_hdrlen(frame_control);
+	if (skb->len < hdr_len)
+		return -EINVAL;
+	if (!ieee80211_is_mgmt(frame_control) &&
+	    !ieee80211_is_data(frame_control) &&
+	    !ieee80211_is_ctl(frame_control))
+		return -EOPNOTSUPP;
+
+	if (rtap_flags & IEEE80211_RADIOTAP_F_DATAPAD) {
+		pad = ALIGN(hdr_len, 4) - hdr_len;
+		if (skb->len < hdr_len + pad)
+			return -EINVAL;
+		memmove(skb->data + hdr_len, skb->data + hdr_len + pad,
+			skb->len - hdr_len - pad);
+		skb_trim(skb, skb->len - pad);
+	}
+
+	if (ieee80211_is_ctl(frame_control)) {
+		switch (fc & IEEE80211_FCTL_STYPE) {
+		case IEEE80211_STYPE_ACK:
+		case IEEE80211_STYPE_CTS:
+			min_len = 10;
+			break;
+		case IEEE80211_STYPE_RTS:
+		case IEEE80211_STYPE_PSPOLL:
+		case IEEE80211_STYPE_CFEND:
+		case IEEE80211_STYPE_CFENDACK:
+			min_len = 16;
+			break;
+		case IEEE80211_STYPE_BACK_REQ:
+		case IEEE80211_STYPE_BACK:
+			if (skb->len < 20)
+				return -EINVAL;
+			ba_control = get_unaligned_le16(skb->data + 16);
+			/* Multi-TID and extended BA formats need separate parsing. */
+			if (ba_control & 0x0ffa)
+				return -EOPNOTSUPP;
+			min_len = (fc & IEEE80211_FCTL_STYPE) ==
+				   IEEE80211_STYPE_BACK_REQ ? 20 :
+				   (ba_control & BIT(2) ? 28 : 148);
+			break;
+		default:
+			return -EOPNOTSUPP;
+		}
+		return skb->len >= min_len ? 0 : -EINVAL;
+	}
+
+	if (ieee80211_is_data_qos(frame_control))
+		params->tid = skb->data[ieee80211_has_a4(frame_control) ? 30 : 24] &
+			      IEEE80211_QOS_CTL_TID_MASK;
+	params->is_data = ieee80211_is_data(frame_control);
+	if (!params->is_data || ieee80211_has_protected(frame_control) ||
+	    ieee80211_has_morefrags(frame_control) ||
+	    (get_unaligned_le16(skb->data +
+			       offsetof(struct ieee80211_hdr, seq_ctrl)) &
+	     IEEE80211_SCTL_FRAG))
+		return 0;
+	payload = skb->data + hdr_len;
+	if (skb->len - hdr_len < sizeof(eapol_snap) ||
+	    memcmp(payload, eapol_snap, sizeof(eapol_snap)))
+		return 0;
+	if (skb->len - hdr_len < sizeof(eapol_snap) + 4 ||
+	    get_unaligned_be16(payload + sizeof(eapol_snap) + 2) >
+	    skb->len - hdr_len - sizeof(eapol_snap) - 4)
+		return -EINVAL;
+	params->is_eapol = true;
+	return 0;
+}
+
+static void hdd_monitor_mode_tx_inject(struct hdd_adapter *adapter,
+				       struct net_device *dev,
+				       struct sk_buff *skb)
+{
+	struct cdp_tx_injection_params params = {0};
+	uint8_t rtap_flags = 0;
+	unsigned int frame_len;
+	int ret;
+	QDF_STATUS status;
+
+	if (!adapter || !adapter->deflink) {
+		kfree_skb(skb);
+		return;
+	}
+
+	if (skb_is_gso(skb)) {
+		ret = -EOPNOTSUPP;
+		goto invalid;
+	}
+	/* Both radiotap iteration and raw DMA require a writable linear skb. */
+	if (skb_linearize(skb) || skb_cow_head(skb, HDD_INJECTION_HEADROOM))
+		goto drop;
+	if (dev->type == ARPHRD_IEEE80211_RADIOTAP) {
+		ret = hdd_parse_injection_radiotap(skb, &params, &rtap_flags);
+		if (ret)
+			goto invalid;
+	}
+	ret = hdd_injection_frame(skb, rtap_flags, &params);
+	if (ret)
+		goto invalid;
+	if (!is_valid_ether_addr(dev->dev_addr)) {
+		ret = -EINVAL;
+		goto invalid;
+	}
+	qdf_mem_copy(params.interface_mac, dev->dev_addr, QDF_MAC_ADDR_SIZE);
+	frame_len = skb->len;
+
+	/*
+	 * Packet sockets leave their own data in skb->cb.  The DP exception
+	 * path interprets bytes in that area as QDF flags, including the
+	 * packet-to-firmware bit, so start monitor frames with a clean QDF CB.
+	 */
+	qdf_nbuf_reset_ctxt((qdf_nbuf_t)skb);
+	skb->ip_summed = CHECKSUM_NONE;
+	skb->protocol = params.is_eapol ? htons(ETH_P_PAE) : 0;
+	skb->mark = 0;
+	skb_reset_mac_header(skb);
+
+	status = wma_injection_tx((qdf_nbuf_t)skb,
+				  adapter->deflink->vdev_id, &params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		hdd_dp_warn_rl("monitor tx: injection failed vdev %u status %d",
+			       adapter->deflink->vdev_id, status);
+		goto drop;
+	}
+
+	DEV_STATS_INC(dev, tx_packets);
+	DEV_STATS_ADD(dev, tx_bytes, frame_len);
+	netif_trans_update(dev);
+	return;
+
+invalid:
+	hdd_dp_warn_rl("monitor tx: rejected frame len %u error %d",
+		       skb->len, ret);
+drop:
+	DEV_STATS_INC(dev, tx_dropped);
+	kfree_skb(skb);
+}
+#endif /* FEATURE_FRAME_INJECTION_SUPPORT */
+
 /**
  * __hdd_hard_start_xmit() - Transmit a frame
  * @skb: pointer to OS packet (sk_buff)
@@ -577,14 +944,23 @@ static void __hdd_hard_start_xmit(struct sk_buff *skb,
 				  struct net_device *dev)
 {
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
-	struct hdd_tx_rx_stats *stats =
-				&adapter->deflink->hdd_stats.tx_rx_stats;
-	struct hdd_station_ctx *sta_ctx = &adapter->deflink->session.station;
+	struct hdd_tx_rx_stats *stats;
+	struct hdd_station_ctx *sta_ctx;
 	int cpu = qdf_get_smp_processor_id();
 	bool granted;
 	sme_ac_enum_type ac;
 	enum sme_qos_wmmuptype up;
 	QDF_STATUS status;
+
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (hdd_monitor_tx_dev(adapter, dev)) {
+		hdd_monitor_mode_tx_inject(adapter, dev, skb);
+		return;
+	}
+#endif
+	/* Monitor TX does not use the normal station datapath state. */
+	stats = &adapter->deflink->hdd_stats.tx_rx_stats;
+	sta_ctx = &adapter->deflink->session.station;
 
 	if (hdd_drop_tx_packet_on_ftm(skb))
 		return;

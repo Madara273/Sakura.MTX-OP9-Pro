@@ -56,6 +56,7 @@
 #include <wlan_scan_api.h>
 #include "wlan_reg_services_api.h"
 #include "wlan_mlme_ucfg_api.h"
+#include "wlan_mlme_sta_mon.h"
 #include "wlan_policy_mgr_ucfg.h"
 #include "cfg_ucfg_api.h"
 #include "wlan_mlme_vdev_mgr_interface.h"
@@ -4583,6 +4584,11 @@ QDF_STATUS sap_fsm(struct sap_context *sap_ctx, struct sap_sm_event *sap_event)
 		return QDF_STATUS_E_FAILURE;
 	}
 	mac_handle = MAC_HANDLE(mac_ctx);
+	if (msg == eSAP_HDD_STOP_INFRA_BSS) {
+		wlan_mlme_sta_mon_update_begin(mac_ctx->psoc);
+		WRITE_ONCE(sap_ctx->sta_mon_transition, true);
+		wlan_mlme_sta_mon_update_end(mac_ctx->psoc);
+	}
 
 	sap_debug("vdev %d: state %d event %d", sap_ctx->vdev_id, state_var,
 		  msg);
@@ -5155,6 +5161,13 @@ qdf_freq_t sap_indicate_radar(struct sap_context *sap_ctx)
 		sap_err("Invalid channel info");
 		return 0;
 	}
+
+	/* Publish the transition before changing radar/CSA state, also when
+	 * this callback must defer channel selection to another worker.
+	 */
+	wlan_mlme_sta_mon_update_begin(mac->psoc);
+	WRITE_ONCE(sap_ctx->sta_mon_transition, true);
+	wlan_mlme_sta_mon_update_end(mac->psoc);
 
 	/*
 	 * SAP needs to generate Channel Switch IE

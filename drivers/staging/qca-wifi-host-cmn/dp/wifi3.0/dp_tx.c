@@ -27,6 +27,7 @@
 #include "hal_tx.h"
 #include "qdf_mem.h"
 #include "qdf_nbuf.h"
+#include "cdp_txrx_injection.h"
 #include "qdf_net_types.h"
 #include "qdf_module.h"
 #include <wlan_cfg.h>
@@ -61,6 +62,21 @@
 #endif
 #ifdef DRIVER_PASSTHRU_MODE
 #include "qdf_wondertap.h"
+#endif
+
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+extern bool wma_injection_dp_complete(void *wma_context, qdf_nbuf_t nbuf,
+				      int32_t status);
+extern void wma_injection_dp_release(qdf_nbuf_t nbuf, uint8_t slot_index);
+
+/*
+ * Software-only retirement metadata in the unused high descriptor flag bits.
+ * Set after DMA unmap and consume only after returning the descriptor to its
+ * pool. The skb may already be freed then, so never read its control buffer.
+ */
+#define DP_TX_DESC_FLAG_INJECTION_RETIRED 0x400000U
+#define DP_TX_DESC_INJECTION_SLOT_SHIFT 24
+#define DP_TX_DESC_INJECTION_SLOT_MASK 0xff000000U
 #endif
 
 /* Flag to skip CCE classify when mesh or tid override enabled */
@@ -626,6 +642,10 @@ dp_tx_desc_release(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 {
 	struct dp_pdev *pdev = tx_desc->pdev;
 	uint8_t comp_status = 0;
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	uint32_t injection_flags = tx_desc->flags;
+	qdf_nbuf_t injection_nbuf = tx_desc->nbuf;
+#endif
 
 	dp_tx_pp_orig_nbuf_free(tx_desc);
 
@@ -669,6 +689,12 @@ dp_tx_desc_release(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 		dp_tx_spcl_desc_free(soc, tx_desc, desc_pool_id);
 	else
 		dp_tx_desc_free(soc, tx_desc, desc_pool_id);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (injection_flags & DP_TX_DESC_FLAG_INJECTION_RETIRED)
+		wma_injection_dp_release(injection_nbuf,
+			(injection_flags & DP_TX_DESC_INJECTION_SLOT_MASK) >>
+			DP_TX_DESC_INJECTION_SLOT_SHIFT);
+#endif
 	return;
 }
 
@@ -1192,7 +1218,7 @@ static void dp_tx_trace_pkt(struct dp_soc *soc,
 			    qdf_nbuf_t skb, uint16_t msdu_id,
 			    uint8_t vdev_id, enum QDF_OPMODE op_mode)
 {
-	if (dp_is_tput_high(soc))
+	if (cdp_nbuf_is_injection(skb) || dp_is_tput_high(soc))
 		return;
 
 	QDF_NBUF_CB_TX_PACKET_TRACK(skb) = QDF_NBUF_TX_PKT_DATA_TRACK;
@@ -2288,6 +2314,10 @@ static void dp_tx_get_tid(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	uint16_t ether_type;
 	struct llc_snap_hdr_t *llc_hdr;
 	struct dp_pdev *pdev = (struct dp_pdev *)vdev->pdev;
+
+	/* HDD already parsed the variable raw header, including short controls. */
+	if (cdp_nbuf_is_injection(nbuf))
+		return;
 
 	DP_TX_TID_OVERRIDE(msdu_info, nbuf);
 	if (qdf_likely(vdev->tx_encap_type != htt_cmn_pkt_type_raw)) {
@@ -3700,7 +3730,8 @@ dp_tx_send_msdu_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	dp_tx_desc_update_fast_flag(soc, tx_desc,
 				    !pdev->enhanced_stats_en);
 
-	dp_tx_desc_update_bcast_flag(soc, tx_desc, nbuf);
+	if (!cdp_nbuf_is_injection(nbuf))
+		dp_tx_desc_update_bcast_flag(soc, tx_desc, nbuf);
 
 	dp_tx_update_mesh_flags(soc, vdev, tx_desc);
 
@@ -3793,7 +3824,6 @@ qdf_nbuf_t dp_tx_comp_free_buf(struct dp_soc *soc, struct dp_tx_desc_s *desc,
 
 	if (!dp_tdls_tx_comp_free_buff(soc, desc))
 		return NULL;
-
 	/* 0 : MSDU buffer, 1 : MLE */
 	if (desc->msdu_ext_desc) {
 		/* TSO free */
@@ -3850,6 +3880,15 @@ qdf_nbuf_t dp_tx_comp_free_buf(struct dp_soc *soc, struct dp_tx_desc_s *desc,
 		return NULL;
 
 nbuf_free:
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (cdp_nbuf_is_injection(nbuf)) {
+		uint8_t slot_index = QDF_NBUF_CB_MGMT_TXRX_DESC_ID(nbuf);
+
+		desc->flags &= ~DP_TX_DESC_INJECTION_SLOT_MASK;
+		desc->flags |= DP_TX_DESC_FLAG_INJECTION_RETIRED |
+			((uint32_t)slot_index << DP_TX_DESC_INJECTION_SLOT_SHIFT);
+	}
+#endif
 	if (delayed_free)
 		return nbuf;
 
@@ -4252,6 +4291,61 @@ void dp_tx_add_tx_sniffer_meta_data(struct dp_vdev *vdev,
 	msdu_info->is_tx_sniffer = 1;
 }
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+static bool
+dp_tx_add_injection_metadata(qdf_nbuf_t nbuf,
+			     struct dp_tx_msdu_info_s *msdu_info)
+{
+	struct cdp_tx_injection_params params;
+	struct htt_tx_msdu_desc_ext2_t *meta =
+		(struct htt_tx_msdu_desc_ext2_t *)msdu_info->meta_data;
+
+	if (!wma_injection_get_tx_params(nbuf, &params))
+		return false;
+
+	/* Standalone raw data uses the firmware host-data exception pool. */
+	meta->host_tx_desc_pool = params.is_data;
+	meta->valid_encrypt_type = 1;
+	meta->encrypt_type = 0;
+	meta->valid_chanfreq = 1;
+	meta->chanfreq = params.chanfreq;
+	if (params.rate_valid) {
+		meta->valid_mcs_mask = 1;
+		meta->valid_nss_mask = 1;
+		meta->valid_preamble_type = 1;
+		meta->mcs_mask = params.mcs_mask;
+		meta->nss_mask = params.nss_mask;
+		switch (params.preamble) {
+		case CDP_INJECTION_CCK:
+			meta->pream_type = HTT_TX_MSDU_EXT2_DESC_PREAM_CCK;
+			break;
+		case CDP_INJECTION_HT:
+			meta->pream_type = HTT_TX_MSDU_EXT2_DESC_PREAM_HT;
+			break;
+		default:
+			meta->pream_type = HTT_TX_MSDU_EXT2_DESC_PREAM_OFDM;
+			break;
+		}
+	}
+	if (params.bandwidth_valid) {
+		meta->valid_bw_info = 1;
+		meta->dyn_bw = 0;
+		meta->bw_mask = params.bw_mask;
+	}
+	if (params.gi_valid) {
+		meta->valid_guard_interval = 1;
+		meta->guard_interval = params.guard_interval;
+	}
+	if (params.retries_valid) {
+		meta->valid_retries = 1;
+		meta->retry_limit = params.retries;
+	}
+	/* Per-packet requests must not change the helper peer's rate cache. */
+	meta->update_peer_cache = 0;
+	return true;
+}
+#endif
+
 #ifdef MESH_MODE_SUPPORT
 
 /**
@@ -4643,8 +4737,10 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 	dp_tx_override_flow_pool_id(soc, vdev, &msdu_info);
 
-	dp_tx_update_proto_stats(vdev, nbuf, msdu_info.tx_queue.desc_pool_id,
-				 TX_EXCEPTION);
+	if (!cdp_nbuf_is_injection(nbuf))
+		dp_tx_update_proto_stats(vdev, nbuf,
+					 msdu_info.tx_queue.desc_pool_id,
+					 TX_EXCEPTION);
 
 	if (qdf_unlikely(!dp_check_exc_metadata(tx_exc_metadata))) {
 		dp_tx_err("Invalid parameters in exception path");
@@ -4720,6 +4816,11 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 		dp_tx_add_tx_sniffer_meta_data(vdev, &msdu_info,
 					       tx_exc_metadata->ppdu_cookie);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+		if (cdp_nbuf_is_injection(nbuf) &&
+		    !dp_tx_add_injection_metadata(nbuf, &msdu_info))
+			goto fail;
+#endif
 	}
 
 
@@ -5405,6 +5506,13 @@ void dp_tx_reinject_handler(struct dp_soc *soc,
 
 	qdf_assert(vdev);
 
+	/* RAW injection has no stack or WDS reinjection owner. */
+	if (cdp_nbuf_is_injection(nbuf)) {
+		dp_tx_comp_free_buf(soc, tx_desc, false);
+		dp_tx_desc_release(soc, tx_desc, tx_desc->pool_id);
+		return;
+	}
+
 	dp_tx_debug("Tx reinject path");
 
 	DP_STATS_INC_PKT(vdev, tx_i[xmit_type].reinject_pkts, 1,
@@ -5515,6 +5623,13 @@ void dp_tx_inspect_handler(struct dp_soc *soc,
 			   uint8_t *status)
 {
 	uint8_t xmit_type = qdf_nbuf_get_vdev_xmit_type(tx_desc->nbuf);
+
+	if (cdp_nbuf_is_injection(tx_desc->nbuf)) {
+		dp_tx_comp_free_buf(soc, tx_desc, false);
+		dp_tx_desc_release(soc, tx_desc, tx_desc->pool_id);
+		return;
+	}
+
 	QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_INFO,
 			"%s Tx inspect path",
 			__func__);
@@ -6702,6 +6817,12 @@ dp_tx_comp_process_desc(struct dp_soc *soc,
 {
 	uint64_t time_latency = 0;
 	uint16_t peer_id = DP_INVALID_PEER_ID;
+
+	/* Keep the RAW skb on the owned unmap/free/descriptor-release path. */
+	if (cdp_nbuf_is_injection(desc->nbuf)) {
+		desc->flags |= DP_TX_DESC_FLAG_COMPLETED_TX;
+		return;
+	}
 
 	/*
 	 * m_copy/tx_capture modes are not supported for
@@ -7962,6 +8083,14 @@ void dp_tx_comp_process_tx_status(struct dp_soc *soc,
 		goto out;
 	}
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (cdp_nbuf_is_injection(nbuf)) {
+		wma_injection_dp_complete(NULL, nbuf, ts->status);
+		/* These are raw 802.11 frames, not Ethernet protocol statistics. */
+		goto out;
+	}
+#endif
+
 	length = dp_tx_get_pkt_len(tx_desc);
 
 	dp_status = dp_tx_hw_to_qdf(ts->status);
@@ -8139,6 +8268,9 @@ dp_tx_mcast_reinject_handler(struct dp_soc *soc, struct dp_tx_desc_s *desc)
 {
 	struct dp_vdev *vdev = NULL;
 	uint8_t xmit_type;
+
+	if (cdp_nbuf_is_injection(desc->nbuf))
+		return false;
 
 	if (desc->tx_status == HAL_TX_TQM_RR_MULTICAST_DROP) {
 		if (!soc->arch_ops.dp_tx_mcast_handler ||
