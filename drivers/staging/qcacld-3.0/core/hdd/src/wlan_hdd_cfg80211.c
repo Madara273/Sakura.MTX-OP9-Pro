@@ -18583,6 +18583,15 @@ static int __wlan_hdd_cfg80211_change_iface(struct wiphy *wiphy,
 	if (strnstr(ndev->name, "p2p", 3) && new_mode == QDF_STA_MODE)
 		new_mode = QDF_P2P_DEVICE_MODE;
 
+	/* Monitor transitions require a stopped interface before vdev teardown. */
+	if (new_mode != adapter->device_mode &&
+	    (new_mode == QDF_MONITOR_MODE ||
+	     adapter->device_mode == QDF_MONITOR_MODE) &&
+	    netif_running(ndev)) {
+		hdd_warn_rl("bring %s down before changing monitor mode", ndev->name);
+		return -EBUSY;
+	}
+
 	hdd_debug("Changing mode for '%s' from %s to %s",
 		  ndev->name,
 		  qdf_opmode_str(adapter->device_mode),
