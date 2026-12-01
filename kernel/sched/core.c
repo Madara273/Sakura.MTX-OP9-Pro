@@ -6190,15 +6190,6 @@ again:
 				cpumask_copy(new_mask, cpus_allowed);
 				goto again;
 			}
-#ifdef CONFIG_SCHED_WALT
-	} else {
-		retval = -EINVAL;
-	}
-
-	if (!retval && !(p->flags & PF_KTHREAD))
-		cpumask_and(&p->wts.cpus_requested,
-			in_mask, cpu_possible_mask);
-#endif
 		}
 #ifdef CONFIG_SCHED_WALT
 	} else {
