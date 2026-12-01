@@ -31,6 +31,7 @@
 #define TWA_RESUME true
 #endif
 #include <linux/susfs.h>
+#include <uapi/linux/susfs_runtime.h>
 #include "fuse/fuse_i.h"
 #include "mount.h"
 
@@ -2555,9 +2556,52 @@ void susfs_init(void) {\
 //void __init susfs_exit(void)
 
 /* Shared reboot-command payload ABI for KernelSU's transport adapters. */
+static void susfs_get_runtime_state(void __user **user_info)
+{
+	struct susfs_runtime_state info = { 0 };
+	int err = 0;
+
+	if (copy_from_user(&info, *user_info, sizeof(info))) {
+		err = -EFAULT;
+	} else if (info.abi_version != SUSFS_RUNTIME_ABI_VERSION) {
+		err = -EPROTONOSUPPORT;
+	} else if (info.size != sizeof(info) || info.reserved) {
+		err = -EINVAL;
+	}
+
+	memset(&info, 0, sizeof(info));
+	info.abi_version = SUSFS_RUNTIME_ABI_VERSION;
+	info.size = sizeof(info);
+	info.err = err;
+	if (err)
+		goto out;
+
+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+	info.supported |= SUSFS_RUNTIME_HIDE_MOUNTS;
+	if (static_key_enabled(&susfs_is_hide_sus_mnts_for_non_su_procs_enabled))
+		info.enabled |= SUSFS_RUNTIME_HIDE_MOUNTS;
+#endif
+#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+	info.supported |= SUSFS_RUNTIME_UNAME;
+	if (static_key_enabled(&susfs_is_uname_spoof_buffer_set))
+		info.enabled |= SUSFS_RUNTIME_UNAME;
+#endif
+#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+	info.supported |= SUSFS_RUNTIME_CMDLINE;
+	if (static_key_enabled(&susfs_is_fake_cmdline_or_bootconfig_buffer_set))
+		info.enabled |= SUSFS_RUNTIME_CMDLINE;
+#endif
+out:
+	if (copy_to_user(*user_info, &info, sizeof(info)))
+		SUSFS_LOGE("failed to return runtime state\n");
+}
+
 void susfs_handle_command(unsigned int cmd, void __user **arg)
 {
 	switch (cmd) {
+	case CMD_SUSFS_GET_RUNTIME_STATE:
+		susfs_get_runtime_state(arg);
+		break;
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:
 		susfs_set_sus_path_uid_filter(arg);
