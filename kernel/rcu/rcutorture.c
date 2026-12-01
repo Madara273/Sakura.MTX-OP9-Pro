@@ -2152,7 +2152,7 @@ static void rcutorture_one_extend_check(char *s, int curstate, int new, int old)
 	if (!IS_ENABLED(CONFIG_RCU_TORTURE_TEST_CHK_RDR_STATE) || in_nmi())
 		return;
 
-	WARN_ONCE(!(curstate & RCUTORTURE_RDR_IRQ) && irqs_disabled() && !in_hardirq() && !this_cpu_read(torture_in_scf_handler), ROEC_ARGS);
+	WARN_ONCE(!(curstate & RCUTORTURE_RDR_IRQ) && irqs_disabled() && !in_irq() && !this_cpu_read(torture_in_scf_handler), ROEC_ARGS);
 	WARN_ONCE((curstate & RCUTORTURE_RDR_IRQ) && !irqs_disabled(), ROEC_ARGS);
 
 	// If CONFIG_PREEMPT_COUNT=n, further checks are unreliable.
@@ -2169,7 +2169,7 @@ static void rcutorture_one_extend_check(char *s, int curstate, int new, int old)
 
 	// Interrupt handlers have all sorts of stuff disabled, so ignore
 	// unintended disabling.
-	if (in_serving_softirq() || in_hardirq() || this_cpu_read(torture_in_scf_handler))
+	if (in_serving_softirq() || in_irq() || this_cpu_read(torture_in_scf_handler))
 		return;
 
 	WARN_ONCE(cur_ops->extendables &&
@@ -2364,7 +2364,7 @@ rcutorture_extend_mask(int oldmask, struct torture_random_state *trsp)
 	/*
 	 * Don't mess with interrupt masking in interrupt handlers.
 	 */
-	if (in_hardirq() || this_cpu_read(torture_in_scf_handler))
+	if (in_irq() || this_cpu_read(torture_in_scf_handler))
 		mask &= ~(preempts_irq | bhs);
 
 	/*
@@ -2640,7 +2640,7 @@ static bool rcu_torture_one_read(struct torture_random_state *trsp, long myid)
 	// rcu_read_unlock() does not end the full segmented RCU read-side
 	// critical section.
 	if (cur_ops->is_task_rcu_boosted && cur_ops->is_task_rcu_boosted() &&
-	    !in_serving_softirq() && !in_hardirq() && !in_nmi() &&
+	    !in_serving_softirq() && !in_irq() && !in_nmi() &&
 	    READ_ONCE(firsttime) && xchg(&firsttime, 0)) {
 		WARN_ON_ONCE(deboost_timeliness_check);
 		nsegs = rtors.rtrsp - rtors.rtseg;
@@ -2662,7 +2662,7 @@ static DEFINE_TORTURE_RANDOM_PERCPU(rcu_torture_timer_rand);
 static void rcu_torture_timer(struct timer_list *unused)
 {
 	WARN_ON_ONCE(!in_serving_softirq());
-	WARN_ON_ONCE(in_hardirq());
+	WARN_ON_ONCE(in_irq());
 	WARN_ON_ONCE(in_nmi());
 	atomic_long_inc(&n_rcu_torture_timers);
 	(void)rcu_torture_one_read(this_cpu_ptr(&rcu_torture_timer_rand), -1);
