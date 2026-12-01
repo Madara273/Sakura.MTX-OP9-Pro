@@ -410,8 +410,7 @@ Prevents all processes from creating new io_uring instances. Enabling this
 shrinks the kernel's attack surface.
 
 = ======================================================================
-0 All processes can create io_uring instances as normal. This is the
-  default setting.
+0 All processes can create io_uring instances as normal.
 1 io_uring creation is disabled (io_uring_setup() will fail with
   -EPERM) for unprivileged processes not in the io_uring_group group.
   Existing io_uring instances can still be used.  See the
@@ -420,6 +419,11 @@ shrinks the kernel's attack surface.
   always fails with -EPERM. Existing io_uring instances can still be
   used.
 = ======================================================================
+
+The initial value is selected by ``CONFIG_IO_URING_DEFAULT_DISABLED``
+(0 by default). Changing this sysctl does not revoke existing rings or
+bypass SELinux and other access checks. Applications can be granted access
+in mode 1 through ``io_uring_group`` without giving them CAP_SYS_ADMIN.
 
 
 io_uring_group

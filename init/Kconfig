@@ -1775,6 +1775,22 @@ config IO_URING
 	  applications to submit and complete IO through submission and
 	  completion rings that are shared between the kernel and application.
 
+config IO_URING_DEFAULT_DISABLED
+	int "Default io_uring access restriction (0-2)"
+	depends on IO_URING && SYSCTL
+	range 0 2
+	default 0
+	help
+	  Initial value of kernel.io_uring_disabled. Use 0 to allow normal
+	  io_uring access, 1 to require CAP_SYS_ADMIN or membership in
+	  kernel.io_uring_group, or 2 to prevent creation of new rings.
+	  Existing rings are unaffected by runtime changes to this sysctl.
+
+	  Keep 0 for compatibility with applications using io_uring. A
+	  restricted build can select 1 and grant access to a dedicated group
+	  at runtime instead of granting applications administrative privileges.
+	  This option does not bypass SELinux or other access checks.
+
 config ADVISE_SYSCALLS
 	bool "Enable madvise/fadvise syscalls" if EXPERT
 	default y

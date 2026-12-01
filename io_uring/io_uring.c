@@ -1108,7 +1108,11 @@ static enum hrtimer_restart io_link_timeout_fn(struct hrtimer *timer);
 
 static struct kmem_cache *req_cachep;
 
+#ifdef CONFIG_SYSCTL
+static int __read_mostly sysctl_io_uring_disabled = CONFIG_IO_URING_DEFAULT_DISABLED;
+#else
 static int __read_mostly sysctl_io_uring_disabled;
+#endif
 static int __read_mostly sysctl_io_uring_group = -1;
 
 #ifdef CONFIG_SYSCTL
@@ -10398,7 +10402,7 @@ static inline bool io_uring_allowed(void)
 	if (disabled == 0 || capable(CAP_SYS_ADMIN))
 		return true;
 
-	io_uring_group = make_kgid(&init_user_ns, sysctl_io_uring_group);
+	io_uring_group = make_kgid(&init_user_ns, READ_ONCE(sysctl_io_uring_group));
 	if (!gid_valid(io_uring_group))
 		return false;
 
