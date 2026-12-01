@@ -51,6 +51,11 @@
 
 #include "rcu.h"
 
+#ifndef ASSERT_EXCLUSIVE_WRITER
+/* This kernel has no KCSAN exclusive-writer instrumentation. */
+#define ASSERT_EXCLUSIVE_WRITER(var) do { } while (0)
+#endif
+
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Paul E. McKenney <paulmck@linux.ibm.com> and Josh Triplett <josh@joshtriplett.org>");
 
