@@ -5,10 +5,10 @@
 
 #ifdef CONFIG_SCHED_CASS
 #ifdef CONFIG_SCHED_WALT
-int cass_select_task_rq_rt(struct task_struct *p, int prev_cpu, int sd_flag, int wake_flags, int sibling_count_hint);
+int cass_select_task_rq_rt(struct task_struct *p, int prev_cpu, int wake_flags, int sibling_count_hint);
 #define select_task_rq_rt cass_select_task_rq_rt
 #else
-int cass_select_task_rq_rt(struct task_struct *p, int prev_cpu, int sd_flag, int wake_flags);
+int cass_select_task_rq_rt(struct task_struct *p, int prev_cpu, int wake_flags);
 #define select_task_rq_rt cass_select_task_rq_rt
 #endif
 
