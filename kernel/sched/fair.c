@@ -159,7 +159,7 @@ static void update_burst_score(struct sched_entity *se) {
 	se->burst_score = se->burst_penalty >> 2;
 
 	u8 new_prio = min(39, prio + se->burst_score);
-	if (new_prio != prev_prio) {
+	if (new_prio != prev_prio && !task_has_idle_policy(p)) {
 		struct load_weight lw = {
 			.weight = scale_load(sched_prio_to_weight[new_prio]),
 			.inv_weight = sched_prio_to_wmult[new_prio],
