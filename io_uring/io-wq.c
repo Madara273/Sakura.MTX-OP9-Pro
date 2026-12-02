@@ -30,6 +30,7 @@ enum {
 
 enum {
 	IO_WQ_BIT_EXIT		= 0,	/* wq exiting */
+	IO_WQ_BIT_EXIT_ON_IDLE	= 1,	/* allow all idle workers to exit */
 };
 
 enum {
@@ -646,8 +647,27 @@ loop:
 			io_worker_handle_work(worker);
 			goto loop;
 		}
-		/* timed out, exit unless we're the last worker */
-		if (last_timeout && acct->nr_workers > 1) {
+		/*
+		 * Keep the final worker while this task still uses a ring. Once
+		 * unused, all idle workers may leave, except a worker with an
+		 * accounted creation request pending on the owning task.
+		 */
+		if (((last_timeout && acct->nr_workers > 1) ||
+		     test_bit(IO_WQ_BIT_EXIT_ON_IDLE, &wq->state)) &&
+		    !test_bit(0, &worker->create_state)) {
+			/*
+			 * Unlike newer io-wq, wqe->lock protects both the work
+			 * queue and worker lists here. Withdraw the worker and
+			 * its running count before allowing a new enqueue to
+			 * observe it. The empty-queue check above is serialized
+			 * with enqueue by this same lock.
+			 */
+			if (worker->flags & IO_WORKER_F_FREE) {
+				worker->flags &= ~IO_WORKER_F_FREE;
+				hlist_nulls_del_init_rcu(&worker->nulls_node);
+			}
+			worker->flags &= ~(IO_WORKER_F_UP | IO_WORKER_F_RUNNING);
+			atomic_dec(&acct->nr_running);
 			acct->nr_workers--;
 			raw_spin_unlock(&wqe->lock);
 			__set_current_state(TASK_RUNNING);
@@ -880,6 +900,25 @@ static bool io_wq_worker_wake(struct io_worker *worker, void *data)
 	task_work_notify_signal(worker->task);
 	wake_up_process(worker->task);
 	return false;
+}
+
+void io_wq_set_exit_on_idle(struct io_wq *wq, bool enable)
+{
+	int node;
+
+	if (!wq->task)
+		return;
+	if (!enable) {
+		clear_bit(IO_WQ_BIT_EXIT_ON_IDLE, &wq->state);
+		return;
+	}
+	if (test_and_set_bit(IO_WQ_BIT_EXIT_ON_IDLE, &wq->state))
+		return;
+
+	rcu_read_lock();
+	for_each_node(node)
+		io_wq_for_each_worker(wq->wqes[node], io_wq_worker_wake, NULL);
+	rcu_read_unlock();
 }
 
 static void io_run_cancel(struct io_wq_work *work, struct io_wqe *wqe)
