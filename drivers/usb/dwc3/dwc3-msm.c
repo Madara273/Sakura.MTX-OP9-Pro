@@ -4580,6 +4580,13 @@ static int dwc3_msm_interconnect_vote_populate(struct dwc3_msm *mdwc)
 	int ret_svs = 0, ret = 0;
 	u32 *vv_nom, *vv_svs;
 
+	/* Boards without overrides use the static nominal and SVS votes. */
+	if (!of_find_property(mdwc->dev->of_node,
+			      "qcom,interconnect-values-nom", NULL) &&
+	    !of_find_property(mdwc->dev->of_node,
+			      "qcom,interconnect-values-svs", NULL))
+		return 0;
+
 	count = of_property_count_strings(mdwc->dev->of_node,
 						"interconnect-names");
 	if (count < 0) {
