@@ -2888,6 +2888,9 @@ void sched_ttwu_pending(void *arg)
 	if (!llist)
 		return;
 
+	/* The queued wakeups are now being drained on this CPU. */
+	WRITE_ONCE(rq->ttwu_pending, 0);
+
 	rq_lock_irqsave(rq, &rf);
 	update_rq_clock(rq);
 
