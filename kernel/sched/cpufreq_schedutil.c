@@ -34,6 +34,7 @@ struct sugov_policy {
 	s64			down_rate_delay_ns;
 	unsigned int		next_freq;
 	unsigned int		cached_raw_freq;
+	bool			cached_raw_freq_invalid;
 
 	/* The next fields are only needed if fast switch cannot be used: */
 	struct			irq_work irq_work;
@@ -151,7 +152,9 @@ static inline bool use_pelt(void)
 static bool sugov_update_next_freq(struct sugov_policy *sg_policy, u64 time,
 				   unsigned int next_freq)
 {
-	if (sg_policy->need_freq_update) {
+	bool force_update = sg_policy->need_freq_update;
+
+	if (force_update) {
 		sg_policy->need_freq_update = false;
 		if (sg_policy->next_freq == next_freq &&
 		    !cpufreq_driver_test_flags(CPUFREQ_NEED_UPDATE_LIMITS))
@@ -160,16 +163,26 @@ static bool sugov_update_next_freq(struct sugov_policy *sg_policy, u64 time,
 		return false;
 	}
 
-	if (sugov_up_down_rate_limit(sg_policy, time, next_freq)) {
+	if (!force_update && sugov_up_down_rate_limit(sg_policy, time, next_freq)) {
 		/* The cached request was not applied; retry it after the delay. */
-		sg_policy->need_freq_update = true;
+		sg_policy->cached_raw_freq_invalid = true;
 		return false;
 	}
 
-	if (sg_policy->next_freq > next_freq) {
+	if (!force_update && sg_policy->next_freq > next_freq) {
+		struct cpufreq_policy *policy = sg_policy->policy;
+
 		next_freq = (sg_policy->next_freq + next_freq) >> 1;
+		if (policy->freq_table) {
+			int index = cpufreq_frequency_table_target(policy, next_freq,
+							 CPUFREQ_RELATION_H);
+
+			next_freq = policy->freq_table[index].frequency;
+		}
+		/* Resolve the final request and prime the driver's cached index. */
+		next_freq = cpufreq_driver_resolve_freq(policy, next_freq);
 		/* Keep converging towards the requested frequency. */
-		sg_policy->need_freq_update = true;
+		sg_policy->cached_raw_freq_invalid = true;
 	}
 
 	sg_policy->next_freq = next_freq;
@@ -233,10 +246,12 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 		freq = map_util_freq(util, freq, max);
 
 	trace_sugov_next_freq(policy->cpu, util, max, freq);
-	if (freq == sg_policy->cached_raw_freq && !sg_policy->need_freq_update)
+	if (freq == sg_policy->cached_raw_freq && !sg_policy->need_freq_update &&
+	    !sg_policy->cached_raw_freq_invalid)
 		return sg_policy->next_freq;
 
 	sg_policy->cached_raw_freq = freq;
+	sg_policy->cached_raw_freq_invalid = false;
 	return cpufreq_driver_resolve_freq(policy, freq);
 }
 
@@ -840,6 +855,7 @@ static int sugov_start(struct cpufreq_policy *policy)
 	sg_policy->limits_changed		= false;
 	sg_policy->need_freq_update = cpufreq_driver_test_flags(CPUFREQ_NEED_UPDATE_LIMITS);
 	sg_policy->cached_raw_freq		= 0;
+	sg_policy->cached_raw_freq_invalid	= true;
 
 	for_each_cpu(cpu, policy->cpus) {
 		struct sugov_cpu *sg_cpu = &per_cpu(sugov_cpu, cpu);
