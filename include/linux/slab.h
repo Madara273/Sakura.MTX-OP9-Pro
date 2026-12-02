@@ -18,6 +18,7 @@
 #include <linux/rcupdate.h>
 #include <linux/workqueue.h>
 #include <linux/percpu-refcount.h>
+#include <linux/cleanup.h>
 
 
 /*
@@ -203,6 +204,8 @@ size_t __ksize(const void *);
 size_t ksize(const void *);
 bool kmem_valid_obj(void *object);
 void kmem_dump_obj(void *object);
+
+DEFINE_FREE(kfree, void *, if (_T) kfree(_T))
 
 #ifdef CONFIG_HAVE_HARDENED_USERCOPY_ALLOCATOR
 void __check_heap_object(const void *ptr, unsigned long n, struct page *page,
