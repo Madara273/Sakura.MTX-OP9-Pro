@@ -179,6 +179,8 @@ struct cpuset {
 	int nr_migrate_dl_tasks;
 	/* DL bandwidth that needs destination reservation for this attach. */
 	u64 sum_migrate_dl_bw;
+	/* CPU of the temporary attach reservation, or -1. */
+	int dl_bw_cpu;
 };
 
 /*
@@ -300,6 +302,7 @@ static struct cpuset top_cpuset = {
 	.flags = ((1 << CS_ONLINE) | (1 << CS_CPU_EXCLUSIVE) |
 		  (1 << CS_MEM_EXCLUSIVE)),
 	.partition_root_state = PRS_ENABLED,
+	.dl_bw_cpu = -1,
 };
 
 /**
@@ -2225,6 +2228,7 @@ static void reset_migrate_dl_data(struct cpuset *cs)
 {
 	cs->nr_migrate_dl_tasks = 0;
 	cs->sum_migrate_dl_bw = 0;
+	cs->dl_bw_cpu = -1;
 }
 
 /* Called by cgroups to determine if a cpuset is usable; cpuset_mutex held */
@@ -2241,6 +2245,7 @@ static int cpuset_can_attach(struct cgroup_taskset *tset)
 	cs = css_cs(css);
 
 	mutex_lock(&cpuset_mutex);
+	reset_migrate_dl_data(cs);
 
 	/* allow moving tasks into an empty cpuset if on default hierarchy */
 	ret = -ENOSPC;
@@ -2273,16 +2278,15 @@ static int cpuset_can_attach(struct cgroup_taskset *tset)
 
 	cpu = cpumask_any_and(cpu_active_mask, cs->effective_cpus);
 	if (unlikely(cpu >= nr_cpu_ids)) {
-		reset_migrate_dl_data(cs);
 		ret = -EINVAL;
 		goto out_unlock;
 	}
 
 	ret = dl_bw_alloc(cpu, cs->sum_migrate_dl_bw);
 	if (ret) {
-		reset_migrate_dl_data(cs);
 		goto out_unlock;
 	}
+	cs->dl_bw_cpu = cpu;
 
 out_success:
 	/*
@@ -2292,6 +2296,8 @@ out_success:
 	cs->attach_in_progress++;
 	ret = 0;
 out_unlock:
+	if (ret)
+		reset_migrate_dl_data(cs);
 	mutex_unlock(&cpuset_mutex);
 	return ret;
 }
@@ -2309,12 +2315,9 @@ static void cpuset_cancel_attach(struct cgroup_taskset *tset)
 	if (!cs->attach_in_progress)
 		wake_up(&cpuset_attach_wq);
 
-	if (cs->nr_migrate_dl_tasks) {
-		int cpu = cpumask_any(cs->effective_cpus);
-
-		dl_bw_free(cpu, cs->sum_migrate_dl_bw);
-		reset_migrate_dl_data(cs);
-	}
+	if (cs->dl_bw_cpu >= 0)
+		dl_bw_free(cs->dl_bw_cpu, cs->sum_migrate_dl_bw);
+	reset_migrate_dl_data(cs);
 
 	mutex_unlock(&cpuset_mutex);
 }
