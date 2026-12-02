@@ -2540,7 +2540,13 @@ static inline bool io_run_task_work(void)
 		__set_current_state(TASK_RUNNING);
 		tracehook_notify_resume(NULL);
 	}
-	return task_work_run_pending();
+	if (test_thread_flag(TIF_NOTIFY_SIGNAL) || current->task_works) {
+		__set_current_state(TASK_RUNNING);
+		tracehook_notify_signal();
+		return true;
+	}
+
+	return false;
 }
 
 /*
@@ -7780,7 +7786,7 @@ static int io_run_task_work_sig(void)
 		return 1;
 	if (!signal_pending(current))
 		return 0;
-	if (READ_ONCE(current->jobctl) & JOBCTL_TASK_WORK)
+	if (test_thread_flag(TIF_NOTIFY_SIGNAL))
 		return -ERESTARTSYS;
 	return -EINTR;
 }
