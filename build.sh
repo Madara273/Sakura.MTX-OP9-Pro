@@ -387,6 +387,10 @@ build_kernel() {
 		log_echo "${TIME_COLOR}${TIME_FMT} ${COLORS[$level]}" "$line"
 
 	done
+	local build_status=$?
+	if [ "$build_status" -ne 0 ]; then
+		return "$build_status"
+	fi
 
 	# ---- Module installation ----
 	MODULES_DIR="$TARGET_OUT/modules_inst"
