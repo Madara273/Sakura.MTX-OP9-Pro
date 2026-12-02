@@ -201,7 +201,7 @@ static vm_fault_t vvar_fault(const struct vm_special_mapping *sm,
 		if (timens_page)
 			pfn = page_to_pfn(timens_page);
 		else
-			pfn = sym_to_pfn(vdso_data_store);
+			pfn = sym_to_pfn(&vdso_data_store);
 		break;
 #ifdef CONFIG_TIME_NS
 	case VVAR_TIMENS_PAGE_OFFSET:
@@ -214,7 +214,7 @@ static vm_fault_t vvar_fault(const struct vm_special_mapping *sm,
 		 */
 		if (!timens_page)
 			return VM_FAULT_SIGBUS;
-		pfn = sym_to_pfn(vdso_data_store);
+		pfn = sym_to_pfn(&vdso_data_store);
 		break;
 #endif /* CONFIG_TIME_NS */
 	default:
