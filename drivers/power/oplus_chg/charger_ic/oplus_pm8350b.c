@@ -68,21 +68,23 @@ static bool is_usb_ocm_available(struct pm8350b_typec_dev *dev)
 
 int oplus_reg_read(struct pm8350b_typec_dev *chip, u16 addr, u8 *val)
 {
+	struct regmap *regmap;
 	unsigned int value;
-	int rc = 0;
+	int rc;
 
-	if (chip == NULL) {
-		pr_err("pm8350b_typec_dev is NULL");
+	if (!chip)
 		return -ENODEV;
-	}
 
-	if (chip->regmap != NULL) {
-		rc = regmap_read(chip->regmap, addr, &value);
-		if (rc >= 0)
-			*val = (u8)value;
-	}
+	regmap = READ_ONCE(chip->regmap);
+	if (!regmap)
+		return -ENODEV;
 
-	return rc;
+	rc = regmap_read(regmap, addr, &value);
+	if (rc < 0)
+		return rc;
+
+	*val = (u8)value;
+	return 0;
 }
 
 /*
@@ -303,45 +305,40 @@ static struct oplus_chg_ic_typec_ops pm8350b_dev_ops = {
 
 static int dev_is_pm8350b(struct device *dev, void *name)
 {
-	if (dev->of_node != NULL && !strcmp(dev->of_node->name, name)) {
-		pr_err("dev %s found!!\n", name);
-		return 1;
-	}
-
-	return 0;
+	return dev->of_node && of_node_name_eq(dev->of_node, name);
 }
-struct device *soc_find_pm8350b(struct device *soc_dev)
+
+static struct device *find_pm8350b_path(struct device *soc_dev,
+				      const char * const *path, size_t count)
 {
-	char *path1[] = {"qcom,spmi-debug", "qcom,spmi-debug", "qcom,pm8350b-debug"};
-	char *path2[] = {"qcom,pmic_glink_log", "qcom,spmi_glink_debug", "spmi", "qcom,pm8350b-debug"};
+	struct device *dev = get_device(soc_dev);
+	struct device *next;
+	size_t i;
+
+	for (i = 0; dev && i < count; i++) {
+		next = device_find_child(dev, (void *)path[i], dev_is_pm8350b);
+		put_device(dev);
+		dev = next;
+	}
+
+	return dev;
+}
+
+static struct device *soc_find_pm8350b(struct device *soc_dev)
+{
+	static const char * const path1[] = {
+		"qcom,spmi-debug", "qcom,spmi-debug", "qcom,pm8350b-debug"
+	};
+	static const char * const path2[] = {
+		"qcom,pmic_glink_log", "qcom,spmi_glink_debug", "spmi",
+		"qcom,pm8350b-debug"
+	};
 	struct device *dev;
-	int i;
 
-	dev = soc_dev;
-	for (i = 0; i < (sizeof(path1)/sizeof(char *)); i++) {
-		dev = device_find_child(dev, path1[i], dev_is_pm8350b);
-		if (dev == NULL) {
-			pr_err("dev %s not found!!", path1[i]);
-			break;
-		} else {
-			pr_err("dev %s found!!", path1[i]);
-		}
-	}
+	dev = find_pm8350b_path(soc_dev, path1, ARRAY_SIZE(path1));
+	if (!dev)
+		dev = find_pm8350b_path(soc_dev, path2, ARRAY_SIZE(path2));
 
-	if (dev == NULL) {
-		dev = soc_dev;
-		for (i = 0; i < (sizeof(path2)/sizeof(char *)); i++) {
-			dev = device_find_child(dev, path2[i], dev_is_pm8350b);
-			if (dev == NULL) {
-				pr_err("dev %s not found!!", path2[i]);
-				return NULL;
-			} else {
-				pr_err("dev %s found!!", path2[i]);
-			}
-		}
-	}
-
-	pr_err("dev pm8350b-debug found!!\n");
 	return dev;
 }
 
@@ -350,27 +347,22 @@ static void oplus_get_regmap_work(struct work_struct *work)
 	struct delayed_work *dwork = to_delayed_work(work);
 	struct pm8350b_typec_dev *chip = container_of(dwork,
 				struct pm8350b_typec_dev, get_regmap_work);
+	struct device *soc_dev = chip->dev->parent->parent->parent;
 	struct device *dev;
-	struct device *soc_dev;
-	static int count = 5;
-	soc_dev = chip->dev->parent->parent->parent;
+	struct regmap *regmap;
 
 	dev = soc_find_pm8350b(soc_dev);
-	if (dev == NULL) {
-		if (count --) {
-			pr_err("qcom,pm8350b-debug not found, retry count: %d\n", count);
-			schedule_delayed_work(&chip->get_regmap_work, msecs_to_jiffies(1000));
-		} else {
-			pr_err("qcom,pm8350b-debug not found, retry done\n");
-		}
-		return;
-	} else {
-		chip->regmap = dev_get_regmap(dev, NULL);
-		if (!chip->regmap) {
-			pr_err("pm8350b regmap is missing\n");
+	if (dev) {
+		regmap = dev_get_regmap(dev, NULL);
+		put_device(dev);
+		if (regmap) {
+			WRITE_ONCE(chip->regmap, regmap);
 			return;
 		}
 	}
+
+	dev_dbg(chip->dev, "PM8350B register transport not ready, retrying\n");
+	schedule_delayed_work(&chip->get_regmap_work, msecs_to_jiffies(1000));
 }
 
 static int oplus_chg_typec_driver_probe(struct platform_device *pdev)
@@ -438,6 +430,8 @@ reg_ic_err:
 static int oplus_chg_typec_driver_remove(struct platform_device *pdev)
 {
 	struct pm8350b_typec_dev *chip = platform_get_drvdata(pdev);
+
+	cancel_delayed_work_sync(&chip->get_regmap_work);
 
 	if (!gpio_is_valid(chip->ext1_en))
 		gpio_free(chip->ext1_en);

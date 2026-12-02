@@ -870,31 +870,32 @@ static void oplus_connector_temp_check_work(struct work_struct *work)
 	static int count_temp125 = 3;
 	static bool check_pass;
 
-	oplus_chg_vbus_status(bcdev, &bcdev->vbus_present);
+	rc = oplus_chg_vbus_status(bcdev, &bcdev->vbus_present);
+	if (rc < 0)
+		goto retry_read;
+
 	if (!bcdev->vbus_present) {
-	int retry_vbus = 0;
-	bool vbus_stable = false;
+		int retry_vbus;
 
-	for (retry_vbus = 0; retry_vbus < 3; retry_vbus++) {
-		msleep(100);
-		oplus_chg_vbus_status(bcdev, &bcdev->vbus_present);
-		if (bcdev->vbus_present) {
-			vbus_stable = true;
-			break;
+		for (retry_vbus = 0; retry_vbus < 3; retry_vbus++) {
+			msleep(100);
+			rc = oplus_chg_vbus_status(bcdev, &bcdev->vbus_present);
+			if (rc < 0)
+				goto retry_read;
+			if (bcdev->vbus_present)
+				break;
 		}
-	}
 
-	if (!vbus_stable) {
-		if (!check_pass && count--) {
-			schedule_delayed_work(&bcdev->connector_check_work,
-				msecs_to_jiffies(1500));
-			pr_err("Vbus not ready when protect algorithm runs, retry!! count: %d", count);
-		} else {
-			pr_warn("Vbus not present after retries, giving up");
-			count = 5;	// reset for next time
-		}
-		check_pass = false;
-		return;
+		if (!bcdev->vbus_present) {
+			if (!check_pass && count > 0) {
+				count--;
+				schedule_delayed_work(&bcdev->connector_check_work,
+					msecs_to_jiffies(1500));
+			} else {
+				count = 5;
+			}
+			check_pass = false;
+			return;
 		}
 	}
 
@@ -903,10 +904,8 @@ static void oplus_connector_temp_check_work(struct work_struct *work)
 
 	bcdev->connector_temp = get_usb_temp(bcdev);
 	rc = oplus_chg_get_batt_temp(bcdev, &batt_temp);
-	if (rc < 0) {
-		pr_err("batt temp read error, return!!");
-		return;
-	}
+	if (rc < 0)
+		goto retry_read;
 	interval_temp = bcdev->connector_temp - batt_temp/10;
 	count = 5;
 	check_pass = true;
@@ -998,6 +997,12 @@ static void oplus_connector_temp_check_work(struct work_struct *work)
 		schedule_delayed_work(&bcdev->connector_check_work, msecs_to_jiffies(50));
 	else
 		pr_debug("connector_temp:%d\n", bcdev->connector_temp);
+	return;
+
+retry_read:
+	pr_err_ratelimited("connector monitor read failed, rc=%d; retrying\n", rc);
+	schedule_delayed_work(&bcdev->connector_check_work,
+		msecs_to_jiffies(1500));
 }
 
 #define connector_RECOVERY_CHECK_INTERVAL 3000 //ms
