@@ -152,11 +152,17 @@ static bool sugov_update_next_freq(struct sugov_policy *sg_policy, u64 time,
 	if (sg_policy->next_freq == next_freq)
 		return false;
 
-	if (sugov_up_down_rate_limit(sg_policy, time, next_freq))
+	if (sugov_up_down_rate_limit(sg_policy, time, next_freq)) {
+		/* The cached request was not applied; retry it after the delay. */
+		sg_policy->need_freq_update = true;
 		return false;
+	}
 
-	if (sg_policy->next_freq > next_freq)
+	if (sg_policy->next_freq > next_freq) {
 		next_freq = (sg_policy->next_freq + next_freq) >> 1;
+		/* Keep converging towards the requested frequency. */
+		sg_policy->need_freq_update = true;
+	}
 
 	sg_policy->next_freq = next_freq;
 	sg_policy->last_freq_update_time = time;
