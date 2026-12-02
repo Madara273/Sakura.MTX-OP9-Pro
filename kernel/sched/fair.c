@@ -10783,10 +10783,14 @@ int active_load_balance_cpu_stop(void *data)
 	push_task = busiest_rq->wrq.push_task;
 	target_cpu = busiest_rq->push_cpu;
 	if (push_task) {
+		/* Revalidate the task after the asynchronous stop-work delay. */
 		if (task_on_rq_queued(push_task) &&
 			push_task->state == TASK_RUNNING &&
 			task_cpu(push_task) == busiest_cpu &&
-					cpu_online(target_cpu)) {
+			push_task->sched_class == &fair_sched_class &&
+			!is_migration_disabled(push_task) &&
+			cpumask_test_cpu(target_cpu, push_task->cpus_ptr) &&
+			!cpu_isolated(target_cpu) && cpu_online(target_cpu)) {
 			update_rq_clock(busiest_rq);
 			detach_task(push_task, &env);
 			push_task_detached = 1;
