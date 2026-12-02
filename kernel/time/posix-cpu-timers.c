@@ -454,7 +454,7 @@ static int posix_cpu_timer_create(struct k_itimer *new_timer)
  */
 static struct task_struct *timer_lock_sighand(struct k_itimer *timer, unsigned long *flags)
 {
-	enum pid_type type = cpu_timer_pid_type(timer);
+	enum pid_type type = clock_pid_type(timer->it_clock);
 	struct cpu_timer *ctmr = &timer->it.cpu;
 
 	rcu_read_lock();
@@ -580,15 +580,6 @@ static void arm_timer(struct k_itimer *timer, struct task_struct *p)
 	struct cpu_timer *ctmr = &timer->it.cpu;
 	u64 newexp = cpu_timer_getexpires(ctmr);
 	struct posix_cputimer_base *base;
-	struct task_struct *p;
-
-	rcu_read_lock();
-	p = cpu_timer_task_rcu(timer);
-	if (!p) {
-		rcu_read_unlock();
-		return;
-	}
-
 	if (CPUCLOCK_PERTHREAD(timer->it_clock))
 		base = p->posix_cputimers.bases + clkidx;
 	else
@@ -1053,11 +1044,6 @@ static void posix_cpu_timer_rearm(struct k_itimer *timer)
 	p = timer_lock_sighand(timer, &flags);
 	if (unlikely(!p))
 		return;
-
-	/* Protect timer list r/w in arm_timer() */
-	sighand = lock_task_sighand(p, &flags);
-	if (unlikely(sighand == NULL))
-		goto out;
 
 	/*
 	 * Fetch the current sample and update the timer's expiry time.
