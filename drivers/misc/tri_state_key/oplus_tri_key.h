@@ -65,6 +65,7 @@ struct dhall_operations {
 
 struct extcon_dev_data {
 	struct work_struct dwork;
+	unsigned long pending_irqs;
 	struct work_struct register_work;
 	struct extcon_dev *edev;
 	struct device *dev;

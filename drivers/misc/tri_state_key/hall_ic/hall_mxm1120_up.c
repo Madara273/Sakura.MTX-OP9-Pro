@@ -285,7 +285,7 @@ static irqreturn_t m1120_up_irq_handler(int irq, void *dev_id)
 
 	disable_irq_nosync(p_m1120_data->irq);
 	__pm_wakeup_event(&p_m1120_data->source, 2000);
-	oplus_hall_irq_handler(0);
+	oplus_hall_irq_handler(DHALL_1);
 
 	return IRQ_HANDLED;
 }

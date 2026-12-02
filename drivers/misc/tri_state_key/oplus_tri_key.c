@@ -10,6 +10,7 @@
  */
 
 #include <linux/errno.h>
+#include <linux/bitops.h>
 #include <linux/i2c.h>
 #include <linux/mutex.h>
 #include <linux/types.h>
@@ -102,13 +103,19 @@ static short calib_dnHall_UM_distance, calib_dnHall_MD_distance;
 static short calib_upHall_UM_distance, calib_upHall_MD_distance;
 static short calib_upHall_UD_distance, calib_dnHall_UD_distance;
 
-void oplus_hall_disable_irq(bool enable)
+static void oplus_hall_finish_irq(struct extcon_dev_data *chip)
 {
+	unsigned long pending;
+
 	oplus_hall_clear_irq(DHALL_0);
 	oplus_hall_clear_irq(DHALL_1);
 
-	g_the_chip->dhall_down_ops->enable_irq(enable);
-	g_the_chip->dhall_up_ops->enable_irq(enable);
+	/* IRQs can coalesce into one work item; only unmask their sources. */
+	pending = xchg(&chip->pending_irqs, 0UL);
+	if (pending & BIT(DHALL_0))
+		chip->dhall_down_ops->enable_irq(true);
+	if (pending & BIT(DHALL_1))
+		chip->dhall_up_ops->enable_irq(true);
 }
 
 int oplus_hall_enable_irq(unsigned int id, bool enable)
@@ -814,10 +821,14 @@ static int judge_calibration_data(struct extcon_dev_data *chip)
 int oplus_hall_irq_handler(unsigned int id)
 {
 	TRI_KEY_LOG("%d tri_key:call :%s\n", id, __func__);
+	if (id != DHALL_0 && id != DHALL_1)
+		return IRQ_NONE;
 	if (!g_the_chip)
 		TRI_KEY_LOG("g_the_chip null\n ");
-	else
+	else {
+		set_bit(id, &g_the_chip->pending_irqs);
 		schedule_work(&g_the_chip->dwork);
+	}
 	return IRQ_HANDLED;
 }
 EXPORT_SYMBOL(oplus_hall_irq_handler);
@@ -972,7 +983,7 @@ fail:
 	if (res < 0)
 		TRI_KEY_LOG("tri_key:dev_work failed,res =%d\n", res);
 FINAL:
-	oplus_hall_disable_irq(1);
+	oplus_hall_finish_irq(chip);
 
 	TRI_KEY_LOG("%s achieve\n", __func__);
 	mutex_unlock(&chip->mtx);
