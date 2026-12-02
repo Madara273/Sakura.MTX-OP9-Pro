@@ -1022,7 +1022,8 @@ ret_to_user:
 	disable_daif
 	gic_prio_kentry_setup tmp=x3
 	ldr	x1, [tsk, #TSK_TI_FLAGS]
-	and	x2, x1, #_TIF_WORK_MASK
+	mov	x2, #_TIF_WORK_MASK
+	and	x2, x1, x2
 	cbnz	x2, work_pending
 finish_ret_to_user:
 	enable_step_tsk x1, x2
