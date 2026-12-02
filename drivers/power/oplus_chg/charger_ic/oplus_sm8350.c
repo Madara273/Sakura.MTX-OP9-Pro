@@ -2432,7 +2432,7 @@ static int smbchg_usb_get_input_current_limit(int *curr_ua)
 	if (rc)
 		chg_err("can't read input current limit, rc=%d\n", rc);
 	else
-		*curr_ua = pst->prop[OCM_TYPE_USB];
+		*curr_ua = pst->prop[prop_id];
 
 	return rc;
 }
