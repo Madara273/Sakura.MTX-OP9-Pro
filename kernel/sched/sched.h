@@ -204,6 +204,10 @@ struct walt_sched_cluster {
 extern cpumask_t asym_cap_sibling_cpus;
 #endif /* CONFIG_SCHED_WALT */
 
+/* Bound shifts to avoid undefined behaviour after repeated balance failures. */
+#define shr_bound(val, shift) \
+	((val) >> min_t(typeof(shift), (shift), BITS_PER_TYPE(typeof(val)) - 1))
+
 /* task_struct::on_rq states: */
 #define TASK_ON_RQ_QUEUED	1
 #define TASK_ON_RQ_MIGRATING	2
