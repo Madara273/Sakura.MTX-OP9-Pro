@@ -405,7 +405,6 @@ asmlinkage void do_notify_resume(struct pt_regs *regs,
 		do_signal(regs, syscall);
 
 	if (thread_flags & _TIF_NOTIFY_RESUME) {
-		clear_thread_flag(TIF_NOTIFY_RESUME);
 		tracehook_notify_resume(regs);
 	}
 }
