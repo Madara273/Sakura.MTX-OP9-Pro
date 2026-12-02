@@ -165,62 +165,76 @@ static int sec_enable_edge_limit(struct chip_data_s6sy792 *chip_info, int enable
 {
 	int ret = -1;
 	unsigned char buf[5] = {0};
+	unsigned char cmd[3] = {0};
 	unsigned char extra_cmd[3] = {0};
+	bool landscape = (enable == LANDSCAPE_SCREEN_90) || (enable == LANDSCAPE_SCREEN_270);
 
 	TPD_INFO("limit_switch is %d\n", enable);
+
+	/*grip direction: 0 portrait, 1 landscape 90, 2 landscape 270*/
+	if (enable == LANDSCAPE_SCREEN_90)
+		cmd[0] = 0x01;
+	else if (enable == LANDSCAPE_SCREEN_270)
+		cmd[0] = 0x02;
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_DIRECTION, 3, cmd);
+	if (ret < 0)
+		goto out;
+
 	/*dead zone type 1*/
-	if ((enable == LANDSCAPE_SCREEN_90) || (enable == LANDSCAPE_SCREEN_270))
-		buf[2] = 0x05;
-	else	/*portrait*/
-		buf[2] = 0x14;
+	buf[2] = landscape ? 0x05 : 0x14;
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_AREA, 5, buf);
+	if (ret < 0)
+		goto out;
 
 	/*dead zone type 2*/
 	buf[0] = 0x01;
-	if ((enable == LANDSCAPE_SCREEN_90) || (enable == LANDSCAPE_SCREEN_270)) {
-		buf[2] = 0x28;
-		buf[4] = 0x50;
-	} else {/*portrait*/
-		buf[2] = 0x1E;
-		buf[4] = 0x50;
-	}
+	buf[2] = landscape ? 0x28 : 0x1E;
+	buf[4] = 0x50;
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_AREA, 5, buf);
+	if (ret < 0)
+		goto out;
+
 	/*long press reject zone*/
 	buf[0] = 0x02;
-	buf[2] = 0x16;
+	buf[2] = landscape ? 0x0F : 0x16;
 	buf[4] = 0x0A;
-
-	if ((enable == LANDSCAPE_SCREEN_90) || (enable == LANDSCAPE_SCREEN_270))
-		buf[2] = 0x0F;
-
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_AREA, 5, buf);
+	if (ret < 0)
+		goto out;
 	extra_cmd[0] = 0x02;
 	extra_cmd[1] = 0x14;
 	extra_cmd[2] = 0x46;
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_PARA, 3, extra_cmd);
+	if (ret < 0)
+		goto out;
 
 	/*large touch reject zone*/
 	buf[0] = 0x03;
-	buf[2] = 0x64;
+	buf[2] = landscape ? 0x28 : 0x64;
 	buf[4] = 0x64;
-
-	if ((enable == LANDSCAPE_SCREEN_90) || (enable == LANDSCAPE_SCREEN_270))
-		buf[2] = 0x28;
-	
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_AREA, 5, buf);
+	if (ret < 0)
+		goto out;
 	extra_cmd[0] = 0x03;
 	extra_cmd[1] = 0x0F;
 	extra_cmd[2] = 0x10;
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_PARA, 3, extra_cmd);
+	if (ret < 0)
+		goto out;
 
 	/*corner long press reject zone*/
 	buf[0] = 0x04;
-	if ((enable == LANDSCAPE_SCREEN_90) || (enable == LANDSCAPE_SCREEN_270)) {
-		buf[2] = 0x48;
-		buf[4] = 0xDC;
-	} else {
-		buf[2] = 0x32;
-		buf[4] = 0xF0;
-	}
-
+	buf[2] = landscape ? 0x48 : 0x32;
+	buf[4] = landscape ? 0xDC : 0xF0;
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_AREA, 5, buf);
+	if (ret < 0)
+		goto out;
 	extra_cmd[0] = 0x04;
 	extra_cmd[1] = 0x32;
 	extra_cmd[2] = 0x00;
-
+	ret = touch_i2c_write_block(chip_info->client, SEC_CMD_GRIP_PARA, 3, extra_cmd);
+out:
+	TPD_INFO("%s: direction %d %s\n", __func__, enable, ret < 0 ? "failed" : "success");
 	return ret;
 }
 static void sec_mdelay(unsigned int ms)
