@@ -3058,6 +3058,10 @@ static int syna_corner_limit_handle(struct syna_tcm_data *tcm_info, int enable)
 static int syna_enable_edge_limit(struct syna_tcm_data *tcm_info, int enable)
 {
 	int ret = 0;
+
+	if (enable < VERTICAL_SCREEN || enable > LANDSCAPE_SCREEN_270)
+		return -EINVAL;
+
 	TPD_INFO("%s: enter\n", __func__);
 
 	ret = syna_tcm_set_dynamic_config(tcm_info, DC_GRIP_ENABLED, 0x01);
@@ -3147,7 +3151,7 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 		break;
 	}
 
-	return 0;
+	return ret;
 }
 
 static int syna_ftm_process(void *chip_data)

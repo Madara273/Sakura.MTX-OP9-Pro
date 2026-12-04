@@ -1181,22 +1181,32 @@ static ssize_t proc_dir_control_write(struct file *file,
 	struct touchpanel_data *ts = PDE_DATA(file_inode(file));
 
 	if (!ts) {
-		return count;
+		return -ENODEV;
 	}
+
+	if (!count)
+		return 0;
 
 	if (count > 2) {
-		return count;
+		return -EINVAL;
 	}
 
-	tp_copy_from_user(buf, sizeof(buf), buffer, count, 2);
+	if (tp_copy_from_user(buf, sizeof(buf), buffer, count, 2))
+		return -EFAULT;
 
-	if (kstrtoint(buf, 10, &temp)) {
+	ret = kstrtoint(buf, 10, &temp);
+	if (ret) {
 		TP_INFO(ts->tp_index, "%s: kstrtoint error\n", __func__);
-		return count;
+		return ret;
 	}
+
+	if (temp < VERTICAL_SCREEN || temp > LANDSCAPE_SCREEN_270)
+		return -EINVAL;
+
 	touch_misc_state_change(ts, IOC_STATE_DIR, temp);
 	mutex_lock(&ts->mutex);
 
+	/* Keep the requested direction for reapplication after reset/resume. */
 	ts->limit_enable = temp;
 	TPD_INFO("%s: limit_enable = 0x%x\n", __func__, ts->limit_enable);
 
@@ -1210,6 +1220,9 @@ static ssize_t proc_dir_control_write(struct file *file,
 
 
 	mutex_unlock(&ts->mutex);
+
+	if (ret < 0)
+		return ret;
 
 	return count;
 }
