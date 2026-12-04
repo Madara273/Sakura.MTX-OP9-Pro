@@ -5063,6 +5063,22 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 
 	if (!se->custom_slice)
 		se->slice = sysctl_sched_base_slice;
+
+#ifdef CONFIG_SCHED_WALT
+	/* Express wakeup latency boosts as bounded EEVDF requests, not free lag. */
+	if ((flags & ENQUEUE_WAKEUP) && !se->custom_slice && entity_is_task(se)) {
+		struct task_struct *p = task_of(se);
+		unsigned int shift = 0;
+
+		if (per_task_boost(p) == TASK_BOOST_STRICT_MAX)
+			shift = 2;
+		else if (walt_binder_low_latency_task(p) || task_rtg_high_prio(p) ||
+			 walt_procfs_low_latency_task(p))
+			shift = 1;
+		if (shift)
+			se->slice = max_t(u64, se->slice >> shift, NSEC_PER_MSEC / 10);
+	}
+#endif
 	vslice = calc_delta_fair(se->slice, se);
 
 	/*
