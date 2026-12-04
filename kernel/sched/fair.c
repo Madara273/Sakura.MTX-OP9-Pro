@@ -6504,6 +6504,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 	if (flags & ENQUEUE_DELAYED) {
 		requeue_delayed_entity(se);
+		util_est_enqueue(&rq->cfs, p);
 		return;
 	}
 
@@ -6513,7 +6514,8 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 * Let's add the task's estimated utilization to the cfs_rq's
 	 * estimated utilization, before we update schedutil.
 	 */
-	util_est_enqueue(&rq->cfs, p);
+	if (!se->sched_delayed)
+		util_est_enqueue(&rq->cfs, p);
 
 	/*
 	 * If in_iowait is set, the code below may not trigger any cpufreq
@@ -6740,7 +6742,7 @@ static int dequeue_entities(struct rq *rq, struct sched_entity *se, int flags)
 static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 {
 #ifdef CONFIG_SCHED_BORE
-	if (flags & DEQUEUE_SLEEP) {
+	if ((flags & DEQUEUE_SLEEP) && !p->se.sched_delayed) {
 		struct sched_entity *se = &p->se;
 		struct cfs_rq *cfs_rq = cfs_rq_of(se);
 		if (cfs_rq->curr == se)
@@ -6748,8 +6750,11 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		restart_burst(se);
 	}
 #endif // CONFIG_SCHED_BORE
-	util_est_dequeue(&rq->cfs, p);
-	util_est_update(&rq->cfs, p, flags & DEQUEUE_SLEEP);
+	/* Logical sleep already removed a delayed task's estimated util. */
+	if (!p->se.sched_delayed) {
+		util_est_dequeue(&rq->cfs, p);
+		util_est_update(&rq->cfs, p, flags & DEQUEUE_SLEEP);
+	}
 	if (dequeue_entities(rq, &p->se, flags) < 0)
 		return false;
 	hrtick_update(rq);

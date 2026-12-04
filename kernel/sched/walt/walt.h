@@ -177,27 +177,41 @@ extern bool is_rtgb_active(void);
 extern u64 get_rtgb_active_time(void);
 
 /* utility function to update walt signals at wakeup */
-static inline void walt_try_to_wake_up(struct task_struct *p)
+static inline unsigned int
+walt_task_waking_locked(struct rq *rq, struct task_struct *p)
 {
-	struct rq *rq = cpu_rq(task_cpu(p));
-	struct rq_flags rf;
-	u64 wallclock;
-	unsigned int old_load;
-	struct walt_related_thread_group *grp = NULL;
+	unsigned int old_load = task_load(p);
+	u64 wallclock = sched_ktime_clock();
 
-	rq_lock_irqsave(rq, &rf);
-	old_load = task_load(p);
-	wallclock = sched_ktime_clock();
+	lockdep_assert_held(&rq->lock);
 	walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
 	walt_update_task_ravg(p, rq, TASK_WAKE, wallclock, 0);
 	note_task_waking(p, wallclock);
-	rq_unlock_irqrestore(rq, &rf);
+	return old_load;
+}
+
+static inline void
+walt_finish_task_waking(struct task_struct *p, unsigned int old_load)
+{
+	struct walt_related_thread_group *grp;
 
 	rcu_read_lock();
 	grp = task_related_thread_group(p);
 	if (update_preferred_cluster(grp, p, old_load, false))
 		set_preferred_cluster(grp);
 	rcu_read_unlock();
+}
+
+static inline void walt_try_to_wake_up(struct task_struct *p)
+{
+	struct rq *rq = cpu_rq(task_cpu(p));
+	struct rq_flags rf;
+	unsigned int old_load;
+
+	rq_lock_irqsave(rq, &rf);
+	old_load = walt_task_waking_locked(rq, p);
+	rq_unlock_irqrestore(rq, &rf);
+	walt_finish_task_waking(p, old_load);
 }
 
 static inline unsigned int walt_nr_rtg_high_prio(int cpu)
@@ -278,6 +292,10 @@ static inline u64 get_rtgb_active_time(void)
 	return 0;
 }
 
+static inline unsigned int
+walt_task_waking_locked(struct rq *rq, struct task_struct *p) { return 0; }
+static inline void
+walt_finish_task_waking(struct task_struct *p, unsigned int old_load) { }
 #define walt_try_to_wake_up(a) {}
 
 #endif /* CONFIG_SCHED_WALT */

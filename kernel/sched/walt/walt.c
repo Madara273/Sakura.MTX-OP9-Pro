@@ -1496,11 +1496,14 @@ static int account_busy_for_cpu_time(struct rq *rq, struct task_struct *p,
 	 * TASK_UPDATE can be called on sleeping task, when its moved between
 	 * related groups
 	 */
+	if (event == TASK_MIGRATE && p->se.sched_delayed)
+		return 0;
+
 	if (event == TASK_UPDATE) {
 		if (rq->curr == p)
 			return 1;
 
-		return p->on_rq ? SCHED_FREQ_ACCOUNT_WAIT_TIME : 0;
+		return task_is_runnable(p) ? SCHED_FREQ_ACCOUNT_WAIT_TIME : 0;
 	}
 
 	/* TASK_MIGRATE, PICK_NEXT_TASK left */
@@ -1851,11 +1854,14 @@ account_busy_for_task_demand(struct rq *rq, struct task_struct *p, int event)
 	 * TASK_UPDATE can be called on sleeping task, when its moved between
 	 * related groups
 	 */
+	if (event == TASK_MIGRATE && p->se.sched_delayed)
+		return 0;
+
 	if (event == TASK_UPDATE) {
 		if (rq->curr == p)
 			return 1;
 
-		return p->on_rq ? SCHED_ACCOUNT_WAIT_TIME : 0;
+		return task_is_runnable(p) ? SCHED_ACCOUNT_WAIT_TIME : 0;
 	}
 
 	return 1;

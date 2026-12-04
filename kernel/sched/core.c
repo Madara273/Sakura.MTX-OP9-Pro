@@ -2883,17 +2883,24 @@ static int ttwu_remote(struct task_struct *p, int wake_flags)
 	struct rq_flags rf;
 	struct rq *rq;
 	int ret = 0;
+	bool delayed = false;
+	unsigned int old_load = 0;
 
 	rq = __task_rq_lock(p, &rf);
 	if (task_on_rq_queued(p)) {
 		/* check_preempt_curr() may use rq clock */
 		update_rq_clock(rq);
-		if (p->se.sched_delayed)
+		if (p->se.sched_delayed) {
+			delayed = true;
+			old_load = walt_task_waking_locked(rq, p);
 			enqueue_task(rq, p, ENQUEUE_NOCLOCK | ENQUEUE_DELAYED);
+		}
 		ttwu_do_wakeup(rq, p, wake_flags, &rf);
 		ret = 1;
 	}
 	__task_rq_unlock(rq, &rf);
+	if (delayed)
+		walt_finish_task_waking(p, old_load);
 
 	return ret;
 }
@@ -5152,7 +5159,7 @@ static void __sched notrace __schedule(bool preempt)
 	wallclock = sched_ktime_clock();
 	if (likely(prev != next)) {
 #ifdef CONFIG_SCHED_WALT
-		if (!prev->on_rq)
+		if (!prev->on_rq || prev->se.sched_delayed)
 			prev->wts.last_sleep_ts = wallclock;
 #endif
 
