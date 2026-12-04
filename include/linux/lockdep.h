@@ -765,7 +765,7 @@ do {									\
 	WARN_ON_ONCE(IS_ENABLED(CONFIG_PREEMPT_COUNT)	&&		\
 		     debug_locks			&&		\
 		     (preempt_count() != 0		||		\
-		      !this_cpu_read(hardirqs_enabled)));		\
+		      irqs_disabled()));			\
 } while (0)
 
 #define lockdep_assert_preemption_disabled()				\
@@ -773,7 +773,7 @@ do {									\
 	WARN_ON_ONCE(IS_ENABLED(CONFIG_PREEMPT_COUNT)	&&		\
 		     debug_locks			&&		\
 		     (preempt_count() == 0		&&		\
-		      this_cpu_read(hardirqs_enabled)));		\
+		      !irqs_disabled()));			\
 } while (0)
 
 /*
@@ -782,7 +782,7 @@ do {									\
  */
 #define lockdep_assert_in_softirq()					\
 do {									\
-	WARN_ON_ONCE(__lockdep_enabled			&&		\
+	WARN_ON_ONCE(debug_locks && !current->lockdep_recursion	&&	\
 		     (!in_softirq() || in_irq() || in_nmi()));		\
 } while (0)
 
