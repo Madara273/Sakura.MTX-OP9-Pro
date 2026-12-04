@@ -3643,6 +3643,7 @@ static void reweight_eevdf(struct sched_entity *se, u64 avruntime,
 			   unsigned long weight)
 {
 	unsigned long old_weight = se->load.weight;
+	bool protected = cfs_rq_of(se)->curr == se && protect_slice(se);
 	s64 vlag, vslice;
 
 	/*
@@ -3745,7 +3746,7 @@ static void reweight_eevdf(struct sched_entity *se, u64 avruntime,
 	se->deadline = avruntime + vslice;
 
 	/* Preserve the remaining protected service when current is reweighted. */
-	if (cfs_rq_of(se)->curr == se && protect_slice(se)) {
+	if (protected) {
 		vslice = (s64)(se->vprot - avruntime);
 		vslice = div_s64(vslice * old_weight, weight);
 		se->vprot = avruntime + vslice;
@@ -3776,6 +3777,8 @@ static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
 		 * we need to scale se->vlag when w_i changes.
 		 */
 		se->vlag = div_s64(se->vlag * se->load.weight, weight);
+		if (se->rel_deadline)
+			se->deadline = div_s64(se->deadline * se->load.weight, weight);
 	}
 
 	update_load_set(&se->load, weight);
