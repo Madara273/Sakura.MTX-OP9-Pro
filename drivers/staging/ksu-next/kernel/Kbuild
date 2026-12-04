@@ -212,6 +212,17 @@ $(info -- KernelSU-Next Manager signature hash: $(KSU_NEXT_MANAGER_HASH))
 ccflags-y += -DEXPECTED_MANAGER_SIZE=$(KSU_NEXT_MANAGER_SIZE)
 ccflags-y += -DEXPECTED_MANAGER_HASH=\"$(KSU_NEXT_MANAGER_HASH)\"
 
+ifndef KSU_NEXT_MANAGER_SIZE2
+KSU_NEXT_MANAGER_SIZE2 := 0x33f
+endif
+
+ifndef KSU_NEXT_MANAGER_HASH2
+KSU_NEXT_MANAGER_HASH2 := cd996fa83dc1b1cbebed2cf0b011611feca8f38ace69267924349266c11d63b0
+endif
+
+ccflags-y += -DEXPECTED_MANAGER_SIZE2=$(KSU_NEXT_MANAGER_SIZE2)
+ccflags-y += -DEXPECTED_MANAGER_HASH2=\"$(KSU_NEXT_MANAGER_HASH2)\"
+
 ccflags-y += -DKSU_NEW_DCACHE_FLUSH=$(KSU_NEW_DCACHE_FLUSH)
 
 ccflags-y += -Wno-strict-prototypes -Wno-int-conversion -Wno-gcc-compat -Wno-missing-prototypes -Wno-missing-declarations
