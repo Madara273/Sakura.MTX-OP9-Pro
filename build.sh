@@ -207,16 +207,18 @@ choose_action(){
 		echo -e "${GREEN}1.👉 Install necessary packages${NC}"
 		echo -e "${GREEN}2.👉 Start kernel compilation (default)${NC}"
 		echo -e "${GREEN}3.👉 Exit program${NC}"
+		echo -e "${GREEN}4.👉 Clean_Sakura-out${NC}"
 
 		choice=""
-		read -r -t 5 -p "Enter the action number (1/2/3) [2]: " choice || choice=2
+		read -r -t 5 -p "Enter the action number (1/2/3/4) [2]: " choice || choice=2
 		choice="${choice:-2}"
 
 		case "$choice" in
 			1 ) install_packages || return $?;;
 			2 ) compile_kernel; return $?;;
 			3 ) return 0;;
-			* ) echo -e "${RED}Invalid choice. Please enter 1, 2, or 3.${NC}";;
+			4 ) clean || return $?;;
+			* ) echo -e "${RED}Invalid choice. Please enter 1, 2, 3, or 4.${NC}";;
 		esac
 	done
 }
@@ -256,6 +258,11 @@ install_packages(){
 
 # ---- Clone Anykernel3 ----
 clone_anykernel3(){
+	if [ -f "$AK3_PATH/anykernel.sh" ]; then
+		echo -e "${GREEN}Reusing AnyKernel3 in $AK3_PATH${NC}"
+		return 0
+	fi
+
 	while true; do
 		echo -e "${YELLOW}Select branch to clone:${NC}"
 		echo -e "${BLUE}1.👉 Sakura_OP9Pro-built-in${NC}"
@@ -318,8 +325,12 @@ check_tools(){
 make_defconfig(){
 	echo -e "${YELLOW}------------------------------${NC}"
 	echo -e "${YELLOW} Generating kernel configuration...${NC}"
-	make $FINAL_KERNEL_BUILD_PARA $DEFCONFIG_NAME || { echo -e "${RED}Failed to create default kernel configuration.${NC}"; exit 1; }
-	echo -e "${GREEN}Default kernel configuration created successfully.${NC}"
+	local config_target="$DEFCONFIG_NAME"
+	if [ -f "$TARGET_OUT/.config" ]; then
+		config_target=olddefconfig
+	fi
+	make $FINAL_KERNEL_BUILD_PARA "$config_target" || { echo -e "${RED}Failed to prepare kernel configuration.${NC}"; exit 1; }
+	echo -e "${GREEN}Kernel configuration is ready.${NC}"
 	echo -e "${YELLOW}------------------------------${NC}"
 }
 
@@ -352,6 +363,7 @@ build_kernel() {
 	set -o pipefail	# Catch errors or Ctrl+C inside the make | while pipeline
 
 	# ---- Colored logger (stdout + log file) ----
+	: > "$LOG_FILE"
 	log_echo() {
 		local color="$1"
 		shift
@@ -394,6 +406,7 @@ build_kernel() {
 
 	# ---- Module installation ----
 	MODULES_DIR="$TARGET_OUT/modules_inst"
+	rm -rf -- "$MODULES_DIR"
 	mkdir -p "$MODULES_DIR"
 
 	GREP_Y=$(grep -rn '^CONFIG_MODULES=y$' "$AK3_PATH/defconfig") && {
@@ -709,8 +722,10 @@ generate_flashable() {
 	FLASHABLE_ZIP="Sakura-$CLEAN_TIME.zip"
 	SIGNED_ZIP="Sakura-$CLEAN_TIME-signed.zip"
 
+	rm -f -- "$FLASHABLE_ZIP" "$SIGNED_ZIP"
 	zip -q -r "$FLASHABLE_ZIP" * \
-		-x README.md \
+		-x '*.zip' \
+		   README.md \
 		   changelog.txt \
 		   defconfig \
 		   kernel-changelog.txt \
@@ -745,12 +760,9 @@ save_defconfig() {
 
 # ----  Clean ----
 clean() {
-	echo -e "${YELLOW}Cleaning source tree and build files...${NC}"
-	make mrproper -j$THREAD > /dev/null 2>&1
-	make clean -j$THREAD > /dev/null 2>&1
-	rm -rf $TARGET_OUT
-	rm -rf .config
-	rm -rf output
+	[ -n "$TARGET_OUT" ] && [ "$TARGET_OUT" != / ] || return 1
+	echo -e "${YELLOW}Cleaning $TARGET_OUT...${NC}"
+	rm -rf -- "$TARGET_OUT" || return 1
 	echo -e "${GREEN}Clean completed.${NC}"
 }
 
@@ -949,9 +961,9 @@ compile_kernel() {
 	random_color
 	ascii_art_logo
 	setup_toolchains || return 1
-	clean
 	check_tools
-	clone_anykernel3
+	mkdir -p "$TARGET_OUT" || return 1
+	clone_anykernel3 || return 1
 	make_defconfig
 	prepare_ksu_headers || return 1
 	display_build_info
