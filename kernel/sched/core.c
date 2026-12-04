@@ -6148,7 +6148,7 @@ change:
 	prev_class = p->sched_class;
 	next_class = prev_class;
 	if (!(attr->sched_flags & SCHED_FLAG_KEEP_PARAMS)) {
-		int prio = newprio;
+		int prio = fair_policy(policy) ? NICE_TO_PRIO(attr->sched_nice) : newprio;
 
 		if (pi)
 			prio = rt_effective_prio(p, prio);

@@ -13440,7 +13440,7 @@ static void set_next_task_fair(struct rq *rq, struct task_struct *p, bool first)
 	if (!first)
 		return;
 
-	SCHED_WARN_ON(se->sched_delayed);
+	SCHED_WARN_ON(p->se.sched_delayed);
 }
 
 void init_cfs_rq(struct cfs_rq *cfs_rq)
