@@ -7523,7 +7523,7 @@ static struct task_struct *__pick_migrate_task(struct rq *rq)
 	struct task_struct *next;
 	struct callback_head *head, *tmp;
 
-	for_each_class(class) {
+	for_class_range(class, sched_class_highest, &idle_sched_class) {
 		next = class->pick_next_task(rq, NULL, NULL);
 		if (next) {
 			next->sched_class->put_prev_task(rq, next);
@@ -7545,8 +7545,8 @@ static struct task_struct *__pick_migrate_task(struct rq *rq)
 		}
 	}
 
-	/* The idle class should always have a runnable task */
-	BUG();
+	/* Fair selection may have finished all delayed dequeues. */
+	return NULL;
 }
 
 /*
@@ -7601,6 +7601,8 @@ void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf,
 			break;
 
 		next = __pick_migrate_task(rq);
+		if (!next)
+			break;
 
 		if (!migrate_pinned_tasks &&
 		    (is_migration_disabled(next) ||
