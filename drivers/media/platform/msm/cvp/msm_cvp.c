@@ -593,6 +593,7 @@ static void cvp_free_fence_data(struct cvp_fence_command *f)
 static int cvp_fence_thread(void *data)
 {
 	int rc = 0;
+	DEFINE_WAIT_FUNC(wait, woken_wake_function);
 	struct msm_cvp_inst *inst;
 	struct cvp_fence_queue *q;
 	enum queue_state state;
@@ -611,14 +612,23 @@ static int cvp_fence_thread(void *data)
 	}
 
 	q = &inst->fence_cmd_queue;
+	add_wait_queue(&q->wq, &wait);
 
 wait:
 	dprintk(CVP_SYNX, "%s starts wait\n", current->comm);
 
 	f = NULL;
-	wait_event_interruptible(q->wq, cvp_fence_wait(q, &f, &state));
+	while (!cvp_fence_wait(q, &f, &state)) {
+		if (kthread_should_stop())
+			goto exit_wait;
+		if (signal_pending(current)) {
+			rc = -ERESTARTSYS;
+			goto exit_wait;
+		}
+		wait_woken(&wait, TASK_INTERRUPTIBLE, MAX_SCHEDULE_TIMEOUT);
+	}
 	if (state != QUEUE_ACTIVE)
-		goto exit;
+		goto exit_wait;
 
 	if (!f)
 		goto wait;
@@ -644,10 +654,12 @@ wait:
 	cvp_free_fence_data(f);
 
 	if (rc && state != QUEUE_ACTIVE)
-		goto exit;
+		goto exit_wait;
 
 	goto wait;
 
+exit_wait:
+	remove_wait_queue(&q->wq, &wait);
 exit:
 	dprintk(CVP_SYNX, "%s exit\n", current->comm);
 	cvp_put_inst(inst);
