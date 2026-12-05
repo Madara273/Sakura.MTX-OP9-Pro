@@ -3120,7 +3120,7 @@ static void mptcp_copy_inaddrs(struct sock *msk, const struct sock *ssk)
 
 static int mptcp_disconnect(struct sock *sk, int flags)
 {
-	struct mptcp_subflow_context *subflow;
+	struct mptcp_subflow_context *subflow, *tmp;
 	struct mptcp_sock *msk = mptcp_sk(sk);
 
 	/* Deny disconnect if other threads are blocked in sk_wait_event()
@@ -3133,7 +3133,7 @@ static int mptcp_disconnect(struct sock *sk, int flags)
 
 	mptcp_do_fastclose(sk);
 
-	mptcp_for_each_subflow(msk, subflow) {
+	mptcp_for_each_subflow_safe(msk, subflow, tmp) {
 		struct sock *ssk = mptcp_subflow_tcp_sock(subflow);
 
 		__mptcp_close_ssk(sk, ssk, subflow, 0);
