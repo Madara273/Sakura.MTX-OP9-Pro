@@ -220,6 +220,12 @@ check_transfer()
 	local bytes=$4
 	local i a b
 
+	if [ -z "$bytes" ] && [ "$(wc -c < "$in")" -ne "$(wc -c < "$out")" ]; then
+		echo "[ FAIL ] $what has the wrong length"
+		ret=1
+		return 1
+	fi
+
 	local line
 	if [ -n "$bytes" ]; then
 		# when truncating we must check the size explicitly
