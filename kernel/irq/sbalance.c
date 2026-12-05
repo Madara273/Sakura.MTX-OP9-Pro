@@ -445,6 +445,7 @@ static void sbalance_wait(long poll_jiffies)
 	add_timer(&timer.timer);
 	if (READ_ONCE(sbalance_enabled) && !READ_ONCE(sbalance_stats_stale))
 		schedule();
+	__set_current_state(TASK_RUNNING);
 	del_singleshot_timer_sync(&timer.timer);
 	destroy_timer_on_stack(&timer.timer);
 	freezer_count();
