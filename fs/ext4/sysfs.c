@@ -449,8 +449,14 @@ void ext4_unregister_sysfs(struct super_block *sb)
 {
 	struct ext4_sb_info *sbi = EXT4_SB(sb);
 
-	if (sbi->s_proc)
+	/* Early removal must not detach the kobject again during unmount. */
+	if (!sbi->s_kobj.state_in_sysfs)
+		return;
+
+	if (sbi->s_proc) {
 		remove_proc_subtree(sb->s_id, ext4_proc_root);
+		sbi->s_proc = NULL;
+	}
 	kobject_del(&sbi->s_kobj);
 }
 
