@@ -800,6 +800,8 @@ static void set_load_weight(struct task_struct *p, bool update_load)
 		reweight_task(p, &lw);
 	} else {
 		p->se.load = lw;
+		/* Keep detached PELT history in sync before returning to fair. */
+		update_load_avg_after_reweight(&p->se);
 	}
 }
 
