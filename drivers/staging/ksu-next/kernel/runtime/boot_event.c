@@ -42,6 +42,7 @@ extern void ext4_unregister_sysfs(struct super_block *sb);
 
 int nuke_ext4_sysfs(const char *mnt)
 {
+    struct super_block *sb;
     struct path path;
     int err = kern_path(mnt, 0, &path);
 
@@ -50,13 +51,17 @@ int nuke_ext4_sysfs(const char *mnt)
         return err;
     }
 
-    if (strcmp(path.dentry->d_inode->i_sb->s_type->name, "ext4") != 0) {
+    sb = path.dentry->d_sb;
+    if (strcmp(sb->s_type->name, "ext4") != 0) {
         pr_info("nuke but module aren't mounted\n");
         path_put(&path);
         return -EINVAL;
     }
 
-    ext4_unregister_sysfs(path.dentry->d_inode->i_sb);
+    /* Serialize early removal with other requests and superblock teardown. */
+    down_write(&sb->s_umount);
+    ext4_unregister_sysfs(sb);
+    up_write(&sb->s_umount);
     path_put(&path);
     return 0;
 }
