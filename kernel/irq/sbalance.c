@@ -60,6 +60,7 @@ struct bal_irq {
 	unsigned int delta_nr;
 	unsigned int old_nr;
 	int prev_cpu;
+	cpumask_t affinity;
 };
 
 struct bal_domain {
@@ -155,6 +156,9 @@ static unsigned int sbalance_irq_cpu(struct irq_desc *desc)
 	unsigned int cpu;
 
 	lockdep_assert_held(&desc->lock);
+	if (irqd_is_setaffinity_pending(&desc->irq_data))
+		return nr_cpu_ids;
+
 	mask = irq_data_get_effective_affinity_mask(&desc->irq_data);
 	if (cpumask_weight(mask) != 1)
 		return nr_cpu_ids;
@@ -163,11 +167,23 @@ static unsigned int sbalance_irq_cpu(struct irq_desc *desc)
 	return cpumask_test_cpu(cpu, cpu_active_mask) ? cpu : nr_cpu_ids;
 }
 
+static void sbalance_reset_irq_stats(struct bal_irq *bi)
+{
+	struct irq_desc *desc = bi->desc;
+
+	lockdep_assert_held(&desc->lock);
+	bi->prev_cpu = sbalance_irq_cpu(desc);
+	bi->old_nr = bi->prev_cpu < nr_cpu_ids ?
+		READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, bi->prev_cpu)) : 0;
+	cpumask_copy(&bi->affinity, desc->irq_common_data.affinity);
+}
+
 /* Returns false if this IRQ should be totally ignored for this balancing run */
 static bool update_irq_data(struct bal_irq *bi, int *cpu)
 {
 	struct irq_desc *desc = bi->desc;
-	unsigned int nr;
+	unsigned int old_nr = bi->old_nr;
+	int prev_cpu = bi->prev_cpu;
 
 	/*
 	 * Follow the irqchip's actual route without narrowing the requested
@@ -175,29 +191,21 @@ static bool update_irq_data(struct bal_irq *bi, int *cpu)
 	 * single-source accounting model.
 	 */
 	raw_spin_lock_irq(&desc->lock);
-	*cpu = sbalance_irq_cpu(desc);
+	sbalance_reset_irq_stats(bi);
+	*cpu = bi->prev_cpu;
 	raw_spin_unlock_irq(&desc->lock);
-	if (*cpu >= nr_cpu_ids) {
-		bi->prev_cpu = nr_cpu_ids;
+	if (*cpu >= nr_cpu_ids || *cpu != prev_cpu)
 		return false;
-	}
 
 	/*
-	 * Calculate the number of new interrupts from this IRQ. It is assumed
-	 * that the IRQ has been running on the same CPU since the last
-	 * balancing run. This might not hold true if the IRQ was moved by
-	 * someone else since the last balancing run, or if the CPU this IRQ was
-	 * previously running on has since gone offline.
+	 * Counter baselines are valid only for the same effective CPU. Ignore
+	 * a reset or wrap instead of treating it as a large new IRQ burst.
 	 */
-	nr = *per_cpu_ptr(desc->kstat_irqs, *cpu);
-	if (nr <= bi->old_nr) {
-		bi->old_nr = nr;
+	if (bi->old_nr <= old_nr)
 		return false;
-	}
 
 	/* Calculate the number of new interrupts on this CPU from this IRQ */
-	bi->delta_nr = nr - bi->old_nr;
-	bi->old_nr = nr;
+	bi->delta_nr = bi->old_nr - old_nr;
 	return true;
 }
 
@@ -209,18 +217,22 @@ static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 	/* Set the affinity if it wasn't changed since we looked at it */
 	raw_spin_lock_irq(&desc->lock);
 	prev_cpu = sbalance_irq_cpu(desc);
-	if (prev_cpu < nr_cpu_ids && prev_cpu == bi->prev_cpu) {
+	if (prev_cpu < nr_cpu_ids && prev_cpu == bi->prev_cpu &&
+	    __irq_can_set_affinity(desc) &&
+	    !irqd_affinity_is_managed(&desc->irq_data) &&
+	    cpumask_equal(&bi->affinity, desc->irq_common_data.affinity)) {
 		ret = irq_set_affinity_locked(&desc->irq_data, cpumask_of(cpu),
 					      false);
 	} else {
-		bi->prev_cpu = prev_cpu;
 		ret = -EINVAL;
 	}
+	sbalance_reset_irq_stats(bi);
+	/* A successful request may still be pending in the irqchip. */
+	if (!ret && bi->prev_cpu != cpu)
+		ret = -EINVAL;
 	raw_spin_unlock_irq(&desc->lock);
 
 	if (!ret) {
-		/* Update the old interrupt count using the new CPU */
-		bi->old_nr = *per_cpu_ptr(desc->kstat_irqs, cpu);
 		pr_debug("Moved IRQ%d (CPU%d -> CPU%d)\n",
 			 irq_desc_get_irq(desc), prev_cpu, cpu);
 	}
@@ -312,12 +324,6 @@ static void balance_irqs(void)
 
 		if (!update_irq_data(bi, &cpu))
 			continue;
-
-		/* Ignore for this run if the IRQ isn't on the expected CPU */
-		if (cpu != bi->prev_cpu) {
-			bi->prev_cpu = cpu;
-			continue;
-		}
 
 		/* Add this IRQ to its CPU's list of movable IRQs */
 		bd = per_cpu_ptr(&balance_data, cpu);
@@ -425,10 +431,7 @@ static void sbalance_reset_stats(void)
 
 	list_for_each_entry_rcu(bi, &bal_irq_list, node) {
 		raw_spin_lock_irq(&bi->desc->lock);
-		cpu = sbalance_irq_cpu(bi->desc);
-		bi->prev_cpu = cpu;
-		if (cpu < nr_cpu_ids)
-			bi->old_nr = READ_ONCE(*per_cpu_ptr(bi->desc->kstat_irqs, cpu));
+		sbalance_reset_irq_stats(bi);
 		raw_spin_unlock_irq(&bi->desc->lock);
 	}
 	rcu_read_unlock();
