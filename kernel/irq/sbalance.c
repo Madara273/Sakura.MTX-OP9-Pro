@@ -27,6 +27,7 @@
 
 #define pr_fmt(fmt) "sbalance: " fmt
 
+#include <linux/cpu.h>
 #include <linux/freezer.h>
 #include <linux/irq.h>
 #include <linux/kthread.h>
@@ -232,7 +233,7 @@ static bool find_min_bd(const cpumask_t *mask, u64 max_intrs,
 			return true;
 
 		/* Don't consider moving IRQs to this CPU if it's excluded */
-		if (cpumask_test_cpu(cpu, &cpu_exclude_mask))
+		if (cpumask_test_cpu(cpu, &cpu_exclude_mask) || cpu_isolated(cpu))
 			continue;
 
 		/* Find the CPU with the lowest relative number of interrupts */
@@ -259,6 +260,8 @@ static void balance_irqs(void)
 	struct bal_irq *bi;
 	int cpu;
 
+	/* WALT isolation uses the CPU maps lock without offlining CPUs. */
+	cpu_maps_update_begin();
 	cpus_read_lock();
 	rcu_read_lock();
 
@@ -381,6 +384,7 @@ try_next_heaviest:
 unlock:
 	rcu_read_unlock();
 	cpus_read_unlock();
+	cpu_maps_update_done();
 
 	/* Reset each balance domain for the next run */
 	for_each_possible_cpu(cpu) {
@@ -396,6 +400,7 @@ static void sbalance_reset_stats(void)
 	int cpu;
 
 	lockdep_assert_held(&sbalance_mutex);
+	cpu_maps_update_begin();
 	cpus_read_lock();
 	rcu_read_lock();
 	for_each_possible_cpu(cpu)
@@ -409,6 +414,7 @@ static void sbalance_reset_stats(void)
 	}
 	rcu_read_unlock();
 	cpus_read_unlock();
+	cpu_maps_update_done();
 }
 
 struct process_timer {
