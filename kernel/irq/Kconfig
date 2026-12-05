@@ -138,7 +138,7 @@ config GENERIC_IRQ_DEBUGFS
 
 config IRQ_SBALANCE
 	bool "SBalance IRQ balancer"
-	depends on SMP && SPARSE_IRQ
+	depends on SMP && SPARSE_IRQ && GENERIC_IRQ_EFFECTIVE_AFF_MASK
 	default n
 	help
 	  This is a simple IRQ balancer that polls every X number of
@@ -160,6 +160,9 @@ config IRQ_SBALANCE
 	  sheer number of them. This also makes SBalance aware of CPU asymmetry,
 	  where different CPUs can have different performance capacities and be
 	  proportionally balanced.
+
+	  Only IRQs with a single effective target CPU are eligible for migration.
+	  Requested affinity masks and managed IRQ routing are preserved.
 
 	  IRQ migration can be disabled and re-enabled at runtime through
 	  /sys/module/sbalance/parameters/enabled, or disabled at boot with
