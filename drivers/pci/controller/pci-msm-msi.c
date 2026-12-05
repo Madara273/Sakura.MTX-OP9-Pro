@@ -315,16 +315,23 @@ static int msm_msi_irq_set_affinity(struct irq_data *data,
 				      const struct cpumask *mask, bool force)
 {
 	struct irq_data *parent_data = irq_get_irq_data(irqd_to_hwirq(data));
+	const struct cpumask *effective;
+	int ret;
 
-	if (!parent_data)
+	if (!parent_data || !parent_data->chip)
 		return -ENODEV;
 
-	/* set affinity for MSM MSI HW IRQ */
-	if (parent_data->chip->irq_set_affinity)
-		return parent_data->chip->irq_set_affinity(parent_data,
-				mask, force);
+	if (!parent_data->chip->irq_set_affinity)
+		return -EINVAL;
 
-	return -EINVAL;
+	/* The separately allocated GIC IRQ has its own irq_common_data. */
+	ret = parent_data->chip->irq_set_affinity(parent_data, mask, force);
+	if (ret >= 0) {
+		effective = irq_data_get_effective_affinity_mask(parent_data);
+		irq_data_update_effective_affinity(data, effective);
+	}
+
+	return ret;
 }
 
 static void msm_msi_irq_compose_msi_msg(struct irq_data *data,
