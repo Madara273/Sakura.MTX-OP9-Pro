@@ -29,8 +29,11 @@
 
 #include <linux/freezer.h>
 #include <linux/irq.h>
+#include <linux/kthread.h>
 #include <linux/list_sort.h>
 #include <linux/math64.h>
+#include <linux/moduleparam.h>
+#include <linux/mutex.h>
 #include <linux/sched/cputime.h>
 #include "../sched/sched.h"
 #include "internals.h"
@@ -70,6 +73,42 @@ static DEFINE_SPINLOCK(bal_irq_lock);
 static DEFINE_PER_CPU(struct bal_domain, balance_data);
 static DEFINE_PER_CPU(unsigned long, cpu_cap);
 static cpumask_t cpu_exclude_mask __read_mostly;
+static DEFINE_MUTEX(sbalance_mutex);
+static DECLARE_WAIT_QUEUE_HEAD(sbalance_waitq);
+static struct task_struct *sbalance_task;
+static bool sbalance_enabled = true;
+static bool sbalance_stats_stale = true;
+
+static int sbalance_set_enabled(const char *val, const struct kernel_param *kp)
+{
+	struct task_struct *task;
+	bool was_enabled, changed;
+	int ret;
+
+	/* Wait for any in-flight pass before disabling IRQ migration. */
+	mutex_lock(&sbalance_mutex);
+	was_enabled = sbalance_enabled;
+	ret = param_set_bool(val, kp);
+	changed = !ret && was_enabled != sbalance_enabled;
+	if (changed)
+		sbalance_stats_stale = true;
+	mutex_unlock(&sbalance_mutex);
+	if (ret || !changed)
+		return ret;
+
+	wake_up_all(&sbalance_waitq);
+	task = READ_ONCE(sbalance_task);
+	if (task)
+		wake_up_process(task);
+	return 0;
+}
+
+static const struct kernel_param_ops sbalance_enabled_ops = {
+	.set = sbalance_set_enabled,
+	.get = param_get_bool,
+};
+module_param_cb(enabled, &sbalance_enabled_ops, &sbalance_enabled, 0644);
+MODULE_PARM_DESC(enabled, "Enable SBalance IRQ migration");
 
 void sbalance_desc_add(struct irq_desc *desc)
 {
@@ -351,6 +390,27 @@ unlock:
 	}
 }
 
+static void sbalance_reset_stats(void)
+{
+	struct bal_irq *bi;
+	int cpu;
+
+	lockdep_assert_held(&sbalance_mutex);
+	cpus_read_lock();
+	rcu_read_lock();
+	for_each_possible_cpu(cpu)
+		per_cpu(balance_data, cpu).old_total = kstat_cpu_irqs_sum(cpu);
+
+	list_for_each_entry_rcu(bi, &bal_irq_list, node) {
+		cpu = READ_ONCE(bi->desc->last_cpu);
+		bi->prev_cpu = cpu;
+		if (cpu < nr_cpu_ids)
+			bi->old_nr = READ_ONCE(*per_cpu_ptr(bi->desc->kstat_irqs, cpu));
+	}
+	rcu_read_unlock();
+	cpus_read_unlock();
+}
+
 struct process_timer {
 	struct timer_list timer;
 	struct task_struct *task;
@@ -372,12 +432,13 @@ static void sbalance_wait(long poll_jiffies)
 	 * make the timer deferrable, so that it doesn't kick CPUs out of idle.
 	 */
 	freezer_do_not_count();
-	__set_current_state(TASK_IDLE);
+	set_current_state(TASK_IDLE);
 	timer.task = current;
 	timer_setup_on_stack(&timer.timer, process_timeout, TIMER_DEFERRABLE);
 	timer.timer.expires = jiffies + poll_jiffies;
 	add_timer(&timer.timer);
-	schedule();
+	if (READ_ONCE(sbalance_enabled) && !READ_ONCE(sbalance_stats_stale))
+		schedule();
 	del_singleshot_timer_sync(&timer.timer);
 	destroy_timer_on_stack(&timer.timer);
 	freezer_count();
@@ -402,14 +463,30 @@ static int __noreturn sbalance_thread(void *data)
 
 	set_freezable();
 	while (1) {
+		wait_event_freezable(sbalance_waitq,
+				    READ_ONCE(sbalance_enabled));
+		mutex_lock(&sbalance_mutex);
+		if (sbalance_enabled) {
+			if (sbalance_stats_stale) {
+				sbalance_reset_stats();
+				sbalance_stats_stale = false;
+			} else {
+				balance_irqs();
+			}
+		}
+		mutex_unlock(&sbalance_mutex);
 		sbalance_wait(poll_jiffies);
-		balance_irqs();
 	}
 }
 
 static int __init sbalance_init(void)
 {
-	BUG_ON(IS_ERR(kthread_run(sbalance_thread, NULL, "sbalanced")));
+	struct task_struct *task;
+
+	task = kthread_run(sbalance_thread, NULL, "sbalanced");
+	if (IS_ERR(task))
+		return PTR_ERR(task);
+	WRITE_ONCE(sbalance_task, task);
 	return 0;
 }
 late_initcall(sbalance_init);

@@ -161,6 +161,10 @@ config IRQ_SBALANCE
 	  where different CPUs can have different performance capacities and be
 	  proportionally balanced.
 
+	  IRQ migration can be disabled and re-enabled at runtime through
+	  /sys/module/sbalance/parameters/enabled, or disabled at boot with
+	  sbalance.enabled=0.
+
 if IRQ_SBALANCE
 config IRQ_SBALANCE_POLL_MSEC
 	int "Polling interval in milliseconds"
