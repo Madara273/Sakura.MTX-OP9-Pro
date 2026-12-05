@@ -245,7 +245,8 @@ static void balance_irqs(void)
 
 	list_for_each_entry_rcu(bi, &bal_irq_list, node) {
 		/* Consider this IRQ for balancing if it's movable */
-		if (!__irq_can_set_affinity(bi->desc))
+		if (!__irq_can_set_affinity(bi->desc) ||
+		    irqd_affinity_is_managed(&bi->desc->irq_data))
 			continue;
 
 		if (!update_irq_data(bi, &cpu))

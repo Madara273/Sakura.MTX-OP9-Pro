@@ -138,7 +138,7 @@ config GENERIC_IRQ_DEBUGFS
 
 config IRQ_SBALANCE
 	bool "SBalance IRQ balancer"
-	depends on SMP
+	depends on SMP && SPARSE_IRQ
 	default n
 	help
 	  This is a simple IRQ balancer that polls every X number of
@@ -164,12 +164,14 @@ config IRQ_SBALANCE
 if IRQ_SBALANCE
 config IRQ_SBALANCE_POLL_MSEC
 	int "Polling interval in milliseconds"
+	range 1 2147483647
 	default 3000
 	help
 	  Perform IRQ balancing every X milliseconds.
 
 config IRQ_SBALANCE_THRESH
 	int "Balance threshold in number of interrupts"
+	range 1 2147483647
 	default 1024
 	help
 	  There needs to be a difference of at least this many new interrupts
