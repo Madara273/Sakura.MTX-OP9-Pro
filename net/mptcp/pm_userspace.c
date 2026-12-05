@@ -120,11 +120,12 @@ int mptcp_userspace_pm_get_flags_and_ifindex_by_id(struct mptcp_sock *msk,
 			break;
 		}
 	}
-	spin_unlock_bh(&msk->pm.lock);
 	if (match) {
 		*flags = match->flags;
 		*ifindex = match->ifindex;
 	}
+
+	spin_unlock_bh(&msk->pm.lock);
 
 	return 0;
 }
