@@ -22,10 +22,10 @@
 struct class *oplus_chg_class;
 EXPORT_SYMBOL_GPL(oplus_chg_class);
 
-ATOMIC_NOTIFIER_HEAD(oplus_chg_event_notifier);
+SRCU_NOTIFIER_HEAD(oplus_chg_event_notifier);
 EXPORT_SYMBOL_GPL(oplus_chg_event_notifier);
 
-ATOMIC_NOTIFIER_HEAD(oplus_chg_changed_notifier);
+SRCU_NOTIFIER_HEAD(oplus_chg_changed_notifier);
 EXPORT_SYMBOL_GPL(oplus_chg_changed_notifier);
 
 static struct device_type oplus_chg_dev_type;
@@ -84,7 +84,7 @@ static void oplus_chg_mod_changed_work(struct work_struct *work)
 	if (likely(ocm->changed)) {
 		ocm->changed = false;
 		spin_unlock_irqrestore(&ocm->changed_lock, flags);
-		atomic_notifier_call_chain(&oplus_chg_changed_notifier,
+		srcu_notifier_call_chain(&oplus_chg_changed_notifier,
 				OPLUS_CHG_EVENT_CHANGED, ocm);
 		//kobject_uevent(&ocm->dev.kobj, KOBJ_CHANGE);
 		spin_lock_irqsave(&ocm->changed_lock, flags);
@@ -231,25 +231,25 @@ static void oplus_chg_dev_release(struct device *dev)
 
 int oplus_chg_reg_changed_notifier(struct notifier_block *nb)
 {
-	return atomic_notifier_chain_register(&oplus_chg_changed_notifier, nb);
+	return srcu_notifier_chain_register(&oplus_chg_changed_notifier, nb);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_reg_changed_notifier);
 
 void oplus_chg_unreg_changed_notifier(struct notifier_block *nb)
 {
-	atomic_notifier_chain_unregister(&oplus_chg_changed_notifier, nb);
+	srcu_notifier_chain_unregister(&oplus_chg_changed_notifier, nb);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_unreg_changed_notifier);
 
 int oplus_chg_reg_event_notifier(struct notifier_block *nb)
 {
-	return atomic_notifier_chain_register(&oplus_chg_event_notifier, nb);
+	return srcu_notifier_chain_register(&oplus_chg_event_notifier, nb);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_reg_event_notifier);
 
 void oplus_chg_unreg_event_notifier(struct notifier_block *nb)
 {
-	atomic_notifier_chain_unregister(&oplus_chg_event_notifier, nb);
+	srcu_notifier_chain_unregister(&oplus_chg_event_notifier, nb);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_unreg_event_notifier);
 
@@ -262,7 +262,7 @@ int oplus_chg_reg_mod_notifier(struct oplus_chg_mod *ocm,
 		pr_err("%s mod not support notifier\n", ocm->desc->name);
 		return -EINVAL;
 	}
-	return atomic_notifier_chain_register(ocm->notifier, nb);
+	return srcu_notifier_chain_register(ocm->notifier, nb);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_reg_mod_notifier);
 
@@ -275,14 +275,14 @@ void oplus_chg_unreg_mod_notifier(struct oplus_chg_mod *ocm,
 		pr_err("%s mod not support notifier\n", ocm->desc->name);
 		return;
 	}
-	atomic_notifier_chain_unregister(ocm->notifier, nb);
+	srcu_notifier_chain_unregister(ocm->notifier, nb);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_unreg_mod_notifier);
 
 void oplus_chg_global_event(struct oplus_chg_mod *owner_ocm,
 				enum oplus_chg_event events)
 {
-	atomic_notifier_call_chain(&oplus_chg_event_notifier,
+	srcu_notifier_call_chain(&oplus_chg_event_notifier,
 				   events, owner_ocm);
 }
 EXPORT_SYMBOL_GPL(oplus_chg_global_event);
@@ -297,7 +297,7 @@ int oplus_chg_mod_event(struct oplus_chg_mod *ocm_receive,
 		pr_err("%s mod not support notifier\n", ocm_receive->desc->name);
 		return -EINVAL;
 	}
-	atomic_notifier_call_chain(ocm_receive->notifier,
+	srcu_notifier_call_chain(ocm_receive->notifier,
 				   events, ocm_send);
 
 	return 0;
@@ -314,7 +314,7 @@ int oplus_chg_anon_mod_event(struct oplus_chg_mod *ocm_receive,
 		pr_err("%s mod not support notifier\n", ocm_receive->desc->name);
 		return -EINVAL;
 	}
-	atomic_notifier_call_chain(ocm_receive->notifier,
+	srcu_notifier_call_chain(ocm_receive->notifier,
 				   events, NULL);
 
 	return 0;
