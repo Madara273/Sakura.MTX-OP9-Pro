@@ -638,9 +638,22 @@ static void psi_schedule_poll_work(struct psi_group *group, unsigned long delay)
 	rcu_read_unlock();
 }
 
+static bool psi_has_pending_event(struct psi_group *group)
+{
+	struct psi_trigger *t;
+
+	list_for_each_entry(t, &group->triggers, node) {
+		if (t->pending_event)
+			return true;
+	}
+
+	return false;
+}
+
 static void psi_poll_work(struct psi_group *group)
 {
 	u32 changed_states;
+	bool pending_event;
 	u64 now;
 
 	mutex_lock(&group->trigger_lock);
@@ -648,10 +661,11 @@ static void psi_poll_work(struct psi_group *group)
 	now = sched_clock();
 
 	collect_percpu_times(group, PSI_POLL, &changed_states);
+	pending_event = psi_has_pending_event(group);
 
 	if (changed_states & group->poll_states) {
 		/* Initialize trigger windows when entering polling mode */
-		if (now > group->polling_until)
+		if (now > group->polling_until && !pending_event)
 			init_triggers(group, now);
 
 		/*
@@ -663,7 +677,8 @@ static void psi_poll_work(struct psi_group *group)
 			group->poll_min_period * UPDATES_PER_WINDOW;
 	}
 
-	if (now > group->polling_until) {
+	/* Longer trigger windows may have events pending after polling_until. */
+	if (now > group->polling_until && !pending_event) {
 		group->polling_next_update = ULLONG_MAX;
 		goto out;
 	}
