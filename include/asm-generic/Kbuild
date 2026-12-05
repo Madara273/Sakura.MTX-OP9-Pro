@@ -6,4 +6,5 @@
 
 mandatory-y += dma-contiguous.h
 mandatory-y += msi.h
+mandatory-y += kmap_size.h
 mandatory-y += simd.h
