@@ -8169,12 +8169,16 @@ void __init sched_init(void)
 	unsigned long ptr = 0;
 	int i;
 
-	/* Make sure the linker didn't screw up */
-	BUG_ON(&idle_sched_class + 1 != &fair_sched_class ||
-	       &fair_sched_class + 1 != &rt_sched_class ||
-	       &rt_sched_class + 1   != &dl_sched_class);
+	/*
+	 * Check the linker-defined layout at runtime. Hide the source object
+	 * from GCC so LTO cannot fold comparisons with a different object
+	 * into an unconditional BUG().
+	 */
+	BUG_ON(RELOC_HIDE(&idle_sched_class, 0) + 1 != &fair_sched_class ||
+	       RELOC_HIDE(&fair_sched_class, 0) + 1 != &rt_sched_class ||
+	       RELOC_HIDE(&rt_sched_class, 0) + 1 != &dl_sched_class);
 #ifdef CONFIG_SMP
-	BUG_ON(&dl_sched_class + 1 != &stop_sched_class);
+	BUG_ON(RELOC_HIDE(&dl_sched_class, 0) + 1 != &stop_sched_class);
 #endif
 
 #ifdef CONFIG_SCHED_BORE
