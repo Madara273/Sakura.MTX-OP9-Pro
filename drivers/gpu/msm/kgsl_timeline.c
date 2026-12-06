@@ -20,11 +20,11 @@ struct kgsl_timeline_fence {
 	struct list_head node;
 };
 
-struct dma_fence *kgsl_timelines_to_fence_array(struct kgsl_device *device,
-		u64 timelines, u32 count, u64 usize, bool any)
+static struct dma_fence **kgsl_timelines_collect_fences(
+		struct kgsl_device *device, u64 timelines, u32 count,
+		u64 usize)
 {
 	void __user *uptr = u64_to_user_ptr(timelines);
-	struct dma_fence_array *array;
 	struct dma_fence **fences;
 	int i, ret = 0;
 
@@ -68,21 +68,7 @@ struct dma_fence *kgsl_timelines_to_fence_array(struct kgsl_device *device,
 		uptr += usize;
 	}
 
-	/* No need for a fence array for only one fence */
-	if (count == 1) {
-		struct dma_fence *fence = fences[0];
-
-		kfree(fences);
-		return fence;
-	}
-
-	array = dma_fence_array_create(count, fences,
-		dma_fence_context_alloc(1), 0, any);
-
-	if (array)
-		return &array->base;
-
-	ret = -ENOMEM;
+	return fences;
 err:
 	for (i = 0; i < count; i++) {
 		if (!IS_ERR_OR_NULL(fences[i]))
@@ -93,12 +79,44 @@ err:
 	return ERR_PTR(ret);
 }
 
+struct dma_fence *kgsl_timelines_to_fence_array(struct kgsl_device *device,
+		u64 timelines, u32 count, u64 usize)
+{
+	struct dma_fence_array *array;
+	struct dma_fence **fences;
+	int i;
+
+	fences = kgsl_timelines_collect_fences(device, timelines, count, usize);
+	if (IS_ERR(fences))
+		return ERR_CAST(fences);
+
+	if (count == 1) {
+		struct dma_fence *fence = fences[0];
+
+		kfree(fences);
+		return fence;
+	}
+
+	array = dma_fence_array_create(count, fences,
+		dma_fence_context_alloc(1), 0, false);
+
+	if (array)
+		return &array->base;
+
+	for (i = 0; i < count; i++)
+		dma_fence_put(fences[i]);
+
+	kfree(fences);
+	return ERR_PTR(-ENOMEM);
+}
+
 void kgsl_timeline_destroy(struct kref *kref)
 {
 	struct kgsl_timeline *timeline = container_of(kref,
 		struct kgsl_timeline, ref);
 
 	WARN_ON(!list_empty(&timeline->fences));
+	WARN_ON(!list_empty(&timeline->events));
 
 	trace_kgsl_timeline_destroy(timeline->id);
 
@@ -141,6 +159,7 @@ static struct kgsl_timeline *kgsl_timeline_alloc(struct kgsl_device_private *dev
 	timeline->context = dma_fence_context_alloc(1);
 	timeline->id = id;
 	INIT_LIST_HEAD(&timeline->fences);
+	INIT_LIST_HEAD(&timeline->events);
 	timeline->value = initial;
 	timeline->dev_priv = dev_priv;
 
@@ -253,9 +272,32 @@ static void kgsl_timeline_add_fence(struct kgsl_timeline *timeline,
 	spin_unlock_irqrestore(&timeline->fence_lock, flags);
 }
 
+void kgsl_timeline_add_signal(struct kgsl_timeline_event *signal)
+{
+	struct kgsl_timeline *timeline = signal->timeline;
+	struct kgsl_timeline_event *event;
+	unsigned long flags;
+
+	spin_lock_irqsave(&timeline->lock, flags);
+
+	/* If we already signaled this seqno don't add it to the list */
+	if (timeline->value >= signal->seqno)
+		goto done;
+
+	/* Keep the list sorted by seqno */
+	list_for_each_entry_reverse(event, &timeline->events, node) {
+		if (event->seqno <= signal->seqno)
+			break;
+	}
+	list_add(&signal->node, &event->node);
+done:
+	spin_unlock_irqrestore(&timeline->lock, flags);
+}
+
 void kgsl_timeline_signal(struct kgsl_timeline *timeline, u64 seqno)
 {
 	struct kgsl_timeline_fence *fence, *tmp;
+	struct kgsl_timeline_event *event, *tmp_event;
 	struct list_head temp;
 
 	INIT_LIST_HEAD(&temp);
@@ -268,6 +310,11 @@ void kgsl_timeline_signal(struct kgsl_timeline *timeline, u64 seqno)
 	trace_kgsl_timeline_signal(timeline->id, seqno);
 
 	timeline->value = seqno;
+	list_for_each_entry_safe(event, tmp_event, &timeline->events, node) {
+		if (event->seqno > seqno)
+			break;
+		list_del_init(&event->node);
+	}
 
 	spin_lock(&timeline->fence_lock);
 	list_for_each_entry_safe(fence, tmp, &timeline->fences, node)
@@ -360,9 +407,11 @@ long kgsl_ioctl_timeline_wait(struct kgsl_device_private *dev_priv,
 {
 	struct kgsl_device *device = dev_priv->device;
 	struct kgsl_timeline_wait *param = data;
-	struct dma_fence *fence;
+	struct dma_fence_array *array;
+	struct dma_fence **fences;
 	unsigned long timeout;
 	signed long ret;
+	int i;
 
 	if (param->flags != KGSL_TIMELINE_WAIT_ANY &&
 		param->flags != KGSL_TIMELINE_WAIT_ALL)
@@ -371,12 +420,11 @@ long kgsl_ioctl_timeline_wait(struct kgsl_device_private *dev_priv,
 	if (param->padding)
 		return -EINVAL;
 
-	fence = kgsl_timelines_to_fence_array(device, param->timelines,
-		param->count, param->timelines_size,
-		(param->flags == KGSL_TIMELINE_WAIT_ANY));
+	fences = kgsl_timelines_collect_fences(device, param->timelines,
+		param->count, param->timelines_size);
 
-	if (IS_ERR(fence))
-		return PTR_ERR(fence);
+	if (IS_ERR(fences))
+		return PTR_ERR(fences);
 
 	if (param->tv_sec >= KTIME_SEC_MAX)
 		timeout = MAX_SCHEDULE_TIMEOUT;
@@ -388,19 +436,31 @@ long kgsl_ioctl_timeline_wait(struct kgsl_device_private *dev_priv,
 
 	trace_kgsl_timeline_wait(param->flags, param->tv_sec, param->tv_nsec);
 
-	/* secs.nsecs to jiffies */
-	if (!timeout)
-		ret = dma_fence_is_signaled(fence) ? 0 : -EBUSY;
-	else {
-		ret = dma_fence_wait_timeout(fence, true, timeout);
+	if (param->flags == KGSL_TIMELINE_WAIT_ANY) {
+		ret = dma_fence_wait_any_timeout(fences, param->count,
+			true, timeout, NULL);
 
-		if (!ret)
-			ret = -ETIMEDOUT;
-		else if (ret > 0)
-			ret = 0;
+		for (i = 0; i < param->count; i++)
+			dma_fence_put(fences[i]);
+		kfree(fences);
+	} else {
+		array = dma_fence_array_create(param->count, fences,
+			dma_fence_context_alloc(1), 0, false);
+		if (!array) {
+			for (i = 0; i < param->count; i++)
+				dma_fence_put(fences[i]);
+			kfree(fences);
+			return -ENOMEM;
+		}
+
+		ret = dma_fence_wait_timeout(&array->base, true, timeout);
+		dma_fence_put(&array->base);
 	}
 
-	dma_fence_put(fence);
+	if (!ret)
+		ret = (!timeout) ? -EBUSY : -ETIMEDOUT;
+	else if (ret > 0)
+		ret = 0;
 
 	return ret;
 }
@@ -410,6 +470,8 @@ long kgsl_ioctl_timeline_query(struct kgsl_device_private *dev_priv,
 {
 	struct kgsl_timeline_val *param = data;
 	struct kgsl_timeline *timeline;
+	struct kgsl_timeline_event *event;
+	u64 seqno;
 
 	if (param->padding)
 		return -EINVAL;
@@ -418,7 +480,24 @@ long kgsl_ioctl_timeline_query(struct kgsl_device_private *dev_priv,
 	if (!timeline)
 		return -ENODEV;
 
-	param->seqno = timeline->value;
+	/*
+	 * Start from the end of the list to find the last retired signal event
+	 * that was not yet processed. Leave the entry in the list until the
+	 * timeline signal actually advances the timeline's value. This ensures
+	 * subsequent query ioctls return a monotonically increasing seqno.
+	 */
+	spin_lock_irq(&timeline->lock);
+	seqno = timeline->value;
+	list_for_each_entry_reverse(event, &timeline->events, node) {
+		if (kgsl_check_timestamp(event->context->device,
+			event->context, event->timestamp)) {
+			seqno = event->seqno;
+			break;
+		}
+	}
+	spin_unlock_irq(&timeline->lock);
+
+	param->seqno = seqno;
 	kgsl_timeline_put(timeline);
 
 	return 0;

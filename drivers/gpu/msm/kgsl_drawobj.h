@@ -11,6 +11,8 @@
 #include <linux/irq_work.h>
 #include <linux/kref.h>
 
+#include "kgsl_timeline.h"
+
 #define DRAWOBJ(obj) (&obj->base)
 #define SYNCOBJ(obj) \
 	container_of(obj, struct kgsl_drawobj_sync, base)
@@ -111,12 +113,10 @@ struct kgsl_drawobj_sync {
 struct kgsl_drawobj_timeline {
 	/** @base: &struct kgsl_drawobj container */
 	struct kgsl_drawobj base;
-	struct {
-		/** @timeline: Pointer to a &struct kgsl_timeline */
-		struct kgsl_timeline *timeline;
-		/** @seqno: Sequence number to signal */
-		u64 seqno;
-	} *timelines;
+	/** @sig_refcount: Synchronize queue retirement with timestamp retirement */
+	struct kref sig_refcount;
+	/** @timelines: Timeline signal events owned by this drawobj */
+	struct kgsl_timeline_event *timelines;
 	/** @count: Number of items in timelines */
 	int count;
 };

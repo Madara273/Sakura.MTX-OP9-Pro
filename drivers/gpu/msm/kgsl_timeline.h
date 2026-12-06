@@ -24,11 +24,23 @@ struct kgsl_timeline {
 	struct kref ref;
 	/** @fences: sorted list of active fences */
 	struct list_head fences;
+	/** @events: Sorted pending timeline signal events */
+	struct list_head events;
 	/** @name: Name of the timeline for debugging */
 	const char name[32];
 	/** @dev_priv: pointer to the owning device instance */
 	struct kgsl_device_private *dev_priv;
 };
+
+struct kgsl_timeline_event {
+	struct kgsl_timeline *timeline;
+	u64 seqno;
+	struct kgsl_context *context;
+	unsigned int timestamp;
+	struct list_head node;
+};
+
+void kgsl_timeline_add_signal(struct kgsl_timeline_event *signal);
 
 /**
  * kgsl_timeline_signal - Signal the timeline
@@ -100,16 +112,12 @@ static inline void kgsl_timeline_put(struct kgsl_timeline *timeline)
  * @timelines: Userspace pointer to an array of &struct kgsl_timeline_val
  * @count: Number of entries in @timelines
  * @usize: Size of each entry in @timelines
- * @any: True if the fence should expire on any timeline expiring or false if it
- * should wait until all timelines have expired
  *
  * Give a list of &struct kgsl_timeline_val entries, create a dma-fence-array
- * containing fences for each timeline/seqno pair. If @any is set the
- * dma-fence-array will be set to expire if any of the encapsulated timeline
- * fences expire.  If @any is false, then the fence will wait for ALL of the
- * encapsulated timeline fences to expire.
+ * containing fences for each timeline/seqno pair. The returned fence waits
+ * until all encapsulated timeline fences expire.
  */
 struct dma_fence *kgsl_timelines_to_fence_array(struct kgsl_device *device,
-		u64 timelines, u32 count, u64 usize, bool any);
+		u64 timelines, u32 count, u64 usize);
 
 #endif
