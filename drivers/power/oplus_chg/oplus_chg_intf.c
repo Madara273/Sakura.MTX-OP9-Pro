@@ -314,13 +314,24 @@ static void oplus_chg_usbout_reset_work(struct work_struct *work)
 	struct oplus_chg_device *dev = container_of(work,
 				struct oplus_chg_device, usbout_reset_work);
 	int hw_detect = 0;
+	int rc;
 
 	if (atomic_read(&dev->usb_online) || atomic_read(&dev->usb_present))
 		return;
 
-	oplus_chg_hw_detect(dev, &hw_detect);
-	if (!hw_detect)
-		oplus_warp_reset_fastchg_after_usbout();
+	rc = oplus_chg_hw_detect(dev, &hw_detect);
+	if (rc < 0) {
+		pr_warn_ratelimited("skip USB-out reset: HW detect failed, rc=%d\n",
+				    rc);
+		return;
+	}
+
+	/* PMIC reads can sleep while a new USB connection is processed. */
+	if (hw_detect || atomic_read(&dev->usb_online) ||
+	    atomic_read(&dev->usb_present))
+		return;
+
+	oplus_warp_reset_fastchg_after_usbout();
 }
 
 static void oplus_chg_connect_check_work(struct work_struct *work)
