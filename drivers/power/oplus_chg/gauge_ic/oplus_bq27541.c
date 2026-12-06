@@ -501,7 +501,8 @@ static int bq27541_get_battery_ttf(void)
 		return -1;
 	}
 
-	if (atomic_read(&gauge_ic->suspended) != 1) {
+	if (atomic_read(&gauge_ic->suspended) != 1 &&
+	    oplus_warp_get_allow_reading()) {
 		ret = bq27541_read_i2c(gauge_ic->cmd_addr.reg_ttf, &val);
 		if (ret) {
 			dev_err(gauge_ic->dev, "error reading time to full, ret:%d\n", ret);
