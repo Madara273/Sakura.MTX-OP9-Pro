@@ -825,8 +825,8 @@ display_kernel_version_info() {
 
 setup_eva_gcc() {
 	local toolchain_dir="$1"
-	local release="18102026"
-	local checksum="b3bd7cb52f1eec6a7bb88519eb3e8ac97f83e39b4fc0f13d5dc3ccfaad14b136"
+	local release="15112026"
+	local checksum="73af7eb159aae5974811f719a868d502b34c9a391f66e33f539f3324242cee5b"
 	local asset="eva-gcc-arm64-$release.xz"
 	local stage
 
