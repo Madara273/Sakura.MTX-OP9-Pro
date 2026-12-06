@@ -352,7 +352,8 @@ void adreno_ringbuffer_close(struct adreno_device *adreno_dev)
 	if (!ADRENO_FEATURE(adreno_dev, ADRENO_PREEMPTION))
 		return;
 
-	del_timer(&preempt->timer);
+	if (preempt->timer.function)
+		del_timer_sync(&preempt->timer);
 }
 
 /*

@@ -4421,7 +4421,7 @@ static void _unregister_device(struct kgsl_device *device)
 	int minor;
 
 	if (device->gpu_sysfs_kobj.state_initialized)
-		kobject_del(&device->gpu_sysfs_kobj);
+		kobject_put(&device->gpu_sysfs_kobj);
 
 	mutex_lock(&kgsl_driver.devlock);
 	for (minor = 0; minor < ARRAY_SIZE(kgsl_driver.devp); minor++) {
@@ -4649,8 +4649,9 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	return 0;
 
 error_pwrctrl_close:
-	if (!IS_ERR(device->events_worker))
+	if (!IS_ERR_OR_NULL(device->events_worker))
 		kthread_destroy_worker(device->events_worker);
+	device->events_worker = NULL;
 
 	kgsl_pwrctrl_close(device);
 error:
@@ -4768,6 +4769,8 @@ int __init kgsl_core_init(void)
 	result = device_register(&kgsl_driver.virtdev);
 	if (result) {
 		pr_err("kgsl: driver_register failed\n");
+		put_device(&kgsl_driver.virtdev);
+		kgsl_driver.virtdev.class = NULL;
 		goto err;
 	}
 

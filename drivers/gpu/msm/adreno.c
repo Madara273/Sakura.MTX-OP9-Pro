@@ -1331,7 +1331,9 @@ static int adreno_probe_llcc(struct adreno_device *adreno_dev,
 	ret = PTR_ERR_OR_ZERO(adreno_dev->gpuhtw_llc_slice);
 	if (ret) {
 		if (ret == -EPROBE_DEFER) {
-			llcc_slice_putd(adreno_dev->gpu_llc_slice);
+			if (!IS_ERR_OR_NULL(adreno_dev->gpu_llc_slice))
+				llcc_slice_putd(adreno_dev->gpu_llc_slice);
+			adreno_dev->gpu_llc_slice = NULL;
 			return ret;
 		}
 
@@ -1426,17 +1428,17 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	status = adreno_read_speed_bin(pdev);
 	if (status < 0)
-		return status;
+		goto err_clear;
 
 	device->speed_bin = status;
 
 	status = adreno_of_get_power(adreno_dev, pdev);
 	if (status)
-		return status;
+		goto err_clear;
 
 	status = kgsl_bus_init(device, pdev);
 	if (status)
-		goto err;
+		goto err_clear;
 
 	/*
 	 * Bind the GMU components (if applicable) before doing the KGSL
@@ -1444,10 +1446,8 @@ int adreno_device_probe(struct platform_device *pdev,
 	 */
 	if (of_find_matching_node(dev->of_node, adreno_gmu_match)) {
 		status = component_bind_all(dev, NULL);
-		if (status) {
-			kgsl_bus_close(device);
-			return status;
-		}
+		if (status)
+			goto err_bus;
 	}
 
 	/*
@@ -1475,7 +1475,7 @@ int adreno_device_probe(struct platform_device *pdev,
 	/* Probe the LLCC - this could return -EPROBE_DEFER */
 	status = adreno_probe_llcc(adreno_dev, pdev);
 	if (status)
-		goto err;
+		goto err_llcc;
 
 	/*
 	 * IF the GPU HTW slice was successsful set the MMU feature so the
@@ -1486,7 +1486,7 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	status = kgsl_device_platform_probe(device);
 	if (status)
-		goto err;
+		goto err_llcc;
 
 	/* Probe for the optional CX_DBGC block */
 	adreno_cx_dbgc_probe(device);
@@ -1507,7 +1507,7 @@ int adreno_device_probe(struct platform_device *pdev,
 	status = PTR_ERR_OR_ZERO(device->memstore);
 	if (status) {
 		kgsl_device_platform_remove(device);
-		goto err;
+		goto err_llcc;
 	}
 
 	adreno_debugfs_init(adreno_dev);
@@ -1540,15 +1540,23 @@ int adreno_device_probe(struct platform_device *pdev,
 	place_marker("M - DRIVER GPU Ready");
 
 	return 0;
-err:
-	device->pdev = NULL;
-
+err_llcc:
+	if (!IS_ERR_OR_NULL(adreno_dev->gpu_llc_slice)) {
+		llcc_slice_putd(adreno_dev->gpu_llc_slice);
+		adreno_dev->gpu_llc_slice = NULL;
+	}
+	if (!IS_ERR_OR_NULL(adreno_dev->gpuhtw_llc_slice)) {
+		llcc_slice_putd(adreno_dev->gpuhtw_llc_slice);
+		adreno_dev->gpuhtw_llc_slice = NULL;
+	}
 	if (of_find_matching_node(dev->of_node, adreno_gmu_match))
 		component_unbind_all(dev, NULL);
-
-	idr_destroy(&device->context_idr);
+err_bus:
 	kgsl_bus_close(device);
-
+err_clear:
+	idr_destroy(&device->context_idr);
+	device->pdev = NULL;
+	dev_set_drvdata(dev, NULL);
 	return status;
 }
 
@@ -1647,6 +1655,8 @@ static void adreno_unbind(struct device *dev)
 
 	clear_bit(ADRENO_DEVICE_PWRON_FIXUP, &adreno_dev->priv);
 	clear_bit(ADRENO_DEVICE_INITIALIZED, &adreno_dev->priv);
+	device->pdev = NULL;
+	dev_set_drvdata(dev, NULL);
 }
 
 static void adreno_resume(struct adreno_device *adreno_dev)
@@ -1672,8 +1682,14 @@ static void adreno_resume(struct adreno_device *adreno_dev)
 static int adreno_pm_resume(struct device *dev)
 {
 	struct kgsl_device *device = dev_get_drvdata(dev);
-	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
-	const struct adreno_power_ops *ops = ADRENO_POWER_OPS(adreno_dev);
+	struct adreno_device *adreno_dev;
+	const struct adreno_power_ops *ops;
+
+	if (!device)
+		return 0;
+
+	adreno_dev = ADRENO_DEVICE(device);
+	ops = ADRENO_POWER_OPS(adreno_dev);
 
 	mutex_lock(&device->mutex);
 	ops->pm_resume(adreno_dev);
@@ -1696,9 +1712,15 @@ static int adreno_suspend(struct adreno_device *adreno_dev)
 static int adreno_pm_suspend(struct device *dev)
 {
 	struct kgsl_device *device = dev_get_drvdata(dev);
-	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
-	const struct adreno_power_ops *ops = ADRENO_POWER_OPS(adreno_dev);
+	struct adreno_device *adreno_dev;
+	const struct adreno_power_ops *ops;
 	int status;
+
+	if (!device)
+		return 0;
+
+	adreno_dev = ADRENO_DEVICE(device);
+	ops = ADRENO_POWER_OPS(adreno_dev);
 
 	mutex_lock(&device->mutex);
 	status = ops->pm_suspend(adreno_dev);

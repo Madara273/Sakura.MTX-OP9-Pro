@@ -318,10 +318,13 @@ static bool results_available(struct adreno_device *adreno_dev,
 {
 	unsigned int global_eop;
 	unsigned int off = profile->shared_tail;
-	unsigned int *shared_ptr = (unsigned int *)
-		profile->shared_buffer->hostptr;
+	unsigned int *shared_ptr;
 	unsigned int ts, cnt;
 	int ts_cmp;
+
+	if (IS_ERR_OR_NULL(profile->shared_buffer))
+		return false;
+	shared_ptr = profile->shared_buffer->hostptr;
 
 	/*
 	 * If shared_buffer empty or Memstore EOP timestamp is less than
@@ -1062,6 +1065,9 @@ void adreno_profile_close(struct adreno_device *adreno_dev)
 	profile->shared_size = 0;
 
 	profile->assignment_count = 0;
+
+	if (!profile->assignments_list.next)
+		return;
 
 	list_for_each_entry_safe(entry, tmp, &profile->assignments_list, list) {
 		list_del(&entry->list);
