@@ -161,6 +161,8 @@ struct kgsl_iommu_pt {
 
 	uint64_t va_start;
 	uint64_t va_end;
+	/* High-water mark for per-process 64-bit non-SVM allocations. */
+	u64 va_hint;
 	uint64_t svm_start;
 	uint64_t svm_end;
 	uint64_t compat_va_start;

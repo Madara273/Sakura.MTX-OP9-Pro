@@ -945,6 +945,10 @@ static void setup_64bit_pagetable(struct kgsl_mmu *mmu,
 		pt->va_end = KGSL_IOMMU_VA_END64;
 	}
 
+	BUILD_BUG_ON(KGSL_IOMMU_VA_BASE64 < KGSL_IOMMU_SVM_END64);
+	if (pagetable->name > KGSL_MMU_GLOBAL_LPAC_PT)
+		pt->va_hint = pt->va_start;
+
 	if (pagetable->name != KGSL_MMU_GLOBAL_PT &&
 		pagetable->name != KGSL_MMU_SECURE_PT) {
 		if (kgsl_is_compat_task()) {
@@ -1969,6 +1973,19 @@ static int _remove_gpuaddr(struct kgsl_pagetable *pagetable,
 	if (WARN(!entry, "GPU address %llx doesn't exist\n", gpuaddr))
 		return -ENOMEM;
 
+	if (pt->va_hint == entry->base + entry->size) {
+		struct rb_node *prev = rb_prev(&entry->node);
+
+		pt->va_hint = pt->va_start;
+		if (prev) {
+			struct kgsl_iommu_addr_entry *last = rb_entry(prev,
+				struct kgsl_iommu_addr_entry, node);
+
+			pt->va_hint = max_t(u64, last->base + last->size,
+				pt->va_start);
+		}
+	}
+
 	rb_erase(&entry->node, &pt->rbtree);
 	kmem_cache_free(addr_entry_cache, entry);
 	return 0;
@@ -2014,14 +2031,36 @@ static int _insert_gpuaddr(struct kgsl_pagetable *pagetable,
 	return 0;
 }
 
+/* Fast path for the disjoint, per-process 64-bit non-SVM range. */
+static u64 _get_unmapped_area_hint(struct kgsl_iommu_pt *pt,
+		u64 bottom, u64 top, u64 size, u64 align)
+{
+	u64 hint;
+
+	if (!pt->va_hint || bottom != pt->va_start || top != pt->va_end)
+		return (u64) -EINVAL;
+
+	hint = ALIGN(pt->va_hint, align);
+	if (hint < pt->va_hint || hint > top || size > top - hint)
+		return (u64) -ENOMEM;
+
+	pt->va_hint = hint + size;
+	return hint;
+}
+
 static uint64_t _get_unmapped_area(struct kgsl_pagetable *pagetable,
 		uint64_t bottom, uint64_t top, uint64_t size,
 		uint64_t align)
 {
 	struct kgsl_iommu_pt *pt = pagetable->priv;
-	struct rb_node *node = rb_first(&pt->rbtree);
+	struct rb_node *node;
 	uint64_t start;
 
+	start = _get_unmapped_area_hint(pt, bottom, top, size, align);
+	if (!IS_ERR_VALUE(start))
+		return start;
+
+	node = rb_first(&pt->rbtree);
 	bottom = ALIGN(bottom, align);
 	start = bottom;
 
