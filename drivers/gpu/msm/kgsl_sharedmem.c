@@ -1214,12 +1214,13 @@ static int kgsl_system_alloc_pages(u64 size, struct page ***pages,
 			return -ENOMEM;
 		}
 
-		/* Make sure the cache is clean */
-		sg_init_table(&sg, 1);
-		sg_set_page(&sg, local[i], PAGE_SIZE, 0);
-		sg_dma_address(&sg) = page_to_phys(local[i]);
-
-		dma_sync_sg_for_device(dev, &sg, 1, DMA_BIDIRECTIONAL);
+		/* Coherent allocations do not need explicit cache maintenance. */
+		if (dev) {
+			sg_init_table(&sg, 1);
+			sg_set_page(&sg, local[i], PAGE_SIZE, 0);
+			sg_dma_address(&sg) = page_to_phys(local[i]);
+			dma_sync_sg_for_device(dev, &sg, 1, DMA_TO_DEVICE);
+		}
 #ifdef CONFIG_MM_STAT_UNRECLAIMABLE_PAGES
 		mod_node_page_state(page_pgdat(local[i]), NR_UNRECLAIMABLE_PAGES,
 				(1 << order));
@@ -1300,6 +1301,7 @@ static int kgsl_alloc_pages(struct kgsl_device *device,
 {
 	struct page **pages;
 	int count;
+	struct device *cache_dev;
 
 	size = PAGE_ALIGN(size);
 
@@ -1308,13 +1310,15 @@ static int kgsl_alloc_pages(struct kgsl_device *device,
 
 	kgsl_memdesc_init(device, memdesc, flags);
 	memdesc->priv |= priv;
+	cache_dev = (memdesc->flags & KGSL_MEMFLAGS_IOCOHERENT) ?
+		NULL : device->dev;
 
 	if (priv & KGSL_MEMDESC_SYSMEM) {
 		memdesc->ops = &kgsl_system_ops;
-		count = kgsl_system_alloc_pages(size, &pages, device->dev);
+		count = kgsl_system_alloc_pages(size, &pages, cache_dev);
 	} else {
 		memdesc->ops = &kgsl_pool_ops;
-		count = kgsl_pool_alloc_pages(size, &pages, device->dev);
+		count = kgsl_pool_alloc_pages(size, &pages, cache_dev);
 	}
 
 	if (count < 0)

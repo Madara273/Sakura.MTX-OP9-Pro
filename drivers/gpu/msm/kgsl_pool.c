@@ -69,7 +69,7 @@ static void kgsl_pool_sync_for_device(struct device *dev, struct page *page,
 	sg_set_page(&sg, page, size, 0);
 	sg_dma_address(&sg) = page_to_phys(page);
 
-	dma_sync_sg_for_device(dev, &sg, 1, DMA_BIDIRECTIONAL);
+	dma_sync_sg_for_device(dev, &sg, 1, DMA_TO_DEVICE);
 }
 
 /* Map the page into kernel and zero it out */
