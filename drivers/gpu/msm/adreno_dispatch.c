@@ -975,7 +975,7 @@ static void adreno_dispatcher_issuecmds(struct adreno_device *adreno_dev)
 
 	spin_lock(&device->submit_lock);
 	/* If state transition to SLUMBER, schedule the work for later */
-	if (device->slumber) {
+	if (device->skip_inline_submit) {
 		spin_unlock(&device->submit_lock);
 		goto done;
 	}
