@@ -359,7 +359,7 @@ extern atomic_t evdi_device_count;
 
 static inline void evdi_gem_object_put(struct drm_gem_object *obj)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
 	drm_gem_object_put(obj);
 #else
 	drm_gem_object_put_unlocked(obj);

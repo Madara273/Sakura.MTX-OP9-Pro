@@ -463,7 +463,7 @@ int evdi_prime_fd_to_handle(struct drm_device *dev,
 			return PTR_ERR(gem_obj);
 
 		ret = drm_gem_handle_create(file_priv, gem_obj, handle);
-		drm_gem_object_put(gem_obj);
+		evdi_gem_object_put(gem_obj);
 		return ret;
 	}
 
@@ -510,7 +510,7 @@ int evdi_prime_fd_to_handle(struct drm_device *dev,
 		return ret;
 	}
 
-	drm_gem_object_put(&obj->base);
+	evdi_gem_object_put(&obj->base);
 	return 0;
 }
 
@@ -566,9 +566,11 @@ void evdi_gem_free_object(struct drm_gem_object *gem_obj)
 		evdi_gem_vunmap(obj);
 
 	if (gem_obj->import_attach) {
-		dma_buf_detach(gem_obj->import_attach->dmabuf,
-			       gem_obj->import_attach);
-		dma_buf_put(gem_obj->import_attach->dmabuf);
+		struct dma_buf *dma_buf = gem_obj->import_attach->dmabuf;
+
+		dma_buf_detach(dma_buf, gem_obj->import_attach);
+		gem_obj->import_attach = NULL;
+		dma_buf_put(dma_buf);
 	}
 
 	if (obj->dmabuf_file) {
