@@ -3113,9 +3113,8 @@ static void atl_ethool_get_regs(struct net_device *ndev, struct ethtool_regs *re
 }
 
 const struct ethtool_ops atl_ethtool_ops = {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
-	.supported_coalesce_params = ETHTOOL_COALESCE_USECS |
-				     ETHTOOL_COALESCE_MAX_FRAMES,
+#ifdef ETHTOOL_COALESCE_USECS
+	.supported_coalesce_params = ETHTOOL_COALESCE_USECS,
 #endif
 	.get_link = atl_ethtool_get_link,
 #ifndef ATL_HAVE_ETHTOOL_KSETTINGS
