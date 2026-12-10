@@ -35,6 +35,7 @@ struct cass_cpu_cand {
 	unsigned long eff_util;
 	unsigned long hard_util;
 	unsigned long util;
+	bool fits;
 };
 
 static __always_inline
@@ -102,7 +103,7 @@ bool cass_prime_cpu(const struct cass_cpu_cand *c)
 /* Returns true if @a is a better CPU than @b */
 static __always_inline
 bool cass_cpu_better(const struct cass_cpu_cand *a,
-		     const struct cass_cpu_cand *b, unsigned long p_util,
+		     const struct cass_cpu_cand *b,
 		     int this_cpu, int prev_cpu, int prev_llc_id, bool sync)
 {
 #define cass_cmp(a, b) ({ res = (a) - (b); })
@@ -120,13 +121,7 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 		goto done;
 
 	/* Prefer the CPU that fits the task */
-#ifdef CONFIG_SCHED_WALT
-	if (cass_cmp(fits_capacity(p_util, a->cap_max),
-		     fits_capacity(p_util, b->cap_max)))
-#else
-	if (cass_cmp(fits_capacity(p_util, a->cpu),
-		     fits_capacity(p_util, b->cpu)))
-#endif
+	if (cass_cmp(a->fits, b->fits))
 		goto done;
 
 	/* Prefer the CPU that isn't the single fastest one in the system */
@@ -137,7 +132,7 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (cass_cmp(b->util, a->util))
 		goto done;
 
-	/* Prefer the CPU that is idle (only relevant for uclamped tasks) */
+	/* Prefer the CPU that is idle */
 	if (cass_cmp(!!a->exit_lat, !!b->exit_lat))
 		goto done;
 
@@ -227,6 +222,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		struct cass_cpu_cand *curr = &cands[cidx];
 		struct cpuidle_state *idle_state;
 		struct rq *rq = cpu_rq(cpu);
+		bool is_idle = false, truly_idle = false, sync_idle;
 
 		/* Get the original, maximum _possible_ capacity of this CPU */
 		curr->cap_orig = arch_scale_cpu_capacity(cpu);
@@ -245,33 +241,10 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * only running task.
 		 */
 		curr->cpu = cpu;
-#ifdef CONFIG_SCHED_WALT
-		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
-		    available_idle_cpu(cpu) || sched_idle_cpu(cpu)) {
-			if (!uc_min && !cass_prime_cpu(curr)) {
-				/* Discard any previous non-idle candidate */
-				if (!has_idle)
-					best = curr;
-				has_idle = true;
-			}
-#else
-		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
-		    choose_idle_cpu(cpu, p)) {
-			/*
-			 * A non-idle candidate may be better for energy
-			 * efficiency when @p is uclamp boosted above @curr's
-			 * minimum capacity, or when the only idle candidate
-			 * found so far is the prime CPU. Otherwise, prefer idle
-			 * candidates.
-			 */
-			if (!has_idle &&
-			    uc_min <= arch_scale_min_freq_capacity(cpu) &&
-			    !cass_prime_cpu(curr)) {
-				/* Discard any previous non-idle candidate */
-				best = curr;
-				has_idle = true;
-			}
-#endif
+		sync_idle = sync && cpu == this_cpu && rq->nr_running == 1;
+		truly_idle = !sync_idle && available_idle_cpu(cpu);
+		if (sync_idle || truly_idle || sched_idle_cpu(cpu)) {
+			is_idle = true;
 
 			/* Nonzero exit latency indicates this CPU is idle */
 			curr->exit_lat = 1;
@@ -305,9 +278,41 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * i.e., the utilization calculated by the CPU governor. This is
 		 * needed to evaluate whether or not a throttled CPU is
 		 * overloaded, since the relative utilization calculation
-		 * disregards thermal pressure.
+		 * disregards thermal pressure. On truly idle CPUs, evaluate
+		 * overload against the wakee's projected CFS demand rather than
+		 * decayed blocked PELT.
 		 */
-		curr->eff_util = max(curr->util + curr->hard_util, uc_min);
+		curr->eff_util = max((truly_idle ? p_util : curr->util) +
+				     curr->hard_util, uc_min);
+
+		/* Use the candidate CPU's misfit threshold. */
+#ifdef CONFIG_SCHED_WALT
+		curr->fits = fits_capacity(p_util, curr->cap_max);
+#else
+		curr->fits = fits_capacity(p_util, curr->cpu);
+#endif
+
+		/*
+		 * If no CPU has migration headroom, blocked PELT must not
+		 * make an idle CPU look busier than an active peer.
+		 */
+		if (!curr->fits && truly_idle)
+			curr->util = max(p_util, uc_min);
+
+		/*
+		 * The first eligible idle CPU replaces all earlier candidates.
+		 * Apply the same eligibility test to later idle CPUs so scan
+		 * order cannot reintroduce a CPU that needs a higher P-state.
+		 */
+		if (is_idle && curr->fits && curr->eff_util <= curr->cap_max &&
+		    !cass_prime_cpu(curr) &&
+		    !uc_min) {
+			if (!has_idle)
+				best = curr;
+			has_idle = true;
+		} else if (has_idle) {
+			continue;
+		}
 
 		/* Clamp the utilization to the minimum performance threshold */
 		if (curr->util < uc_min)
@@ -335,7 +340,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * cidx still needs to be changed to the other candidate slot.
 		 */
 		if (best == curr ||
-		    cass_cpu_better(curr, best, p_util, this_cpu, prev_cpu,
+		    cass_cpu_better(curr, best, this_cpu, prev_cpu,
 				    prev_llc_id, sync)) {
 			best = curr;
 			cidx ^= 1;
