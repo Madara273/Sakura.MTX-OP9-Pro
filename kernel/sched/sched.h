@@ -3122,6 +3122,12 @@ static inline void membarrier_switch_mm(struct rq *rq,
 #endif
 
 #ifdef CONFIG_SMP
+static inline bool valid_sync_waker(struct rq *rq)
+{
+	/* WF_SYNC can survive a remote enqueue or an interrupt wakeup. */
+	return rq == this_rq() && in_task() && !(current->flags & PF_EXITING);
+}
+
 static inline bool should_honor_rt_sync(struct rq *rq, struct task_struct *p,
 					bool sync)
 {
@@ -3130,9 +3136,10 @@ static inline bool should_honor_rt_sync(struct rq *rq, struct task_struct *p,
 	 * and force it to run for a likely small time after the RT wakee is
 	 * done. So, only honor RT sync wakeups from RT wakers.
 	 */
-	return sync && task_has_rt_policy(rq->curr) &&
-		p->prio <= rq->rt.highest_prio.next &&
-		rq->rt.rt_nr_running <= 2;
+	return sync && valid_sync_waker(rq) && !dl_task(current) &&
+	       task_has_rt_policy(current) &&
+	       p->prio <= rq->rt.highest_prio.next &&
+	       rq->rt.rt_nr_running <= 2;
 }
 #else
 static inline bool should_honor_rt_sync(struct rq *rq, struct task_struct *p,
