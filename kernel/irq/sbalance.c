@@ -220,7 +220,8 @@ static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 	if (prev_cpu < nr_cpu_ids && prev_cpu == bi->prev_cpu &&
 	    __irq_can_set_affinity(desc) &&
 	    !irqd_affinity_is_managed(&desc->irq_data) &&
-	    cpumask_equal(&bi->affinity, desc->irq_common_data.affinity)) {
+	    cpumask_equal(&bi->affinity, desc->irq_common_data.affinity) &&
+	    !cpumask_equal(&bi->affinity, cpumask_of(cpu))) {
 		ret = irq_set_affinity_locked(&desc->irq_data, cpumask_of(cpu),
 					      false);
 	} else {
