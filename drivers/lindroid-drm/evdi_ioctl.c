@@ -372,16 +372,6 @@ static int evdi_queue_get_buf_event_with_id(struct evdi_device *evdi,
 	return 0;
 }
 
-static inline void evdi_flush_work(struct evdi_device *evdi)
-{
-	if (unlikely(!evdi))
-		return;
-
-	atomic_set(&evdi->events.stopping, 1);
-	evdi_smp_wmb();
-	wake_up_interruptible(&evdi->events.wait_queue);
-}
-
 static inline void evdi_display_bump_generation(struct evdi_display *st)
 {
 	st->generation++;
@@ -405,9 +395,11 @@ int evdi_ioctl_connect(struct drm_device *dev, void *data, struct drm_file *file
 	if (!cmd->connected) {
 		if (cmd->display_id >= LINDROID_MAX_CONNECTORS)
 			return -EINVAL;
-		evdi_flush_work(evdi);
-		stale_owner = READ_ONCE(evdi->drm_client);
 
+		/*
+		 * A disconnected output can return on the same DRM device.
+		 * Keep the event queue alive for reconnects and other outputs.
+		 */
 		mutex_lock(&evdi->config_mutex);
 		st = &evdi->displays[cmd->display_id];
 		st->connected = false;
@@ -1089,11 +1081,12 @@ int evdi_ioctl_vsync(struct drm_device *dev,
 
 	slot = vs->display_id;
 
-	if (unlikely(!READ_ONCE(evdi->displays[slot].power_mode)))
-		return 0;
-
 	if (slot < 0 || slot >= LINDROID_MAX_CONNECTORS)
 		return -EINVAL;
+
+	if (!READ_ONCE(evdi->displays[slot].connected) ||
+	    !READ_ONCE(evdi->displays[slot].power_mode))
+		return 0;
 
 	crtc = &evdi->pipe[slot].crtc;
 
