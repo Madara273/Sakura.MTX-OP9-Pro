@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+
+#include "../../qcom/lahaina-pmic-overlay.dtsi"
+#include "../../qcom/lahaina-thermal-overlay.dtsi"
+#include "lemonadep-hall.dtsi"
+#include "lemonadep-haptics.dtsi"
+#include "lemonadep-charge-common.dtsi"
+
+/*
+ * OnePlus 5.4 leaves the fixed SoC limiter disabled.
+ * PMIC voltage and current limits use separate sensors.
+ */
+&bcl_soc {
+	status = "disabled";
+};
+
+&ufsphy_mem {
+	compatible = "qcom,ufs-phy-qmp-v4-lahaina";
+	vdda-phy-supply = <&pm8350_l5>;
+	vdda-phy-always-on;
+	vdda-pll-supply = <&pm8350_l6>;
+	vdda-phy-max-microamp = <91600>;
+	vdda-pll-max-microamp = <19000>;
+	status = "okay";
+};
+
+&ufshc_mem {
+	vdd-hba-supply = <&gcc_ufs_phy_gdsc>;
+	vdd-hba-fixed-regulator;
+	vcc-supply = <&pm8350_l7>;
+	vcc-voltage-level = <2504000 2950000>;
+	vcc-max-microamp = <800000>;
+	vccq-supply = <&pm8350_l9>;
+	vccq-max-microamp = <900000>;
+	qcom,vddp-ref-clk-supply = <&pm8350_l9>;
+	qcom,vddp-ref-clk-max-microamp = <100>;
+	qcom,vccq-parent-supply = <&pm8350_s12>;
+	qcom,vccq-parent-max-microamp = <210000>;
+	qcom,devfreq_downdifferential = <5>;
+	qcom,wb-independent-of-clk-scaling;
+	status = "okay";
+};
+
+&usb2_phy0 {
+	qcom,param-override-seq = <0xe6 0x6c 0x0f 0x70 0x17 0x74>;
+	qcom,param-override-seq-host = <0xe7 0x6c 0x0c 0x70 0x17 0x74>;
+};
+
+&ucsi {
+	connector {
+		compatible = "usb-c-connector";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				lemonadep_usb_c: endpoint {
+					remote-endpoint = <&lemonadep_usb0>;
+				};
+			};
+		};
+	};
+};
+
+&usb0 {
+	port {
+		lemonadep_usb0: endpoint {
+			remote-endpoint = <&lemonadep_usb_c>;
+		};
+	};
+};
+
+&dwc3_0 {
+	maximum-speed = "super-speed";
+	snps,usb2-gadget-lpm-disable;
+};
+
+&usb1 {
+	status = "disabled";
+};
+
+&pcie0 {
+	#address-cells = <3>;
+	#interrupt-cells = <1>;
+	interrupt-map-mask = <0 0 0 0xffffffff>;
+	interrupt-map = <0 0 0 1 &intc GIC_SPI 149 IRQ_TYPE_LEVEL_HIGH>,
+			<0 0 0 2 &intc GIC_SPI 150 IRQ_TYPE_LEVEL_HIGH>,
+			<0 0 0 3 &intc GIC_SPI 151 IRQ_TYPE_LEVEL_HIGH>,
+			<0 0 0 4 &intc GIC_SPI 152 IRQ_TYPE_LEVEL_HIGH>;
+};
+
+&pcie1 {
+	status = "disabled";
+};
+
+&pcie1_msi {
+	status = "disabled";
+};
+
+&i3c3 {
+	status = "disabled";
+};
+
+&qupv3_se15_i2c {
+	status = "okay";
+
+	sn-nci@28 {
+		compatible = "qcom,sn-nci";
+		reg = <0x28>;
+		qcom,sn-irq = <&tlmm 87 0x00>;
+		qcom,sn-ven = <&tlmm 62 0x00>;
+		qcom,sn-firm = <&tlmm 86 0x00>;
+		qcom,sn-clkreq = <&tlmm 63 0x00>;
+		qcom,clk-src = "BBCLK2";
+		interrupt-parent = <&tlmm>;
+		interrupts = <87 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "default","sleep";
+		pinctrl-0 = <&nfc_enable_active &nfc_fwdl_active
+				&nfc_clk_req_active &nfc_int_active>;
+		pinctrl-1 = <&nfc_enable_suspend &nfc_fwdl_suspend
+				&nfc_clk_req_suspend &nfc_int_suspend>;
+	};
+};
+
+&reserved_memory {
+	/*
+	 * Lahaina has empty memory available at 0xb0000000 to 0xd0000000.
+	 * 0xb0000000 is used by WLAN/CNSS, so we shift ramoops to avoid conflict.
+	 */
+	ramoops: ramoops@b1000000 {
+		compatible   = "ramoops";
+		reg          = <0x00 0xb1000000 0x00 0x100000>;
+		no-map;
+		ecc-size     = <16>;
+		record-size  = <0x40000>;
+		console-size = <0x40000>;
+		pmsg-size    = <0x40000>;
+		max-reason   = <4>;
+		status       = "okay";
+    };
+};
+
+&wlan {
+	/* Restart the QCA6490 firmware locally after a subsystem crash. */
+	qcom,enable-wlan-fw-recovery;
+	qcom,wlan;
+	use-nv-mac;
+	qcom,vdd-wlan-rfa1-config = <1880000 2000000 0 0 1>;
+};
+
+&bluetooth {
+	qcom,bt-vdd-aon-config = <950000 950000 0 0>;
+	qcom,bt-vdd-dig-config = <950000 950000 0 0>;
+	qcom,bt-vdd-rfa1-config = <1880000 2000000 0 1>;
+	qcom,bt-vdd-rfa2-config = <1350000 1350000 0 1>;
+};
+
+&tlmm {
+	bt_uart_cts_idle: bt-uart-cts-idle {
+		mux {
+			pins = "gpio68";
+			function = "gpio";
+		};
+
+		config {
+			pins = "gpio68";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+};
+
+&qupv3_se18_4uart {
+	pinctrl-0 = <&bt_uart_cts_idle &qupv3_se18_default_rts
+		     &qupv3_se18_default_tx &qupv3_se18_default_rx>;
+	pinctrl-2 = <&qupv3_se18_cts &qupv3_se18_rts
+		     &qupv3_se18_tx &qupv3_se18_rx_active>;
+	pinctrl-3 = <&bt_uart_cts_idle &qupv3_se18_default_rts
+		     &qupv3_se18_default_tx &qupv3_se18_default_rx>;
+};
+
+#include "../../qcom/display/lahaina-sde-display-mtp.dtsi"
+#include <dt-bindings/clock/qcom,dsi-pll-5nm.h>
+
+&sde_dsi {
+	clocks = <&mdss_dsi_phy0 DSI_PLL0_BYTE_OUT>,
+		 <&mdss_dsi_phy0 DSI_PLL0_PIXEL_OUT>,
+		 <&dispcc DISP_CC_MDSS_MDP_CLK>,
+		 <&rpmhcc RPMH_DIV_CLK1>;
+	clock-names = "pll_byte0", "pll_dsi0", "mdp_core_clk", "div_clk";
+	qcom,dsi-default-panel = <&dsi_samsung_amb670yf01_dsc_cmd
+		&dsi_samsung_amb670yf01_o_dsc_cmd &dsi_samsung_sofef00_m_video>;
+};
+
+&sde_dsi1 {
+	clocks = <&mdss_dsi_phy1 DSI_PLL1_BYTE_OUT>,
+		 <&mdss_dsi_phy1 DSI_PLL1_PIXEL_OUT>,
+		 <&dispcc DISP_CC_MDSS_MDP_CLK>,
+		 <&rpmhcc RPMH_DIV_CLK1>;
+	clock-names = "pll_byte1", "pll_dsi1", "mdp_core_clk", "div_clk";
+};
+
+&dsi_samsung_amb670yf01_dsc_cmd {
+	qcom,mdss-dsi-bl-inverted-dbv;
+	qcom,dsi-select-clocks = "pll_byte0", "pll_dsi0", "div_clk";
+	qcom,dsi-select-sec-clocks = "pll_byte1", "pll_dsi1", "div_clk";
+};
+
+&dsi_samsung_amb670yf01_o_dsc_cmd {
+	qcom,mdss-dsi-bl-inverted-dbv;
+	qcom,dsi-select-clocks = "pll_byte0", "pll_dsi0", "div_clk";
+	qcom,dsi-select-sec-clocks = "pll_byte1", "pll_dsi1", "div_clk";
+};
+
+&dsi_samsung_sofef00_m_video {
+	qcom,mdss-dsi-bl-inverted-dbv;
+	qcom,dsi-select-clocks = "pll_byte0", "pll_dsi0";
+	qcom,dsi-select-sec-clocks = "pll_byte1", "pll_dsi1";
+};
+
+&dfps_data_memory {
+	reg = <0 0xe7000000 0 0x0100000>;
+};
+
+&disp_rdump_memory {
+	reg = <0xe4d00000 0x00800000>;
+};
+
+&pm8350c_l9 {
+	regulator-min-microvolt = <2800000>;
+	qcom,init-voltage = <2800000>;
+	qcom,proxy-consumer-current = <100000>;
+};
+
+&pm8008i_l1 {
+	regulator-max-microvolt = <1200000>;
+	qcom,min-dropout-voltage = <100000>;
+};
+
+/* The OnePlus 9 Pro has no non-secure display carveout or legacy display heap. */
+&non_secure_display_memory {
+	status = "disabled";
+};
+
+&{/soc/qcom,dma-heaps/qcom,display} {
+	status = "disabled";
+};
+
+/* The OnePlus board routes volume up to RESIN and volume down to PM8350 GPIO6. */
+&pon_resin {
+	linux,code = <KEY_VOLUMEUP>;
+};
+
+&soc {
+	gpio_keys {
+		compatible = "gpio-keys";
+		label = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&key_vol_up_default>;
+
+		volume-down {
+			label = "volume_down";
+			gpios = <&pm8350_gpios 6 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			wakeup-source;
+			debounce-interval = <15>;
+			linux,can-disable;
+		};
+	};
+};
+
+&pm8350c_flash {
+	status = "okay";
+};
+
+&pm8350c_switch0 {
+	qcom,led-mask = <0x09>;
+	qcom,symmetry-en;
+};
+
+&pm8350c_switch1 {
+	qcom,led-mask = <0x06>;
+	qcom,symmetry-en;
+};
+
+&pm8350c_switch2 {
+	qcom,led-mask = <0x0f>;
+	qcom,symmetry-en;
+};

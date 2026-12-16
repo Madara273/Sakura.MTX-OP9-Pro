@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
+#ifndef _DT_BINDINGS_CLOCK_QCOM_DSI_PLL_5NM_H
+#define _DT_BINDINGS_CLOCK_QCOM_DSI_PLL_5NM_H
+
+#define DSI_PLL0_BYTE_OUT	0
+#define DSI_PLL0_PIXEL_OUT	1
+#define DSI_PLL1_BYTE_OUT	2
+#define DSI_PLL1_PIXEL_OUT	3
+
+#endif

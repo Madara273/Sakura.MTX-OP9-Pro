@@ -17,7 +17,26 @@
 OBJCOPYFLAGS_Image :=-O binary -R .note -R .note.gnu.build-id -R .comment -S
 
 targets := Image Image.bz2 Image.gz Image.lz4 Image.lzma Image.lzo \
-	Image.zst Image.xz image.fit
+	Image.zst Image.xz image.fit dtb.img dtbo.img
+
+lemonadev-dts := $(obj)/dts/vendor/oplus/lemonadev
+# Keep the base DTB and overlay indices expected by the bootloader.
+lemonadep-dtbs := $(addprefix $(lemonadev-dts)/,lahaina-v2.1.dtb lahaina.dtb lahaina-v2.dtb)
+lemonadep-dtbos := $(addprefix $(lemonadev-dts)/,lemonadep-early-overlay.dtbo \
+	lemonadep-t0-early-overlay.dtbo)
+
+quiet_cmd_lemonadep_dtb = DTBIMG  $@
+      cmd_lemonadep_dtb = cat $(real-prereqs) > $@.tmp && mv $@.tmp $@
+
+quiet_cmd_lemonadep_dtbo = DTBOIMG $@
+      cmd_lemonadep_dtbo = $(PYTHON3) $(srctree)/scripts/mkdtboimg.py create \
+		$@.tmp --page_size=4096 $(filter %.dtbo,$^) && mv $@.tmp $@
+
+$(obj)/dtb.img: $(lemonadep-dtbs) FORCE
+	$(call if_changed,lemonadep_dtb)
+
+$(obj)/dtbo.img: $(lemonadep-dtbos) $(srctree)/scripts/mkdtboimg.py FORCE
+	$(call if_changed,lemonadep_dtbo)
 
 $(obj)/Image: vmlinux FORCE
 	$(call if_changed,objcopy)

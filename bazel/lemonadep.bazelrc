@@ -1,0 +1,2 @@
+# The imported Qualcomm DDK packages split off sources used by built-in drivers.
+build --deleted_packages=common/drivers/staging/qcacld-3.0,common/techpack/display,common/techpack/gpu,common/techpack/securemsm

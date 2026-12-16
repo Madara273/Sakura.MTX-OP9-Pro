@@ -159,3 +159,7 @@ obj-$(CONFIG_SPMI_PMIC_CLKDIV) += clk-spmi-pmic-div.o
 obj-$(CONFIG_KPSS_XCC) += kpss-xcc.o
 obj-$(CONFIG_QCOM_HFPLL) += hfpll.o
 obj-$(CONFIG_KRAITCC) += krait-cc.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out camcc-sc7280.o camcc-sm4450.o camcc-x1e80100.o clk-qcom.o clk-rpmh.o clk-smd-rpm.o clk-spmi-pmic-div.o dispcc-qcm2290.o dispcc-sc7280.o dispcc-sm4450.o dispcc-sm6115.o dispcc-x1e80100.o gcc-qcm2290.o gcc-sc7280.o gcc-sm4450.o gcc-sm6115.o gcc-sm8350.o gcc-x1e80100.o gpucc-qcm2290.o gpucc-sc7280.o gpucc-sm4450.o gpucc-sm6115.o gpucc-sm8350.o gpucc-x1e80100.o tcsrcc-x1e80100.o videocc-sc7280.o videocc-sm8350.o videocc-sm8550.o,$(obj-y))
+obj-m := $(filter-out camcc-sc7280.o camcc-sm4450.o camcc-x1e80100.o clk-qcom.o clk-rpmh.o clk-smd-rpm.o clk-spmi-pmic-div.o dispcc-qcm2290.o dispcc-sc7280.o dispcc-sm4450.o dispcc-sm6115.o dispcc-x1e80100.o gcc-qcm2290.o gcc-sc7280.o gcc-sm4450.o gcc-sm6115.o gcc-sm8350.o gcc-x1e80100.o gpucc-qcm2290.o gpucc-sc7280.o gpucc-sm4450.o gpucc-sm6115.o gpucc-sm8350.o gpucc-x1e80100.o tcsrcc-x1e80100.o videocc-sc7280.o videocc-sm8350.o videocc-sm8550.o,$(obj-m))

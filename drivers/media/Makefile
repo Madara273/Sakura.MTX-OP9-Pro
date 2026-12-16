@@ -32,3 +32,6 @@ obj-$(CONFIG_CEC_CORE) += cec/
 obj-y += common/ platform/ pci/ usb/ mmc/ firewire/ spi/ test-drivers/
 obj-$(CONFIG_VIDEO_DEV) += radio/
 
+
+obj-$(CONFIG_MSM_GLOBAL_SYNX) += platform/msm/synx/
+obj-$(CONFIG_MSM_CVP) += platform/msm/cvp/

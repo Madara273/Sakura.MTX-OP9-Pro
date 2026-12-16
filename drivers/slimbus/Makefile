@@ -11,3 +11,7 @@ slim-qcom-ctrl-y			:= qcom-ctrl.o
 
 obj-$(CONFIG_SLIM_QCOM_NGD_CTRL)	+= slim-qcom-ngd-ctrl.o
 slim-qcom-ngd-ctrl-y			:= qcom-ngd-ctrl.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out slim-qcom-ngd-ctrl.o slimbus.o,$(obj-y))
+obj-m := $(filter-out slim-qcom-ngd-ctrl.o slimbus.o,$(obj-m))

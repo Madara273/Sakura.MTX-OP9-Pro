@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menuconfig OPLUS_CHG
+	bool "Native Oplus charging framework"
+	depends on POWER_SUPPLY && I2C && OF && OPLUS_PLATFORM
+	select REGMAP_I2C
+	help
+	  Preserve the charging framework, firmware protocol and
+	  userspace interfaces for supported Oplus boards.
+
+if OPLUS_CHG
+
+config OPLUS_SM8350_CHARGER
+	bool "SM8350 charger, gauge, WARP and wireless controllers"
+	depends on QTI_PMIC_GLINK
+	depends on USB_DWC3 && (USB_DWC3_GADGET || USB_DWC3_DUAL_ROLE)
+
+config OPLUS_SHORT_C_BATT_CHECK
+	bool "Battery short-circuit checks"
+
+config OPLUS_CALL_MODE_SUPPORT
+	bool "Call-mode charging policy"
+
+config OPLUS_SMART_CHARGER_SUPPORT
+	bool "Smart charging policy"
+
+config OPLUS_CHIP_SOC_NODE
+	bool "Battery state-of-charge interface"
+
+config OPLUS_SHORT_USERSPACE
+	bool "Battery short-circuit userspace interface"
+
+config OPLUS_CHECK_CHARGERID_VOLT
+	bool "Charger identification voltage checks"
+
+config OPLUS_SHIP_MODE_SUPPORT
+	bool "Battery ship-mode support"
+
+endif

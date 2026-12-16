@@ -59,3 +59,7 @@ $(obj)/extra-certs.c: $(CONFIG_CFG80211_EXTRA_REGDB_KEYDIR) \
 	  ) > $@)
 
 clean-files += shipped-certs.c extra-certs.c
+
+# Qualcomm platform providers
+obj-y := $(filter-out cfg80211.o,$(obj-y))
+obj-m := $(filter-out cfg80211.o,$(obj-m))

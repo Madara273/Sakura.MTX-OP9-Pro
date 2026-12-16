@@ -16,3 +16,7 @@ obj-$(CONFIG_RCU_REF_SCALE_TEST) += refscale.o
 obj-$(CONFIG_TREE_RCU) += tree.o
 obj-$(CONFIG_TINY_RCU) += tiny.o
 obj-$(CONFIG_RCU_NEED_SEGCBLIST) += rcu_segcblist.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out rcutorture.o,$(obj-y))
+obj-m := $(filter-out rcutorture.o,$(obj-m))

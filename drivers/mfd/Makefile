@@ -289,3 +289,7 @@ obj-$(CONFIG_MFD_ATC260X_I2C)	+= atc260x-i2c.o
 
 obj-$(CONFIG_MFD_RSMU_I2C)	+= rsmu_i2c.o rsmu_core.o
 obj-$(CONFIG_MFD_RSMU_SPI)	+= rsmu_spi.o rsmu_core.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-pm8008.o qcom-spmi-pmic.o,$(obj-y))
+obj-m := $(filter-out qcom-pm8008.o qcom-spmi-pmic.o,$(obj-m))

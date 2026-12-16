@@ -110,8 +110,8 @@ endif
 
 DTC_FLAGS += $(DTC_FLAGS_$(target-stem))
 
-# Set -@ if the target is a base DTB that overlay is applied onto
-DTC_FLAGS += $(if $(filter $(patsubst $(obj)/%,%,$@), $(base-dtb-y)), -@)
+# Base DTBs need overlay symbols even when DTC_FLAGS is set on the command line.
+override DTC_FLAGS += $(if $(filter $(patsubst $(obj)/%,%,$@), $(base-dtb-y)), -@)
 
 # ANDROID: Allow DTC_INCLUDE to be set by the BUILD_CONFIG. This allows one to
 # compile an out-of-tree device tree.

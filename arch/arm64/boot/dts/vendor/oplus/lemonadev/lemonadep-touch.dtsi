@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// S3908 board wiring from the OnePlus 5.4 kernel, preserving the hardware variant.
+&qupv3_se4_i2c {
+	status = "okay";
+	    synaptics@4b {
+		compatible = "synaptics-s3908";
+		reg = <0x4B>;
+		chip-name = "S3908";
+
+		/* Interrupt && Irq-gpio */
+		interrupt-parent = <&tlmm>;
+		interrupts = <23 0x2008>;
+
+		/* Power Config */
+		enable2v8_gpio = <&tlmm 31 0x1>;
+		enable1v8_gpio = <&tlmm 197 0x1>;
+		vdd_2v8-supply = <&L3C>;
+		//vcc_1v8-supply = <&L6C>;
+		vdd_2v8_volt = <3008000>;
+
+		/* Other HW Resource */
+		irq-gpio = <&tlmm 23 0x2008>;
+		reset-gpio = <&tlmm 22 0x1>;
+		pinctrl-names = "pin_set_high", "pin_set_low";
+		pinctrl-0 = <&tp_irq_active &tp_rst_active>;
+		pinctrl-1 = <&tp_rst_suspend>;
+
+		touchpanel,max-num-support = <10>;
+		touchpanel,tx-rx-num = <17 38>;
+		earsense,tx-rx-num = <17 18>;
+		touchpanel,panel-coords = <1440 3216>;
+		touchpanel,display-coords = <1440 3216>;
+		touchpanel,touchmajor-limit = <0 54>;
+		touchpanel,int-mode = <1>; /*0: interrupt and disable, 1:interrupt and not disable*/
+		touchpanel,curved-size = <45>;
+		project_id = <19815>;
+
+		touchpanel,tp_ic_type = <2>;
+		panel_type = <8 8 8>;
+		firmware_name = "SS","SS","SS";
+		platform_support_project = <19815 19815 133210>;
+		platform_support_project_dir = <19815 19815 19815>;
+		platform_support_project_commandline = "mdss_dsi_samsung_amb670yf01_dsc_cmd",
+		"mdss_dsi_samsung_amb670yf01_o_dsc_cmd", "mdss_dsi_samsung_sofef00_m_video";
+		panel = <&dsi_samsung_amb670yf01_dsc_cmd
+		         &dsi_samsung_amb670yf01_o_dsc_cmd
+		         &dsi_samsung_sofef00_m_video>;
+
+		prevention,curved_screen_V2;
+		prevention,grip_disable_level = <6>;
+		prevention,updelay_time_ms = <30>;
+		prevention,makeup_cnt_weight = <4 1 2 2 2>;
+		prevention,large_corner_range = <150 350>;
+		prevention,large_corner_judge_condition = <500 100 120 4 4>;
+		prevention,trx_reject_condition = <8 7 7>;
+		prevention,trx_strict_reject_condition = <8 6 6>;
+		prevention,large_judge_time_ms = <500 50 30>;
+		prevention,large_exit_condition = <8 8 2>;
+		prevention,single_channel_width = <40 40>;
+		prevention,normal_tap_condition = <10 300>;
+		prevention,long_edge_condition = <200 90 180 80>;
+		prevention,long_strict_edge_condition = <160 60>;
+		prevention,long_fingerhold_condition = <50 6 4 4>;
+		prevention,short_edge_condition = <200 90 180 80>;
+		prevention,short_strict_edge_condition = <160 60>;
+		prevention,large_strict_exit_condition = <2 2>;
+		prevention,top_corner_config = <70 200 60>;
+		prevention,edge_swipe_config = <38 100>;
+
+		/*touchpanel,smooth-level = <0 1 2 4 7 9>;*/
+		/*touchpanel,sensitive-level = <0 70 55 40 25 10>;*/
+		touchpanel,single-optimized-time = <8>;
+
+		/* SW Support Feature Control */
+		black_gesture_support;
+		fw_edge_limit_support;
+		pressure_report_support;
+		charger_pump_support;
+		game_switch_support;
+		smart_gesture_support;
+		fw_update_app_support;
+		fingerprint_underscreen_support;
+		freq_hop_simulate_support;
+		report_flow_unlock_support;
+		screenoff_fingerprint_info_support;
+		irq_need_dev_resume_ok;
+		kernel_grip_support;
+		//firmware_in_dts;
+
+		/*
+		 *Virtual Key Config:
+		 *1:touchpanel,button-type: <virtualkey_type  supportted_button-map>
+		 *virtualkey_type:
+		 *Type 1: using board_properties
+		 *Type 2: using same IC (button zone&& touch zone are seprate)
+		 *Type 3: using diffrent IC (button zone&& touch zone are seprate)
+		 *Type 4: No need of virtual key process
+		 *supportted_button-map:select|menu|home|back
+		 *
+		 *2:touchpanel,button-map
+		 *type (X1,Y1)(X2,Y2)(X3,Y3)(Width_X,Hight_Y)--Only when button-type is 0
+		 */
+		touchpanel,button-type = <4>;
+		touchpanel.button-TRx = <0 0>;
+
+		S3908 {
+			report_rate_default = <90>;
+			report_rate_game_value = <2>;
+			default_gesture_mask = <65535>;
+		};
+	};
+};
+&tlmm {
+	tp_irq_active: tp_irq_active {
+		mux {
+			pins = "gpio23";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio23";
+			drive-strength = <8>;
+			bias-disable;
+			input-enable;
+		};
+	};
+	tp_rst_active: tp_rst_active {
+		mux {
+			pins = "gpio22";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio22";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+	tp_rst_suspend: tp_rst_suspend {
+		mux {
+			pins = "gpio22";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio22";
+			drive-strength = <8>;
+			bias-pull-down;
+		};
+	};
+};

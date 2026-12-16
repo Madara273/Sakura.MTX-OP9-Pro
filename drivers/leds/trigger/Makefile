@@ -16,3 +16,7 @@ obj-$(CONFIG_LEDS_TRIGGER_NETDEV)	+= ledtrig-netdev.o
 obj-$(CONFIG_LEDS_TRIGGER_PATTERN)	+= ledtrig-pattern.o
 obj-$(CONFIG_LEDS_TRIGGER_TTY)		+= ledtrig-tty.o
 obj-$(CONFIG_LEDS_TRIGGER_INPUT_EVENTS)	+= ledtrig-input-events.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out ledtrig-pattern.o,$(obj-y))
+obj-m := $(filter-out ledtrig-pattern.o,$(obj-m))

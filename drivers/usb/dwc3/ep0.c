@@ -21,11 +21,43 @@
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
 #include <linux/usb/composite.h>
+#if IS_ENABLED(CONFIG_OPLUS_SM8350_CHARGER)
+#include <linux/rcupdate.h>
+#include <linux/usb/oplus-charger.h>
+#endif
 
 #include "core.h"
 #include "debug.h"
 #include "gadget.h"
 #include "io.h"
+
+#if IS_ENABLED(CONFIG_OPLUS_SM8350_CHARGER)
+static oplus_dwc3_notifier_t __rcu oplus_notify_event;
+
+void oplus_dwc3_set_notifier(oplus_dwc3_notifier_t notify)
+{
+	rcu_assign_pointer(oplus_notify_event, notify);
+	/* Registration/removal runs in process context; drain IRQ callbacks. */
+	synchronize_rcu();
+}
+EXPORT_SYMBOL(oplus_dwc3_set_notifier);
+
+int oplus_dwc3_notify_event(enum oplus_dwc3_notify_event event)
+{
+	oplus_dwc3_notifier_t notify;
+	int ret = -ENODEV;
+
+	rcu_read_lock();
+	notify = rcu_dereference(oplus_notify_event);
+	if (notify) {
+		notify(event);
+		ret = 0;
+	}
+	rcu_read_unlock();
+	return ret;
+}
+EXPORT_SYMBOL(oplus_dwc3_notify_event);
+#endif
 
 static void __dwc3_ep0_do_control_status(struct dwc3 *dwc, struct dwc3_ep *dep);
 static void __dwc3_ep0_do_control_data(struct dwc3 *dwc,
@@ -621,6 +653,11 @@ static int dwc3_ep0_set_address(struct dwc3 *dwc, struct usb_ctrlrequest *ctrl)
 		usb_gadget_set_state(dwc->gadget, USB_STATE_ADDRESS);
 	else
 		usb_gadget_set_state(dwc->gadget, USB_STATE_DEFAULT);
+
+#if IS_ENABLED(CONFIG_OPLUS_SM8350_CHARGER)
+	/* The charger updates its classification when SetAddress succeeds. */
+	oplus_dwc3_notify_event(DWC3_ENUM_DONE);
+#endif
 
 	return 0;
 }

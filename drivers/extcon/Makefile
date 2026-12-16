@@ -27,3 +27,7 @@ obj-$(CONFIG_EXTCON_USB_GPIO)	+= extcon-usb-gpio.o
 obj-$(CONFIG_EXTCON_USBC_CROS_EC) += extcon-usbc-cros-ec.o
 obj-$(CONFIG_EXTCON_USBC_TUSB320) += extcon-usbc-tusb320.o
 obj-$(CONFIG_EXTCON_RTK_TYPE_C) += extcon-rtk-type-c.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out extcon-usb-gpio.o,$(obj-y))
+obj-m := $(filter-out extcon-usb-gpio.o,$(obj-m))

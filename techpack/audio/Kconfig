@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config QTI_AUDIO_LAHAINA
+	bool "Qualcomm Lahaina APR audio"
+	depends on ARCH_LAHAINA && RPMSG && !QCOM_APR
+	select SND_SOC_COMPRESS
+	select SND_HWDEP
+	select REGMAP_MMIO
+	select REGMAP_I2C
+	help
+	  Build the legacy Qualcomm APR, Lahaina ASoC and codec drivers
+	  for Android vendor audio on SM8350.
+
+config SND_SOC_TFA98XX
+	bool "OnePlus NXP TFA98xx stereo amplifiers"
+	depends on QTI_AUDIO_LAHAINA && I2C
+	help
+	  Enable the TFA98xx codec and the tertiary MI2S speaker link
+	  used on lemonadep.

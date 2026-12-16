@@ -654,4 +654,7 @@ source "drivers/misc/uacce/Kconfig"
 source "drivers/misc/pvpanic/Kconfig"
 source "drivers/misc/mchp_pci1xxxx/Kconfig"
 source "drivers/misc/keba/Kconfig"
+source "drivers/misc/tri_state_key/Kconfig"
+source "drivers/misc/aw8697_haptic/Kconfig"
+
 endmenu

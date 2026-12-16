@@ -5,6 +5,7 @@
 
 menuconfig RMNET
 	tristate "RmNet MAP driver"
+	depends on !QTI_DATARMNET_LAHAINA
 	default n
 	select GRO_CELLS
 	help

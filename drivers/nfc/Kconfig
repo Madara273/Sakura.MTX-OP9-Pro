@@ -71,3 +71,10 @@ source "drivers/nfc/nxp-nci/Kconfig"
 source "drivers/nfc/s3fwrn5/Kconfig"
 source "drivers/nfc/st95hf/Kconfig"
 endmenu
+
+config NFC_QTI_I2C
+	tristate "Qualcomm NCI over I2C"
+	depends on I2C && GPIOLIB
+	help
+	  Enable the Qualcomm character device for NXP NFC controllers
+	  that use the vendor NCI userspace interface.

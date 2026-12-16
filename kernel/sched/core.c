@@ -9255,6 +9255,23 @@ void idle_task_exit(void)
 	/* finish_cpu(), as ran on the BP, will clean up the active_mm state */
 }
 
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+/* Pick the next runnable task while draining a CPU halted by WALT. */
+struct task_struct *pick_migrate_task(struct rq *rq)
+{
+	const struct sched_class *class;
+	struct task_struct *next;
+
+	for_each_class(class) {
+		next = class->pick_task(rq);
+		if (next)
+			return next;
+	}
+	BUG();
+}
+EXPORT_SYMBOL_GPL(pick_migrate_task);
+#endif
+
 static int __balance_push_cpu_stop(void *arg)
 {
 	struct task_struct *p = arg;

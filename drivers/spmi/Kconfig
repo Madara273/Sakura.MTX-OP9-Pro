@@ -11,6 +11,15 @@ menuconfig SPMI
 
 if SPMI
 
+config SPMI_LEGACY_DEVICE_NAMES
+	bool "Preserve legacy SPMI device names"
+	depends on ARCH_QCOM
+	help
+	  Name slave devices spmiN-XX as in the downstream 5.4 kernel.
+	  Enable this when existing vendor userspace and SELinux genfscon
+	  rules require those paths under /sys/devices and /sys/bus/spmi.
+	  Otherwise slave devices are named N-XX.
+
 config SPMI_HISI3670
 	tristate "Hisilicon 3670 SPMI Controller"
 	select IRQ_DOMAIN_HIERARCHY

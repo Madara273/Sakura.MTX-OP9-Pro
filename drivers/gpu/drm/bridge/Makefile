@@ -41,3 +41,7 @@ obj-y += analogix/
 obj-y += cadence/
 obj-y += imx/
 obj-y += synopsys/
+
+# Qualcomm platform providers
+obj-y := $(filter-out aux-bridge.o,$(obj-y))
+obj-m := $(filter-out aux-bridge.o,$(obj-m))

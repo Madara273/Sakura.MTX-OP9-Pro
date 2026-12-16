@@ -23,3 +23,7 @@ OBJCOPYFLAGS_rodata_objcopy.o	:= \
 targets += rodata.o rodata_objcopy.o
 $(obj)/rodata_objcopy.o: $(obj)/rodata.o FORCE
 	$(call if_changed,objcopy)
+
+# Qualcomm platform providers
+obj-y := $(filter-out lkdtm.o,$(obj-y))
+obj-m := $(filter-out lkdtm.o,$(obj-m))

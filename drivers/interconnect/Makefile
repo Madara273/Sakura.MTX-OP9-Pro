@@ -10,3 +10,7 @@ obj-$(CONFIG_INTERCONNECT_QCOM)		+= qcom/
 obj-$(CONFIG_INTERCONNECT_SAMSUNG)	+= samsung/
 
 obj-$(CONFIG_INTERCONNECT_CLK)		+= icc-clk.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out icc-clk.o,$(obj-y))
+obj-m := $(filter-out icc-clk.o,$(obj-m))

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config QTI_DISPLAY_LAHAINA
+	bool "Qualcomm SDE display for Lahaina"
+	depends on DRM && ARCH_QCOM && !DRM_MSM
+	select DRM_KMS_HELPER
+	select DRM_MIPI_DSI
+	select SYNC_FILE
+	help
+	  Build the Qualcomm SDE and DSI display controller for SM8350.
+
+config QTI_DISPLAY_IRIS5
+	bool "Pixelworks Iris5 display processor"
+	depends on QTI_DISPLAY_LAHAINA && I2C
+	select FW_LOADER
+	help
+	  Support the Iris5 display processor connected to the DSI panel
+	  and I2C bus on the OnePlus 9 Pro.
+
+config MSM_EXT_DISPLAY
+	bool "Qualcomm external display audio"
+	depends on QTI_DISPLAY_LAHAINA
+	select EXTCON
+	help
+	  Route audio between the Qualcomm DisplayPort controller and
+	  the Android external display codec.
+
+config DRM_OPLUS_NOTIFY
+	bool "Oplus legacy display state notifications"
+	depends on QTI_DISPLAY_LAHAINA
+	help
+	  Deliver the display power notifications used by native Oplus
+	  charging and peripheral drivers alongside Qualcomm panel events.

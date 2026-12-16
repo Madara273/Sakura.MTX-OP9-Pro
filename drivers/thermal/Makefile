@@ -65,3 +65,7 @@ obj-$(CONFIG_SPRD_THERMAL)	+= sprd_thermal.o
 obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
 obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
 obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
+
+# Qualcomm platform providers
+obj-y := $(filter-out thermal-generic-adc.o,$(obj-y))
+obj-m := $(filter-out thermal-generic-adc.o,$(obj-m))

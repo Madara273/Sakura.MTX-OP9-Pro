@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Local manifest for AOSP kernel/manifest, branch common-android16-6.12. -->
+<manifest>
+  <remote name="madara273" fetch="ssh://git@github.com/Madara273/" />
+  <remove-project name="kernel/common" path="common" />
+  <extend-project name="platform/system/tools/mkbootimg" groups="lemonadep" />
+  <project name="Sakura.MTX-OP9-Pro.git" path="common" remote="madara273"
+           revision="refs/heads/sakura-beyond" groups="lemonadep">
+    <linkfile src="bazel/lemonadep.bazelrc" dest=".bazelrc" />
+  </project>
+</manifest>

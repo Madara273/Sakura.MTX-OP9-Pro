@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0
+
+if TYPEC
+
+source "drivers/usb/qti/typec/mux/Kconfig"
+
+source "drivers/usb/qti/typec/ucsi/Kconfig"
+
+endif # TYPEC

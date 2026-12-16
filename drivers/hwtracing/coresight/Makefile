@@ -51,3 +51,7 @@ coresight-cti-y := coresight-cti-core.o	coresight-cti-platform.o \
 		   coresight-cti-sysfs.o
 obj-$(CONFIG_ULTRASOC_SMB) += ultrasoc-smb.o
 obj-$(CONFIG_CORESIGHT_DUMMY) += coresight-dummy.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out coresight-cti.o coresight-dummy.o coresight-etm4x.o coresight-funnel.o coresight-replicator.o coresight-stm.o coresight-tmc.o coresight-tpda.o coresight-tpdm.o coresight.o,$(obj-y))
+obj-m := $(filter-out coresight-cti.o coresight-dummy.o coresight-etm4x.o coresight-funnel.o coresight-replicator.o coresight-stm.o coresight-tmc.o coresight-tpda.o coresight-tpdm.o coresight.o,$(obj-m))

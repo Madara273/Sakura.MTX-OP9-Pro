@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+SSG_MODULE_ROOT := $(srctree)/techpack/securemsm
+LINUXINCLUDE := -I$(srctree)/drivers/dma-buf/ioncompat/include -I$(srctree)/drivers/dma-buf/ioncompat/include/uapi -I$(SSG_MODULE_ROOT) -I$(SSG_MODULE_ROOT)/linux -I$(SSG_MODULE_ROOT)/include/linux -I$(SSG_MODULE_ROOT)/include/uapi -I$(SSG_MODULE_ROOT)/include/uapi/linux -I$(srctree)/include/qti -I$(srctree)/include $(LINUXINCLUDE)
+obj-$(CONFIG_QSEECOM) += qseecom_dlkm.o
+qseecom_dlkm-y := qseecom/qseecom.o
+qseecom_dlkm-$(CONFIG_COMPAT) += qseecom/qseecom_32bit_impl.o
+
+obj-$(CONFIG_QCOM_SMCINVOKE) += smcinvoke_dlkm.o
+smcinvoke_dlkm-y := smcinvoke/compat/smcinvoke_kernel.o smcinvoke/compat/smcinvoke.o
+
+obj-$(CONFIG_QCOM_QCEDEV) += qcedev_dlkm.o
+qcedev_dlkm-y := crypto-qti/qce50.o crypto-qti/qcedev.o crypto-qti/qcedev_smmu.o
+qcedev_dlkm-$(CONFIG_COMPAT) += crypto-qti/compat_qcedev.o

@@ -271,3 +271,5 @@ source "drivers/firmware/tegra/Kconfig"
 source "drivers/firmware/xilinx/Kconfig"
 
 endmenu
+
+source "techpack/securemsm/Kconfig"

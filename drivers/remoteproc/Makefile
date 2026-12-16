@@ -40,3 +40,7 @@ obj-$(CONFIG_TI_K3_DSP_REMOTEPROC)	+= ti_k3_dsp_remoteproc.o
 obj-$(CONFIG_TI_K3_M4_REMOTEPROC)	+= ti_k3_m4_remoteproc.o
 obj-$(CONFIG_TI_K3_R5_REMOTEPROC)	+= ti_k3_r5_remoteproc.o
 obj-$(CONFIG_XLNX_R5_REMOTEPROC)	+= xlnx_r5_remoteproc.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom_common.o qcom_pil_info.o qcom_q6v5.o qcom_q6v5_pas.o qcom_sysmon.o,$(obj-y))
+obj-m := $(filter-out qcom_common.o qcom_pil_info.o qcom_q6v5.o qcom_q6v5_pas.o qcom_sysmon.o,$(obj-m))

@@ -203,6 +203,11 @@ enum power_supply_type {
 	POWER_SUPPLY_TYPE_USB_PD_DRP,		/* PD Dual Role Port */
 	POWER_SUPPLY_TYPE_APPLE_BRICK_ID,	/* Apple Charging Method */
 	POWER_SUPPLY_TYPE_WIRELESS,		/* Wireless */
+	/* Legacy Qualcomm type IDs used by the Oplus charging interfaces. */
+	POWER_SUPPLY_TYPE_USB_HVDCP,
+	POWER_SUPPLY_TYPE_USB_HVDCP_3,
+	POWER_SUPPLY_TYPE_USB_HVDCP_3P5,
+	POWER_SUPPLY_TYPE_USB_FLOAT,
 };
 
 enum power_supply_usb_type {

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -DOPLUS_ARCH_EXTENDS
+obj-y += tfa98xx-v6.o
+tfa98xx-v6-y := tfa_container_v6.o tfa98xx_v6.o tfa_dsp_v6.o tfa_init_v6.o

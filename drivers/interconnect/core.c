@@ -633,6 +633,42 @@ out:
 }
 
 /**
+ * icc_get_by_id() - get a path for a consumer using legacy numeric node IDs
+ * @dev: device requesting the path
+ * @src_id: source node ID
+ * @dst_id: destination node ID
+ */
+struct icc_path *icc_get_by_id(struct device *dev, int src_id, int dst_id)
+{
+	struct icc_path *path = ERR_PTR(-EPROBE_DEFER);
+	struct icc_node *src, *dst;
+	char *name;
+
+	mutex_lock(&icc_lock);
+	src = node_find(src_id);
+	dst = node_find(dst_id);
+	if (!src || !dst)
+		goto unlock;
+
+	name = kasprintf(GFP_KERNEL, "%s-%s", src->name, dst->name);
+	if (!name) {
+		path = ERR_PTR(-ENOMEM);
+		goto unlock;
+	}
+
+	path = path_find(dev, src, dst);
+	if (IS_ERR(path))
+		kfree(name);
+	else
+		path->name = name;
+
+unlock:
+	mutex_unlock(&icc_lock);
+	return path;
+}
+EXPORT_SYMBOL_GPL(icc_get_by_id);
+
+/**
  * icc_set_tag() - set an optional tag on a path
  * @path: the path we want to tag
  * @tag: the tag value

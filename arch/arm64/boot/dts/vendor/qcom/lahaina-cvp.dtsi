@@ -1,0 +1,125 @@
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/soc/qcom,ipcc.h>
+#include <dt-bindings/interconnect/qcom,lahaina.h>
+#include <dt-bindings/clock/qcom,sm8350-videocc.h>
+#include <dt-bindings/clock/qcom,gcc-sm8350.h>
+#include <dt-bindings/reset/qcom,sm8350-videocc.h>
+
+&soc {
+	cvp_hlos_iova: cvp-hlos-iova {
+		iommu-addresses = <&cvp_non_secure_cb 0x0 0x4b000000>,
+				  <&cvp_non_secure_cb 0xdb000000 0x25000000>;
+	};
+
+	cvp_nonpixel_iova: cvp-nonpixel-iova {
+		iommu-addresses = <&cvp_secure_nonpixel_cb 0x0 0x01000000>,
+				  <&cvp_secure_nonpixel_cb 0x26800000 0xd9800000>;
+	};
+
+	cvp_pixel_iova: cvp-pixel-iova {
+		iommu-addresses = <&cvp_secure_pixel_cb 0x0 0x26800000>,
+				  <&cvp_secure_pixel_cb 0x4b000000 0xb5000000>;
+	};
+
+	msm_cvp: qcom,cvp@ab00000 {
+		compatible = "qcom,msm-cvp", "qcom,lahaina-cvp";
+		status = "okay";
+		reg = <0xab00000 0x100000>;
+		interrupts = <GIC_SPI 234 IRQ_TYPE_LEVEL_HIGH>;
+
+		/* LLCC Cache */
+		cache-slice-names = "cvp";
+
+		/* Supply */
+		cvp-supply = <&video_cc_mvs1c_gdsc>;
+		cvp-core-supply = <&video_cc_mvs1_gdsc>;
+
+		/* Clocks */
+		clock-names = "gcc_video_axi1", "cvp_clk", "core_clk";
+		clocks = <&gcc GCC_VIDEO_AXI1_CLK>,
+			<&videocc VIDEO_CC_MVS1C_CLK>,
+			<&videocc VIDEO_CC_MVS1_CLK>;
+		qcom,proxy-clock-names = "gcc_video_axi1",
+			"cvp_clk", "core_clk";
+
+		qcom,clock-configs = <0x0 0x1 0x1>;
+		qcom,allowed-clock-rates = <280000000 366000000 444000000>;
+
+		resets = <&gcc GCC_VIDEO_AXI1_CLK_ARES>,
+			<&videocc VIDEO_CC_MVS1C_CLK_ARES>;
+		reset-names = "cvp_axi_reset", "cvp_core_reset";
+		reset-power-status = <0x2 0x1>;
+
+		qcom,reg-presets = <0xB0088 0x0>;
+		qcom,ipcc-reg = <0x400000 0x100000>;
+
+		pas-id = <26>;
+		memory-region = <&pil_cvp_mem>;
+
+		/* CVP Firmware ELF image name */
+		cvp,firmware-name = "evass";
+
+		/* Buses */
+		cvp_cnoc {
+			compatible = "qcom,msm-cvp,bus";
+			label = "cvp-cnoc";
+			qcom,bus-master = <MASTER_APPSS_PROC>;
+			qcom,bus-slave = <SLAVE_VENUS_CFG>;
+			qcom,bus-governor = "performance";
+			qcom,bus-range-kbps = <1000 1000>;
+		};
+
+		cvp_bus_ddr {
+			compatible = "qcom,msm-cvp,bus";
+			label = "cvp-ddr";
+			qcom,bus-master = <MASTER_VIDEO_PROC>;
+			qcom,bus-slave = <SLAVE_EBI1>;
+			qcom,bus-governor = "performance";
+			qcom,bus-range-kbps = <1000 6533000>;
+		};
+
+		/* MMUs */
+		cvp_non_secure_cb: cvp_non_secure_cb {
+			compatible = "qcom,msm-cvp,context-bank";
+			label = "cvp_hlos";
+			iommus =
+				<&apps_smmu 0x2120 0x400>;
+			buffer-types = <0xfff>;
+			dma-coherent-hint-cached;
+			qcom,iommu-dma-addr-pool = <0x4b000000 0x90000000>;
+			memory-region = <&cvp_hlos_iova>;
+			qcom,iommu-faults = "non-fatal";
+		};
+
+
+		cvp_secure_nonpixel_cb: cvp_secure_nonpixel_cb {
+			compatible = "qcom,msm-cvp,context-bank";
+			label = "cvp_sec_nonpixel";
+			iommus =
+				<&apps_smmu 0x2124 0x400>;
+			buffer-types = <0x741>;
+			qcom,iommu-dma-addr-pool = <0x01000000 0x25800000>;
+			memory-region = <&cvp_nonpixel_iova>;
+			qcom,iommu-vmid = <0xB>;
+			qcom,iommu-faults = "non-fatal";
+		};
+
+		cvp_secure_pixel_cb: cvp_secure_pixel_cb {
+			compatible = "qcom,msm-cvp,context-bank";
+			label = "cvp_sec_pixel";
+			iommus =
+				<&apps_smmu 0x2123 0x400>;
+			buffer-types = <0x106>;
+			qcom,iommu-dma-addr-pool = <0x26800000 0x24800000>;
+			memory-region = <&cvp_pixel_iova>;
+			qcom,iommu-vmid = <0xA>;
+			qcom,iommu-faults = "non-fatal";
+		};
+
+		/* Memory Heaps */
+		qcom,msm-cvp,mem_cdsp {
+			compatible = "qcom,msm-cvp,mem-cdsp";
+			memory-region = <&cdsp_mem>;
+		};
+	};
+};

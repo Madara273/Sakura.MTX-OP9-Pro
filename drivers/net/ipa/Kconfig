@@ -1,5 +1,6 @@
 config QCOM_IPA
 	tristate "Qualcomm IPA support"
+	depends on !QTI_DATAIPA_LAHAINA
 	depends on NET && QCOM_SMEM
 	depends on ARCH_QCOM || COMPILE_TEST
 	depends on INTERCONNECT

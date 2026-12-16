@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-$(CONFIG_QTI_DISPLAY_LAHAINA) += display/
+obj-$(CONFIG_MSM_EXT_DISPLAY) += mm-drivers/msm_ext_display/
+obj-$(CONFIG_QTI_AUDIO_LAHAINA) += audio/
+obj-$(CONFIG_QTI_CAMERA_LAHAINA) += camera/
+obj-$(CONFIG_QTI_DATAIPA_LAHAINA) += dataipa/ datarmnet-ext/mem/
+obj-$(CONFIG_QTI_DATARMNET_LAHAINA) += datarmnet/core/
+obj-$(CONFIG_QTI_DATARMNET_OFFLOAD) += datarmnet-ext/offload/
+obj-$(CONFIG_QTI_DATARMNET_SHS) += datarmnet-ext/shs/
+obj-$(CONFIG_QTI_VIDEO_LAHAINA) += video/
+
+obj-$(CONFIG_QCOM_KGSL) += gpu/
+
+obj-$(CONFIG_QSEECOM) += securemsm/
+obj-y += stub/

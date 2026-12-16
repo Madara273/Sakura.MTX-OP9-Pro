@@ -160,3 +160,7 @@ obj-$(CONFIG_I2C_FSI)		+= i2c-fsi.o
 obj-$(CONFIG_I2C_VIRTIO)	+= i2c-virtio.o
 
 ccflags-$(CONFIG_I2C_DEBUG_BUS) := -DDEBUG
+
+# Qualcomm platform providers
+obj-y := $(filter-out i2c-qcom-geni.o i2c-virtio.o,$(obj-y))
+obj-m := $(filter-out i2c-qcom-geni.o i2c-virtio.o,$(obj-m))

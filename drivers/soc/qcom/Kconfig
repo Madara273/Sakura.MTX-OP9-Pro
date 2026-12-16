@@ -295,4 +295,34 @@ config QCOM_PBS
 	  This module provides the APIs to the client drivers that wants to send the
 	  PBS trigger event to the PBS RAM.
 
+config QCOM_SUBSYS_REMOTEPROC
+	tristate "Qualcomm legacy peripheral manager interface"
+	depends on OF && QCOM_RPROC_COMMON
+	help
+	  Provide the msm_subsys bus and subsystem character devices used
+	  by Android peripheral manager. Open and close operations acquire
+	  and release a power reference on the selected remote processor.
+
+config MSM_ADSP_LOADER
+	tristate "ADSP boot interface for Android vendor init"
+	depends on OF && QCOM_Q6V5_PAS
+	help
+	  Present the legacy boot_adsp sysfs control on devices where vendor
+	  init loads ADSP after mounting firmware. Use the ADSP remoteproc
+	  provider to load and stop the firmware.
+
+config SENSORS_SSC
+	tristate "Qualcomm SSC Android sensor interface"
+	depends on OF && QCOM_Q6V5_PAS && ARM_ARCH_TIMER && REGULATOR
+	help
+	  Provide the Android sensor timestamp ioctl and the SLPI firmware
+	  boot controls used by Qualcomm vendor services.
+
+config MSM_CDSP_LOADER
+	tristate "CDSP loader support"
+	depends on OF && QCOM_Q6V5_PAS
+	help
+	  Preserve the native boot_cdsp sysfs interface for vendor userspace,
+	  using the CDSP remoteproc provider to load and stop its firmware.
+
 endmenu

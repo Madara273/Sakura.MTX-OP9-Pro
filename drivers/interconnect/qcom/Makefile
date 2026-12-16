@@ -76,3 +76,7 @@ obj-$(CONFIG_INTERCONNECT_QCOM_SM8550) += qnoc-sm8550.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SM8650) += qnoc-sm8650.o
 obj-$(CONFIG_INTERCONNECT_QCOM_X1E80100) += qnoc-x1e80100.o
 obj-$(CONFIG_INTERCONNECT_QCOM_SMD_RPM) += icc-smd-rpm.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out icc-bcm-voter.o icc-rpmh.o qnoc-x1e80100.o,$(obj-y))
+obj-m := $(filter-out icc-bcm-voter.o icc-rpmh.o qnoc-x1e80100.o,$(obj-m))

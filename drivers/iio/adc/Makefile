@@ -146,3 +146,7 @@ obj-$(CONFIG_VIPERBOARD_ADC) += viperboard_adc.o
 obj-$(CONFIG_XILINX_AMS) += xilinx-ams.o
 xilinx-xadc-y := xilinx-xadc-core.o xilinx-xadc-events.o
 obj-$(CONFIG_XILINX_XADC) += xilinx-xadc.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-spmi-adc5.o qcom-vadc-common.o,$(obj-y))
+obj-m := $(filter-out qcom-spmi-adc5.o qcom-vadc-common.o,$(obj-m))

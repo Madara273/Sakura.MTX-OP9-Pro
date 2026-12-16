@@ -50,3 +50,7 @@ obj-$(CONFIG_HW_RANDOM_CN10K) += cn10k-rng.o
 obj-$(CONFIG_HW_RANDOM_POLARFIRE_SOC) += mpfs-rng.o
 obj-$(CONFIG_HW_RANDOM_ROCKCHIP) += rockchip-rng.o
 obj-$(CONFIG_HW_RANDOM_JH7110) += jh7110-trng.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out virtio-rng.o,$(obj-y))
+obj-m := $(filter-out virtio-rng.o,$(obj-m))

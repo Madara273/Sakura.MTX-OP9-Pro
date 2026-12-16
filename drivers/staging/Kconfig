@@ -64,4 +64,12 @@ source "drivers/staging/fieldbus/Kconfig"
 
 source "drivers/staging/vme_user/Kconfig"
 
+source "drivers/staging/ksu-next/Kconfig"
+
+config QCA_CLD_WLAN
+	tristate "Qualcomm CLD WLAN host driver"
+	depends on CNSS2 && CFG80211
+	help
+	  Build the Qualcomm CLD WLAN host driver for QCA6490 on Lahaina.
+
 endif # STAGING

@@ -505,4 +505,18 @@ config BT_INTEL_PCIE
 
 	  Say Y here to compiler support for Intel Bluetooth PCIe device into
 	  the kernel or say M to compile it as module (btintel_pcie)
+config MSM_BT_POWER
+	tristate "Qualcomm Bluetooth power control"
+	depends on ARCH_QCOM && RFKILL
+	help
+	  Provide the power controls and /dev/btpower interface used by
+	  Qualcomm Bluetooth devices with a userspace HCI transport.
+
+config BTFM_SLIM
+	bool "Qualcomm Bluetooth and FM SLIMbus audio"
+	depends on MSM_BT_POWER=y && SLIMBUS=y && SND_SOC=y
+	help
+	  Provide the SLIMbus audio codec and the /dev/btfmslim interface
+	  used by the Qualcomm Bluetooth firmware loader.
+
 endmenu

@@ -903,6 +903,8 @@ config SCHED_PROXY_EXEC
 	default n
 	# Avoid some build failures w/ PREEMPT_RT until it can be fixed
 	depends on !PREEMPT_RT
+	# WALT accounts rq->curr as the running task, not a proxy donor.
+	depends on SCHED_WALT != y && SCHED_WALT != m
 	help
 	  This option enables proxy execution, a mechanism for mutex-owning
 	  tasks to inherit the scheduling context of higher priority waiters.

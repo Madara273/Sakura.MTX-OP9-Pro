@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: GPL-2.0
+
+menu "Qualcomm platform support"
+
+source "arch/arm64/gunyah/qti/Kconfig"
+
+source "arch/arm64/Kconfig.qti-platforms"
+
+source "drivers/base/qti/regmap/Kconfig"
+
+source "drivers/char/qti/Kconfig"
+
+source "drivers/clk/qti/qcom/Kconfig"
+
+source "drivers/cpufreq/qti/Kconfig.arm"
+
+source "drivers/cpuidle/qti/Kconfig"
+
+source "drivers/devfreq/qti/Kconfig"
+
+source "drivers/dma-buf/qti/heaps/Kconfig"
+
+source "drivers/dma/qti/qcom/Kconfig"
+
+source "drivers/edac/qti/Kconfig"
+
+source "drivers/extcon/qti/Kconfig"
+
+source "drivers/firmware/qti/Kconfig"
+
+source "drivers/gpu/qti/drm/bridge/Kconfig"
+
+source "drivers/gpu/qti/drm/msm/Kconfig"
+
+source "drivers/hwmon/qti/Kconfig"
+
+source "drivers/hwtracing/qti/coresight/Kconfig"
+
+source "drivers/hwtracing/qti/stm/Kconfig"
+
+source "drivers/i2c/qti/busses/Kconfig"
+
+source "drivers/i3c/qti/master/Kconfig"
+
+source "drivers/iio/qti/adc/Kconfig"
+
+source "drivers/iio/qti/dac/Kconfig"
+
+source "drivers/input/qti/misc/Kconfig"
+
+source "drivers/input/qti/touchscreen/Kconfig"
+
+source "drivers/interconnect/qti/Kconfig"
+
+source "drivers/iommu/qti/Kconfig"
+
+source "drivers/irqchip/qti/Kconfig"
+
+source "drivers/leds/qti/Kconfig"
+
+source "drivers/mailbox/qti/Kconfig"
+
+source "drivers/mfd/qti/Kconfig"
+
+source "drivers/eom/qti/Kconfig"
+
+source "drivers/eom/qti/pcie/Kconfig"
+
+source "drivers/misc/qti/Kconfig"
+
+source "drivers/mmc/qti/host/Kconfig"
+
+source "drivers/net/qti/Kconfig"
+
+source "drivers/nvmem/qti/layouts/Kconfig"
+
+source "drivers/perf/qti/Kconfig"
+
+source "drivers/phy/qti/Kconfig"
+
+source "drivers/phy/qti/qualcomm/Kconfig"
+
+source "drivers/pinctrl/qti/qcom/Kconfig"
+
+source "drivers/power/qti/reset/Kconfig"
+
+source "drivers/power/qti/supply/Kconfig"
+
+source "drivers/powercap/qti/qcom/Kconfig"
+
+source "drivers/ptp/qti/Kconfig"
+
+source "drivers/pwm/qti/Kconfig"
+
+source "drivers/regulator/qti/Kconfig"
+
+source "drivers/remoteproc/qti/Kconfig"
+
+source "drivers/rpmsg/qti/Kconfig"
+
+source "drivers/soc/qti/qcom/dcvs/Kconfig"
+
+source "drivers/soc/qti/qcom/Kconfig"
+
+source "drivers/soc/qti/qcom/mem_buf/Kconfig"
+
+source "drivers/soc/qti/qcom/memshare/Kconfig"
+
+source "drivers/spi/qti/Kconfig"
+
+source "drivers/spmi/qti/Kconfig"
+
+source "drivers/thermal/qti/qcom/Kconfig"
+
+source "drivers/tty/qti/hvc/Kconfig"
+
+source "drivers/tty/qti/serial/Kconfig"
+
+source "drivers/ufs/qti/host/Kconfig"
+
+source "drivers/uio/qti/Kconfig"
+
+source "drivers/usb/qti/dwc3/Kconfig"
+
+source "drivers/usb/qti/gadget/Kconfig"
+
+source "drivers/usb/qti/Kconfig"
+
+source "drivers/rtc/qti/Kconfig"
+
+source "drivers/video/qti/Kconfig"
+
+source "drivers/virt/qti/Kconfig"
+
+source "drivers/virtio/qti/Kconfig"
+
+source "init/Kconfig.qti"
+
+source "kernel/sched/walt/Kconfig"
+
+source "kernel/qti/trace/Kconfig"
+
+source "net/qti/Kconfig"
+
+source "sound/qti/usb/Kconfig"
+
+source "drivers/block/qti/Kconfig"
+
+source "arch/arm64/Kconfig.qti-virtualization"
+
+source "drivers/block/qti/zram/Kconfig"
+
+endmenu

@@ -239,3 +239,7 @@ obj-$(CONFIG_SENSORS_PECI)	+= peci/
 obj-$(CONFIG_PMBUS)		+= pmbus/
 
 ccflags-$(CONFIG_HWMON_DEBUG_CHIP) := -DDEBUG
+
+# Qualcomm platform providers
+obj-y := $(filter-out hwmon.o,$(obj-y))
+obj-m := $(filter-out hwmon.o,$(obj-m))

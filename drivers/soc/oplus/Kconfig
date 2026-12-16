@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menuconfig OPLUS_PLATFORM
+	bool "Oplus board support"
+	depends on ARCH_QCOM
+	help
+	  Enable project identification, boot-mode and device information
+	  interfaces used by Oplus peripheral drivers and userspace.
+
+if OPLUS_PLATFORM
+
+config OPLUS_SYSTEM_KERNEL_QCOM
+	bool
+	default y
+
+source "drivers/soc/oplus/system/Kconfig"
+source "drivers/soc/oplus/device_info/Kconfig"
+
+config OPLUS_FEATURE_SENSOR_CFG
+	bool "Oplus sensor configuration in shared memory"
+	depends on QCOM_SMEM && PROC_FS && OPLUS_FEATURE_OPROJECT
+	help
+	  Publish the board's sensor calibration and configuration for the
+	  sensor DSP and Android HAL.
+
+endif

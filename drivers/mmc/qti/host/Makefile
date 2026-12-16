@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0
+
+include $(srctree)/arch/arm64/Makefile.qti-includes
+
+ccflags-y += -I$(src)
+
+obj-$(CONFIG_MMC_CQHCI) += cqhci.o
+cqhci-objs += cqhci-core.o
+cqhci-$(CONFIG_MMC_CRYPTO) += cqhci-crypto.o
+cqhci-$(CONFIG_MMC_CRYPTO_QTI) += cqhci-crypto-qti.o
+
+obj-$(CONFIG_MMC_SDHCI_MSM) += sdhci-msm.o
+

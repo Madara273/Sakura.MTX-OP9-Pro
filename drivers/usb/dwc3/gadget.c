@@ -4803,6 +4803,8 @@ int dwc3_gadget_init(struct dwc3 *dwc)
 	else
 		dwc3_gadget_set_speed(dwc->gadget, dwc->maximum_speed);
 
+	dev_info(dwc->dev, "boot diagnostic: added UDC with %u endpoints\n", dwc->num_eps);
+
 	/* No system wakeup if no gadget driver bound */
 	if (dwc->sys_wakeup)
 		device_wakeup_disable(dwc->sysdev);

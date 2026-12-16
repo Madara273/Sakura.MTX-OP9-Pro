@@ -6,3 +6,7 @@ ffa-core-objs := $(ffa-bus-y)
 ffa-module-objs := $(ffa-driver-y) $(ffa-transport-y)
 obj-$(CONFIG_ARM_FFA_TRANSPORT)  = ffa-core.o
 obj-$(CONFIG_ARM_FFA_TRANSPORT) += ffa-module.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out ffa-core.o ffa-module.o,$(obj-y))
+obj-m := $(filter-out ffa-core.o ffa-module.o,$(obj-m))
