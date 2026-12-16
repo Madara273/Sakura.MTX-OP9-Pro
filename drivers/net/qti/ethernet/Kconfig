@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Ethernet LAN device configuration
+#
+
+menuconfig ETHERNET
+	bool "Ethernet driver support"
+	depends on NET
+	default y
+	help
+	  This section contains all the Ethernet device drivers.
+
+if ETHERNET
+source "drivers/net/qti/ethernet/realtek/Kconfig"
+source "drivers/net/qti/ethernet/stmicro/Kconfig"
+endif # ETHERNET

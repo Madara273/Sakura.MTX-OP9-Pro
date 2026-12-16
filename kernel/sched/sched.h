@@ -2818,6 +2818,7 @@ asmlinkage void schedule_user(void);
 
 extern void sysrq_sched_debug_show(void);
 extern void sched_init_granularity(void);
+struct task_struct *pick_migrate_task(struct rq *rq);
 extern void update_max_interval(void);
 
 extern void init_sched_dl_class(void);

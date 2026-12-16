@@ -160,3 +160,7 @@ obj-$(CONFIG_SPI_AMD)			+= spi-amd.o
 # SPI slave protocol handlers
 obj-$(CONFIG_SPI_SLAVE_TIME)		+= spi-slave-time.o
 obj-$(CONFIG_SPI_SLAVE_SYSTEM_CONTROL)	+= spi-slave-system-control.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out spi-geni-qcom.o,$(obj-y))
+obj-m := $(filter-out spi-geni-qcom.o,$(obj-m))

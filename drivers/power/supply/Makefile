@@ -117,3 +117,7 @@ obj-$(CONFIG_CHARGER_SURFACE)	+= surface_charger.o
 obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
 obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_pmi8998_charger.o
 obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out max1720x_battery.o,$(obj-y))
+obj-m := $(filter-out max1720x_battery.o,$(obj-m))

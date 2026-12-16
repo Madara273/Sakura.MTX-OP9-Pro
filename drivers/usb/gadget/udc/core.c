@@ -1762,8 +1762,9 @@ int usb_gadget_register_driver_owner(struct usb_gadget_driver *driver,
 	mutex_lock(&udc_lock);
 	if (!driver->is_bound) {
 		if (driver->match_existing_only) {
-			pr_warn("%s: couldn't find an available UDC or it's busy\n",
-					driver->function);
+			pr_warn_ratelimited("%s: UDC %s unavailable or busy\n",
+					    driver->function,
+					    driver->udc_name ?: "<any>");
 			ret = -EBUSY;
 		} else {
 			pr_info("%s: couldn't find an available UDC\n",

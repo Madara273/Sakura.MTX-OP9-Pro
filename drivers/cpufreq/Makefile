@@ -113,3 +113,7 @@ obj-$(CONFIG_LOONGSON3_CPUFREQ)		+= loongson3_cpufreq.o
 obj-$(CONFIG_SH_CPU_FREQ)		+= sh-cpufreq.o
 obj-$(CONFIG_SPARC_US2E_CPUFREQ)	+= sparc-us2e-cpufreq.o
 obj-$(CONFIG_SPARC_US3_CPUFREQ)		+= sparc-us3-cpufreq.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-cpufreq-hw.o,$(obj-y))
+obj-m := $(filter-out qcom-cpufreq-hw.o,$(obj-m))

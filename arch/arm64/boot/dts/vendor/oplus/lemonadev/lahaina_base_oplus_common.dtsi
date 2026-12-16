@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Native project IDs and stable bus numbers from the restored LE2120. */
+#include "lemonadep-display-pinctrl.dtsi"
+#include "../../qcom/lahaina-audio.dtsi"
+#include "../../qcom/lahaina-audio-overlay.dtsi"
+#include "lemonadep-audio.dtsi"
+#include "lemonadep-fingerprint.dtsi"
+
+/ {
+	oplus,dtsi_no = <19825 19815 20854 133210>;
+
+	chosen {
+		/delete-property/ stdout-path;
+	};
+
+	aliases {
+		i2c4 = &qupv3_se19_i2c;
+		i2c6 = &qupv3_se17_i2c;
+		i2c7 = &qupv3_se0_i2c;
+		i2c8 = &qupv3_se2_i2c;
+		i2c9 = &qupv3_se4_i2c;
+		i2c10 = &qupv3_se8_i2c;
+		i2c11 = &qupv3_se13_i2c;
+		i2c12 = &qupv3_se15_i2c;
+	};
+};
+
+/*
+ * The debug UART flushes the printk backlog synchronously at 115200 baud.
+ * Keep kernel diagnostics available through the log buffer and ramoops.
+ */
+&qupv3_se3_2uart {
+	status = "disabled";
+};
+
+&remoteproc_slpi_glink {
+	qcom,slpi_qrtr {
+		/* Match OnePlus sensor traffic handling on the SLPI endpoint. */
+		qcom,no-wake-svc = <400>;
+	};
+};
+
+&firmware {
+	android {
+		compatible = "android,firmware";
+
+		/* First-stage init regenerates uevents for these AVB partitions. */
+		vbmeta {
+			compatible = "android,vbmeta";
+			parts = "vbmeta,boot,system,vendor,dtbo,vendor_boot";
+		};
+
+		fstab {
+			compatible = "android,fstab";
+
+			vendor {
+				compatible = "android,vendor";
+				dev = "/dev/block/platform/soc/1d84000.ufshc/by-name/vendor";
+				type = "ext4";
+				mnt_flags = "ro,barrier=1,discard";
+				fsmgr_flags = "wait,slotselect,avb";
+				status = "disabled";
+			};
+		};
+	};
+};
+
+&mdss_mdp {
+	qcom,sde-legacy-scaler-roi;
+};
+
+/* The native SM8350 TZ DCVS init request contains count + 16 levels. */
+&msm_gpu {
+	qcom,tz-init-max-pwrlevels = <16>;
+};
+
+/* Preserve the first 8 MiB of the native boot splash for display ramdump. */
+&disp_rdump_memory {
+	reg = <0xe4d00000 0x00800000>;
+};
+
+&removed_mem {
+	reg = <0 0xd8800000 0 0x08e00000>;
+};
+
+&reserved_memory {
+	kboot_uboot_logmem: kboot_uboot_logmem@9fe00000 {
+		compatible = "oplus,xbl_uefi_kbootlog";
+		reg = <0 0x9fe00000 0 0x00200000>;
+		xbluefi-offset = <0x001f7000>;
+		no-map;
+	};
+
+	param_mem: param_mem@ea700000 {
+		reg = <0 0xea700000 0 0x00800000>;
+		label = "param_mem";
+	};
+};
+
+/* Vendor init starts the native DSPs after mounting their firmware. */
+&soc {
+	qcom,msm-adsp-loader {
+		compatible = "qcom,adsp-loader";
+		qcom,adsp-state = <0>;
+		qcom,rproc-handle = <&adsp_pas>;
+		status = "okay";
+	};
+};
+
+&adsp_pas {
+	qcom,manual-boot;
+};
+
+&{/soc/qcom,msm-cdsp-loader} {
+	qcom,rproc-handle = <&cdsp_pas>;
+};
+
+&cdsp_pas {
+	qcom,manual-boot;
+};
+
+/* The vendor peripheral manager holds a modem vote under its native ABI. */
+&soc {
+	qcom,mss@4080000 {
+		compatible = "qcom,subsys-remoteproc";
+		reg = <0x4080000 0x100>;
+		qcom,rproc-handle = <&modem_pas>;
+		qcom,subsys-name = "modem";
+		qcom,ssr-name = "mpss";
+		qcom,subsys-index = <8>;
+	};
+};
+
+&soc {
+	qcom,msm-ssc-sensors {
+		compatible = "qcom,msm-ssc-sensors";
+		qcom,rproc-handle = <&slpi_pas>;
+		vdd-supply = <&pm8350c_l7>;
+		vddio-supply = <&pm8350c_l2>;
+	};
+};
+
+&slpi_pas {
+	qcom,manual-boot;
+};
+
+&msm_fastrpc {
+	/delete-property/ qcom,fastrpc-adsp-sensors-pdr;
+	qcom,fastrpc-slpi-sensors-pdr;
+};

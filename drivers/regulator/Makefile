@@ -203,3 +203,7 @@ obj-$(CONFIG_REGULATOR_WM8400) += wm8400-regulator.o
 obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
 
 ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-pm8008-regulator.o,$(obj-y))
+obj-m := $(filter-out qcom-pm8008-regulator.o,$(obj-m))

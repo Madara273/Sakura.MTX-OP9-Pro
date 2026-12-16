@@ -55,7 +55,12 @@ SCHED_FEAT(CACHE_HOT_BUDDY, true)
  *
  * DELAY_ZERO clips the lag on dequeue (or wakeup) to 0.
  */
+/* WALT pairs each enqueue with one dequeue for runnable accounting. */
+#if IS_ENABLED(CONFIG_SCHED_WALT)
+SCHED_FEAT(DELAY_DEQUEUE, false)
+#else
 SCHED_FEAT(DELAY_DEQUEUE, true)
+#endif
 SCHED_FEAT(DELAY_ZERO, true)
 
 /*

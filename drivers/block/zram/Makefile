@@ -11,3 +11,7 @@ zram-$(CONFIG_ZRAM_BACKEND_842)		+= backend_842.o
 zram-$(CONFIG_ZRAM_ANDROID_IOCTL)	+= zram_ioctl.o
 
 obj-$(CONFIG_ZRAM)	+=	zram.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out zram.o,$(obj-y))
+obj-m := $(filter-out zram.o,$(obj-m))

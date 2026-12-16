@@ -32,3 +32,7 @@ obj-$(CONFIG_DWC_PCIE_PMU) += dwc_pcie_pmu.o
 obj-$(CONFIG_ARM_CORESIGHT_PMU_ARCH_SYSTEM_PMU) += arm_cspmu/
 obj-$(CONFIG_MESON_DDR_PMU) += amlogic/
 obj-$(CONFIG_CXL_PMU) += cxl_pmu.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out dwc_pcie_pmu.o,$(obj-y))
+obj-m := $(filter-out dwc_pcie_pmu.o,$(obj-m))

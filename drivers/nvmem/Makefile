@@ -83,3 +83,7 @@ obj-$(CONFIG_NVMEM_ZYNQMP)		+= nvmem_zynqmp_nvmem.o
 nvmem_zynqmp_nvmem-y			:= zynqmp_nvmem.o
 obj-$(CONFIG_NVMEM_QORIQ_EFUSE)		+= nvmem-qoriq-efuse.o
 nvmem-qoriq-efuse-y			:= qoriq-efuse.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out nvmem_qcom-spmi-sdam.o nvmem_qfprom.o,$(obj-y))
+obj-m := $(filter-out nvmem_qcom-spmi-sdam.o nvmem_qfprom.o,$(obj-m))

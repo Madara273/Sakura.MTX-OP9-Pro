@@ -81,3 +81,7 @@ obj-$(CONFIG_NET_EMATCH_TEXT)	+= em_text.o
 obj-$(CONFIG_NET_EMATCH_CANID)	+= em_canid.o
 obj-$(CONFIG_NET_EMATCH_IPSET)	+= em_ipset.o
 obj-$(CONFIG_NET_EMATCH_IPT)	+= em_ipt.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out cls_flower.o sch_cbs.o sch_etf.o sch_mqprio.o sch_mqprio_lib.o,$(obj-y))
+obj-m := $(filter-out cls_flower.o sch_cbs.o sch_etf.o sch_mqprio.o sch_mqprio_lib.o,$(obj-m))

@@ -75,3 +75,10 @@ obj-y				+= keba/
 obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
 obj-$(CONFIG_PKVM_SMC_FILTER)  += pkvm-smc/
 obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
+
+# Qualcomm platform providers
+obj-y := $(filter-out fastrpc.o lkdtm/ pkvm-smc/,$(obj-y))
+obj-m := $(filter-out fastrpc.o lkdtm/ pkvm-smc/,$(obj-m))
+
+obj-$(CONFIG_OPLUS_TRIKEY_MAIN) += tri_state_key/
+obj-$(CONFIG_AW8697_HAPTIC) += aw8697_haptic/

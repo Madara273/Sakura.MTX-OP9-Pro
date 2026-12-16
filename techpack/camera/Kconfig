@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config QTI_CAMERA_LAHAINA
+	bool "Qualcomm Lahaina camera support"
+	depends on ARCH_LAHAINA && MEDIA_CONTROLLER && VIDEO_V4L2_SUBDEV_API
+	depends on ION_COMPAT && QCOM_DMABUF_HEAPS && QCOM_IOMMU_UTIL
+	help
+	  Build the Lahaina camera stack, including the OnePlus
+	  sensor, lens stabilization, and calibration drivers.

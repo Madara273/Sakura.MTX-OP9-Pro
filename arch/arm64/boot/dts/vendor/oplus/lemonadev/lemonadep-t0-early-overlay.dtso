@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+#include "lemonadep-early.dtsi"
+#include "../../qcom/camera/lahaina-oem-camera-lemonadep_t0.dtsi"
+#include "lemonadep-t0-touch.dtsi"
+#include "lemonadep-t0-charge.dtsi"
+#include "lemonadep-t0-sensor.dtsi"
+
+// The bootloader reads the DTBO root. libfdt applies the target-path fragment.
+#define LEMONADEP_BOARD_PROPERTIES \
+	model = "OnePlus 9 Pro (lemonadep T0) early bring-up"; \
+	compatible = "oneplus,lemonadep", "qcom,lahaina"; \
+	qcom,board-id = <0x10008 0>; \
+	oplus,dtsi_no = <19815>; \
+	oem,project-id = <0x19815 0x2085a>; \
+	oem,project-codename = "lemonadep", "lemonadept"; \
+	oem,hw-id = <11>;
+
+/ {
+	LEMONADEP_BOARD_PROPERTIES
+};
+
+&{/} {
+	LEMONADEP_BOARD_PROPERTIES
+};

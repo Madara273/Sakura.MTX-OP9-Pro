@@ -64,3 +64,7 @@ obj-$(CONFIG_SPRD_MBOX)		+= sprd-mailbox.o
 obj-$(CONFIG_QCOM_CPUCP_MBOX)	+= qcom-cpucp-mbox.o
 
 obj-$(CONFIG_QCOM_IPCC)		+= qcom-ipcc.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-apcs-ipc-mailbox.o qcom-ipcc.o,$(obj-y))
+obj-m := $(filter-out qcom-apcs-ipc-mailbox.o qcom-ipcc.o,$(obj-m))

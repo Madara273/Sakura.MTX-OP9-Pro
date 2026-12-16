@@ -88,3 +88,7 @@ obj-$(CONFIG_EDAC_DMC520)		+= dmc520_edac.o
 obj-$(CONFIG_EDAC_NPCM)			+= npcm_edac.o
 obj-$(CONFIG_EDAC_ZYNQMP)		+= zynqmp_edac.o
 obj-$(CONFIG_EDAC_VERSAL)		+= versal_edac.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom_edac.o,$(obj-y))
+obj-m := $(filter-out qcom_edac.o,$(obj-m))

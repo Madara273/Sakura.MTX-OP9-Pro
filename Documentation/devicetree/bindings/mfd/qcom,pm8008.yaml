@@ -83,6 +83,10 @@ properties:
       "^ldo[1-7]$":
         type: object
         $ref: /schemas/regulator/regulator.yaml#
+        properties:
+          qcom,min-dropout-voltage:
+            $ref: /schemas/types.yaml#/definitions/uint32
+            description: Minimum input-to-output voltage in microvolts for the board's LDO load.
         unevaluatedProperties: false
 
 required:

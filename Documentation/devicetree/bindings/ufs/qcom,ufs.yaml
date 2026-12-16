@@ -77,9 +77,22 @@ properties:
   power-domains:
     maxItems: 1
 
+  qcom,devfreq_downdifferential:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 100
+    description:
+      Difference in percentage points between the upscaling and downscaling
+      thresholds of the simple ondemand governor.
+
   qcom,ice:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: phandle to the Inline Crypto Engine node
+
+  qcom,wb-independent-of-clk-scaling:
+    type: boolean
+    description:
+      Keep WriteBooster state independent of clock scaling. The UFS core
+      still checks the device's WriteBooster capability and buffer allocation.
 
   reg:
     minItems: 1

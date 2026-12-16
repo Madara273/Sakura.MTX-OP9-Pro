@@ -24,3 +24,7 @@ obj-$(CONFIG_PHY_QCOM_USB_SS)		+= phy-qcom-usb-ss.o
 obj-$(CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2)+= phy-qcom-snps-femto-v2.o
 obj-$(CONFIG_PHY_QCOM_IPQ806X_USB)	+= phy-qcom-ipq806x-usb.o
 obj-$(CONFIG_PHY_QCOM_SGMII_ETH)	+= phy-qcom-sgmii-eth.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out phy-qcom-eusb2-repeater.o phy-qcom-qmp-combo.o phy-qcom-qmp-usb.o phy-qcom-qmp-usbc.o phy-qcom-sgmii-eth.o phy-qcom-snps-eusb2.o,$(obj-y))
+obj-m := $(filter-out phy-qcom-eusb2-repeater.o phy-qcom-qmp-combo.o phy-qcom-qmp-usb.o phy-qcom-qmp-usbc.o phy-qcom-sgmii-eth.o phy-qcom-snps-eusb2.o,$(obj-m))

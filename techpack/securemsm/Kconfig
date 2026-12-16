@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config QSEECOM
+	bool "Legacy Qualcomm QSEECom userspace and kernel interface"
+	depends on ARCH_QCOM && QCOM_SCM && QCOM_MEM_BUF_DEV && CMA && ION_COMPAT
+	select QSEECOM_PROXY
+	help
+	  Provide /dev/qseecom for the existing OnePlus TrustZone clients,
+	  including Keymaster, and register the QSEECom proxy operations.
+
+config QCOM_SMCINVOKE
+	bool "Qualcomm legacy SMCInvoke transport for SM8350"
+	depends on QSEECOM
+	help
+	  Provide the 5.4-compatible /dev/smcinvoke interface using the
+	  direct SCM transport of the SM8350 firmware.
+
+config QCOM_QCEDEV
+	bool "Qualcomm QCE userspace interface"
+	depends on ARCH_QCOM && SPS && QCOM_MEM_BUF_DEV
+	help
+	  Provide /dev/qce for Qualcomm vendor userspace using the
+	  hardware crypto engine and its device-tree context banks.

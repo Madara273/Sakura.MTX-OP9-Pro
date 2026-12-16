@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# CVP CORE
+#
+
+menuconfig MSM_CVP
+	tristate "MSM CVP driver"
+	depends on ARCH_QCOM && MSM_GLOBAL_SYNX && ION_COMPAT && QCOM_MDT_LOADER
+        help
+          Enable support of MSM CVP driver for
+          Qualcomm Technologies, Inc.

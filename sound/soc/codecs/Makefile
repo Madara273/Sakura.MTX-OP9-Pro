@@ -822,3 +822,7 @@ obj-$(CONFIG_SND_SOC_LPASS_TX_MACRO)	+= snd-soc-lpass-tx-macro.o
 
 # Mux
 obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out snd-soc-hdmi-codec.o,$(obj-y))
+obj-m := $(filter-out snd-soc-hdmi-codec.o,$(obj-m))

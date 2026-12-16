@@ -97,3 +97,7 @@ obj-$(CONFIG_SAMPLES)	+= samples/
 obj-$(CONFIG_NET)	+= net/
 obj-y			+= virt/
 obj-y			+= $(ARCH_DRIVERS)
+
+include $(srctree)/arch/arm64/Kbuild.qti
+
+obj-y += techpack/

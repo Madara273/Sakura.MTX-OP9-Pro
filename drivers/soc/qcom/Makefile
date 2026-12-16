@@ -39,3 +39,11 @@ obj-$(CONFIG_QCOM_ICC_BWMON)	+= icc-bwmon.o
 qcom_ice-objs			+= ice.o
 obj-$(CONFIG_QCOM_INLINE_CRYPTO_ENGINE)	+= qcom_ice.o
 obj-$(CONFIG_QCOM_PBS) +=	qcom-pbs.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out cmd-db.o llcc-qcom.o mdt_loader.o pdr_interface.o qcom-pbs.o qcom_aoss.o qcom_ice.o qcom_pd_mapper.o qcom_pdr_msg.o qcom_rpmh.o qcom_stats.o qmi_helpers.o smem.o smp2p.o smsm.o socinfo.o,$(obj-y))
+obj-m := $(filter-out cmd-db.o llcc-qcom.o mdt_loader.o pdr_interface.o qcom-pbs.o qcom_aoss.o qcom_ice.o qcom_pd_mapper.o qcom_pdr_msg.o qcom_rpmh.o qcom_stats.o qmi_helpers.o smem.o smp2p.o smsm.o socinfo.o,$(obj-m))
+
+obj-y += qdsp6v2/
+obj-$(CONFIG_QCOM_SUBSYS_REMOTEPROC) += subsys-remoteproc.o
+obj-$(CONFIG_SENSORS_SSC) += sensors_ssc.o

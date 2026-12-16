@@ -49,6 +49,7 @@ static u8 dist_prio_nmi __ro_after_init = GICV3_PRIO_NMI;
 #define FLAGS_WORKAROUND_CAVIUM_ERRATUM_38539	(1ULL << 1)
 #define FLAGS_WORKAROUND_ASR_ERRATUM_8601001	(1ULL << 2)
 #define FLAGS_WORKAROUND_INSECURE		(1ULL << 3)
+#define FLAGS_WORKAROUND_SPI_RESEND		(1ULL << 4)
 
 static struct cpumask broken_rdists __read_mostly __maybe_unused;
 
@@ -1497,8 +1498,19 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 #define gic_smp_init()		do { } while(0)
 #endif
 
+static bool gic_spi_uses_sw_resend(irq_hw_number_t hwirq)
+{
+	enum gic_intid_range range = __get_intid_range(hwirq);
+
+	return (gic_data.flags & FLAGS_WORKAROUND_SPI_RESEND) &&
+	       (range == SPI_RANGE || range == ESPI_RANGE);
+}
+
 static int gic_retrigger(struct irq_data *data)
 {
+	if (gic_spi_uses_sw_resend(data->hwirq))
+		return 0;
+
 	return !gic_irq_set_irqchip_state(data, IRQCHIP_STATE_PENDING, true);
 }
 
@@ -1626,8 +1638,9 @@ static int gic_irq_domain_map(struct irq_domain *d, unsigned int irq,
 		return -EPERM;
 	}
 
-	/* Prevents SW retriggers which mess up the ACK/EOI ordering */
-	irqd_set_handle_enforce_irqctx(irqd);
+	/* Keep hardware ACK/EOI ordering unless the board needs software replay. */
+	if (!gic_spi_uses_sw_resend(hw))
+		irqd_set_handle_enforce_irqctx(irqd);
 	return 0;
 }
 
@@ -2284,6 +2297,12 @@ static int __init gic_of_init(struct device_node *node, struct device_node *pare
 		redist_stride = 0;
 
 	gic_enable_of_quirks(node, gic_quirks, &gic_data);
+
+	/* SPI pending writes can stall the Lahaina GIC under the hypervisor. */
+	if (of_machine_is_compatible("oneplus,lemonadep")) {
+		gic_data.flags |= FLAGS_WORKAROUND_SPI_RESEND;
+		pr_info("Using software resend for shared peripheral interrupts\n");
+	}
 
 	err = gic_init_bases(dist_phys_base, dist_base, rdist_regs,
 			     nr_redist_regions, redist_stride, &node->fwnode);

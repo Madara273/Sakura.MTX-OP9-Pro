@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# USB device configuration
+#
+
+if USB_SUPPORT
+
+source "drivers/usb/qti/dwc3/Kconfig"
+
+comment "USB port drivers"
+
+source "drivers/usb/qti/pd/Kconfig"
+
+source "drivers/usb/qti/phy/Kconfig"
+
+source "drivers/usb/qti/gadget/Kconfig"
+
+source "drivers/usb/qti/typec/Kconfig"
+
+source "drivers/usb/qti/repeater/Kconfig"
+
+source "drivers/usb/qti/redriver/Kconfig"
+
+endif # USB_SUPPORT

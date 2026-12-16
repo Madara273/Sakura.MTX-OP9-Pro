@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+# Keep the platform definitions local where ACK provides a different header.
+export LINUXINCLUDE := -I$(srctree)/arch/arm64/include/qti \
+	-I$(srctree)/include/qti $(LINUXINCLUDE) \
+	-I$(srctree)/include/qti/uapi -I$(srctree)/include/qti/linux -I$(srctree)

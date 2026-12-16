@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config AW8697_HAPTIC
+	tristate "Oplus AW8697/AW8692x haptics"
+	depends on I2C && OF && OPLUS_PLATFORM
+	depends on LEDS_CLASS
+	help
+	  Preserve the vibrator sysfs, RichTap and firmware interfaces
+	  for the OnePlus 9 Pro motor and supported replacement controllers.

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+obj-$(CONFIG_QTI_DATAIPA_LAHAINA) += rmnet_mem.o
+ccflags-y += -I$(src)/include
+rmnet_mem-y := rmnet_mem_main.o rmnet_mem_nl.o rmnet_mem_pool.o

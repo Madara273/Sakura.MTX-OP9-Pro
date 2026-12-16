@@ -52,3 +52,7 @@ obj-y += hisilicon/
 obj-$(CONFIG_CRYPTO_DEV_AMLOGIC_GXL) += amlogic/
 obj-y += intel/
 obj-y += starfive/
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-rng.o,$(obj-y))
+obj-m := $(filter-out qcom-rng.o,$(obj-m))

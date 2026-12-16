@@ -18,3 +18,7 @@ obj-$(CONFIG_STM_SOURCE_FTRACE)		+= stm_ftrace.o
 stm_console-y		:= console.o
 stm_heartbeat-y		:= heartbeat.o
 stm_ftrace-y		:= ftrace.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out stm_console.o stm_core.o stm_ftrace.o stm_heartbeat.o,$(obj-y))
+obj-m := $(filter-out stm_console.o stm_core.o stm_ftrace.o stm_heartbeat.o,$(obj-m))

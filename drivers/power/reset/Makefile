@@ -37,3 +37,7 @@ obj-$(CONFIG_SYSCON_REBOOT_MODE) += syscon-reboot-mode.o
 obj-$(CONFIG_POWER_RESET_SC27XX) += sc27xx-poweroff.o
 obj-$(CONFIG_NVMEM_REBOOT_MODE) += nvmem-reboot-mode.o
 obj-$(CONFIG_POWER_MLXBF) += pwr-mlxbf.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out msm-poweroff.o qcom-pon.o reboot-mode.o,$(obj-y))
+obj-m := $(filter-out msm-poweroff.o qcom-pon.o reboot-mode.o,$(obj-m))

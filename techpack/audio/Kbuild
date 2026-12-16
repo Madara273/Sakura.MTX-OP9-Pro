@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+export AUDIO_ROOT := $(srctree)/techpack/audio
+export KERNEL_SRC := $(srctree)
+
+include $(AUDIO_ROOT)/config/lahainaauto.conf
+
+subdir-ccflags-y += -I$(srctree)/include/qti -I$(srctree)/include
+subdir-ccflags-y += -I$(srctree)/include/qti/uapi -I$(srctree)/include/uapi
+subdir-ccflags-y += -I$(srctree)/techpack/display/include
+subdir-ccflags-y += -I$(srctree)/techpack/display/include/uapi/display
+subdir-ccflags-y += -I$(srctree)/techpack/mm-drivers/msm_ext_display/include
+subdir-ccflags-y += -I$(AUDIO_ROOT)/include -I$(AUDIO_ROOT)/include/uapi
+subdir-ccflags-y += -include $(AUDIO_ROOT)/config/lahainaautoconf.h
+
+obj-y += soc/ ipc/ dsp/ asoc/

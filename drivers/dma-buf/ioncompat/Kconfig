@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config ION_COMPAT
+	bool "Legacy msm ION interfaces over Qualcomm DMA-BUF heaps"
+	depends on QCOM_DMABUF_HEAPS && QCOM_MEM_BUF_DEV
+	help
+	  Preserve the the OnePlus 5.4 kernel /dev/ion allocation and heap query ABI for
+	  the existing OnePlus vendor userspace, including secure heaps.

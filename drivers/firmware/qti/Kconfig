@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# For a description of the syntax of this configuration file,
+# see Documentation/kbuild/kconfig-language.rst.
+#
+
+menu "Firmware Drivers"
+
+source "drivers/firmware/qti/arm_scmi/Kconfig"
+source "drivers/firmware/qti/qcom/Kconfig"
+source "drivers/firmware/qti/arm_ffa/Kconfig"
+
+endmenu

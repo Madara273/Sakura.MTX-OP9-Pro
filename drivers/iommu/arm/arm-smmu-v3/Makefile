@@ -20,3 +20,7 @@ $(obj)/pkvm/kvm_nvhe.o: FORCE
 
 arm_smmu_v3_kvm-objs += pkvm/kvm_nvhe.o
 endif
+
+# Qualcomm platform providers
+obj-y := $(filter-out arm_smmu_v3.o,$(obj-y))
+obj-m := $(filter-out arm_smmu_v3.o,$(obj-m))

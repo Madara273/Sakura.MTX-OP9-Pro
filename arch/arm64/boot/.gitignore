@@ -3,3 +3,5 @@ Image
 Image.gz
 vmlinuz*
 image.fit
+dtb.img
+dtbo.img

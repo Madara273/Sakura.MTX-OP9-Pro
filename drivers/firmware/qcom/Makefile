@@ -8,3 +8,7 @@ qcom-scm-objs += qcom_scm.o qcom_scm-smc.o qcom_scm-legacy.o
 obj-$(CONFIG_QCOM_TZMEM)	+= qcom_tzmem.o
 obj-$(CONFIG_QCOM_QSEECOM)	+= qcom_qseecom.o
 obj-$(CONFIG_QCOM_QSEECOM_UEFISECAPP) += qcom_qseecom_uefisecapp.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out qcom-scm.o qcom_tzmem.o,$(obj-y))
+obj-m := $(filter-out qcom-scm.o qcom_tzmem.o,$(obj-m))

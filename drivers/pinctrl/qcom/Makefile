@@ -64,3 +64,7 @@ obj-$(CONFIG_PINCTRL_SM8650_LPASS_LPI) += pinctrl-sm8650-lpass-lpi.o
 obj-$(CONFIG_PINCTRL_SC8280XP_LPASS_LPI) += pinctrl-sc8280xp-lpass-lpi.o
 obj-$(CONFIG_PINCTRL_LPASS_LPI) += pinctrl-lpass-lpi.o
 obj-$(CONFIG_PINCTRL_X1E80100)	+= pinctrl-x1e80100.o
+
+# Qualcomm platform providers
+obj-y := $(filter-out pinctrl-msm.o pinctrl-spmi-gpio.o pinctrl-spmi-mpp.o pinctrl-x1e80100.o,$(obj-y))
+obj-m := $(filter-out pinctrl-msm.o pinctrl-spmi-gpio.o pinctrl-spmi-mpp.o pinctrl-x1e80100.o,$(obj-m))

@@ -9,6 +9,7 @@ load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files", "strip_prefix")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_zip")
 load("@rules_python//python:defs.bzl", "py_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load(
     "//build/kernel/kleaf:common_kernels.bzl",
     "common_kernel",
@@ -672,6 +673,34 @@ pkg_install(
     name = "kernel_aarch64_crashdump_dist",
     srcs = ["kernel_aarch64_crashdump_dist_files"],
     destdir = "out/kernel_aarch64_crashdump/dist",
+)
+
+kernel_build(
+    name = "kernel_lemonadep",
+    outs = [
+        "arch/arm64/boot/Image",
+        "arch/arm64/boot/dtb.img",
+        "arch/arm64/boot/dtbo.img",
+    ],
+    arch = "arm64",
+    defconfig = "arch/arm64/configs/lemonadep_defconfig",
+    make_goals = ["Image", "dtb.img", "dtbo.img"],
+    makefile = ":Makefile",
+)
+
+sh_binary(
+    name = "kernel_lemonadep_dist",
+    srcs = ["bazel/lemonadep-dist.sh"],
+    args = [
+        "$(rootpath :scripts/pack-anykernel.sh)",
+        "$(rootpath :kernel_lemonadep/Image)",
+    ],
+    data = [
+        ":kernel_lemonadep/Image",
+        ":kernel_lemonadep/dtb.img",
+        ":kernel_lemonadep/dtbo.img",
+        ":scripts/pack-anykernel.sh",
+    ],
 )
 
 kernel_build(
