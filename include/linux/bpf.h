@@ -2093,6 +2093,7 @@ struct bpf_cg_run_ctx {
 	struct bpf_run_ctx run_ctx;
 	const struct bpf_prog_array_item *prog_item;
 	int retval;
+	bool retval_set;
 };
 
 struct bpf_trace_run_ctx {
