@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2011, 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -57,6 +57,7 @@
 #define SPECTRAL_GET_NOMINAL_NOISEFLOOR  (DFS_LAST_IOCTL + 22)
 #define SPECTRAL_GET_DEBUG_LEVEL         (DFS_LAST_IOCTL + 23)
 #define SPECTRAL_SET_DMA_DEBUG           (DFS_LAST_IOCTL + 24)
+#define SPECTRAL_SCAN_COMPLETE           (DFS_LAST_IOCTL + 25)
 
 /*
  * Increase spectral sub version if struct spectral_samp_msg updated.
@@ -70,6 +71,7 @@
 enum spectral_params {
 	SPECTRAL_PARAM_FFT_PERIOD,
 	SPECTRAL_PARAM_SCAN_PERIOD,
+	SPECTRAL_PARAM_FFT_RECAPTURE,
 	SPECTRAL_PARAM_SCAN_COUNT,
 	SPECTRAL_PARAM_SHORT_REPORT,
 	SPECTRAL_PARAM_SPECT_PRI,
@@ -94,6 +96,7 @@ enum spectral_params {
 	SPECTRAL_PARAM_FREQUENCY,
 	SPECTRAL_PARAM_CHAN_FREQUENCY,
 	SPECTRAL_PARAM_CHAN_WIDTH,
+	SPECTRAL_PARAM_COMPLETION_TIMEOUT,
 	SPECTRAL_PARAM_MAX,
 };
 
@@ -217,7 +220,7 @@ struct spectral_ioctl_params {
 };
 
 /**
- * spectral_cap_hw_gen: Definitions for the Spectral hardware generation.
+ * enum spectral_cap_hw_gen - Definitions for the Spectral hardware generation.
  * This corresponds to definitions in qca_wlan_vendor_spectral_scan_cap_hw_gen.
  * @SPECTRAL_CAP_HW_GEN_1: Generation 1
  * @SPECTRAL_CAP_HW_GEN_2: Generation 2
@@ -227,6 +230,20 @@ enum spectral_cap_hw_gen {
 	SPECTRAL_CAP_HW_GEN_1 = 0,
 	SPECTRAL_CAP_HW_GEN_2 = 1,
 	SPECTRAL_CAP_HW_GEN_3 = 2,
+};
+
+/**
+ * enum spectral_data_transport_mode - Spectral data transport mode
+ * @SPECTRAL_DATA_TRANSPORT_NETLINK: Use netlink
+ * @SPECTRAL_DATA_TRANSPORT_RELAY: Use relay interface
+ * @SPECTRAL_DATA_TRANSPORT_MAX: Max number of Spectral data transport modes
+ * @SPECTRAL_DATA_TRANSPORT_INVALID: Invalid Spectral data transport mode
+ */
+enum spectral_data_transport_mode {
+	SPECTRAL_DATA_TRANSPORT_NETLINK,
+	SPECTRAL_DATA_TRANSPORT_RELAY,
+	SPECTRAL_DATA_TRANSPORT_MAX,
+	SPECTRAL_DATA_TRANSPORT_INVALID = 0xff,
 };
 
 /**
@@ -248,6 +265,7 @@ struct spectral_config_frequency {
  * struct spectral_config - spectral config parameters
  * @ss_fft_period:        Skip interval for FFT reports
  * @ss_period:            Spectral scan period
+ * @ss_recapture:         Set this to allow FFT recapture if scan period > 52us
  * @ss_count:             # of reports to return from ss_active
  * @ss_short_report:      Set to report only 1 set of FFT results
  * @radar_bin_thresh_sel: Select threshold to classify strong bin for FFT
@@ -315,14 +333,17 @@ struct spectral_config_frequency {
  *                          applicable only for Agile Spectral scan request in
  *                          80+80 MHz mode. For 80+80 mode it represents  the
  *                          center frequency (in MHz) of the secondary 80 MHz
-*                           span of interest or center frequency (in MHz) of
+ *                          span of interest or center frequency (in MHz) of
  *                          any WLAN channel in the secondary 80 MHz span of
  *                          interest.
  * @ss_bandwidth: Spectral scan bandwidth
+ * @transport_mode: Spectral data transport mode
+ * @ss_completion_timeout: Spectral scan completion timeout value
  */
 struct spectral_config {
 	uint16_t ss_fft_period;
 	uint16_t ss_period;
+	uint16_t ss_recapture;
 	uint16_t ss_count;
 	uint16_t ss_short_report;
 	uint8_t radar_bin_thresh_sel;
@@ -347,6 +368,8 @@ struct spectral_config {
 	int32_t ss_nf_temp_data;
 	struct spectral_config_frequency ss_frequency;
 	uint16_t ss_bandwidth;
+	enum spectral_data_transport_mode transport_mode;
+	uint32_t ss_completion_timeout;
 };
 
 /**
@@ -410,6 +433,8 @@ struct spectral_caps {
 #define MAX_NUM_FREQ_SPANS            (3)
 #define MAX_NUM_DETECTORS             (2)
 #define MAX_SPECTRAL_PAYLOAD          (3028)
+
+#define SPECTRAL_RECAPTURE_SCAN_PERIOD_THRESHOLD   (52)
 
 /**
  * enum dcs_int_type - Interference type indicated by DCS
@@ -490,7 +515,7 @@ struct samp_edge_extra_bin_info {
 } __packed;
 
 /* Compile time assert to check struct size is divisible by 4 Bytes */
-SPECTRAL_COMPILE_TIME_ASSERT(struct_size_4byte_assertion,
+SPECTRAL_COMPILE_TIME_ASSERT(struct_samp_edge_extra_bin_size_4byte_assertion,
 			     (sizeof(struct samp_edge_extra_bin_info) % 4)
 			     == 0);
 
@@ -518,6 +543,8 @@ SPECTRAL_COMPILE_TIME_ASSERT(struct_size_4byte_assertion,
  * @max_magnitude: Indicates the maximum magnitude
  * @noise_floor: Indicates the current noise floor
  * @rssi: Indicates RSSI
+ * @agc_total_gain:
+ * @gainchange:
  * @pri80ind: Indication from hardware that the sample was received on the
  * primary 80 MHz segment. If this is set for smode = SPECTRAL_SCAN_MODE_AGILE,
  * it indicates that Spectral scan was carried out on pri80 instead of the
@@ -526,6 +553,11 @@ SPECTRAL_COMPILE_TIME_ASSERT(struct_size_4byte_assertion,
  * @is_sec80: Indicates whether the frequency span corresponds to pri80 or
  * sec80 (only applicable for 160/80p80 operating_bw for
  * smode SPECTRAL_SCAN_MODE_NORMAL)
+ * @blanking_status: Indicates whether scan blanking was enabled during this
+ * spectral report capture. This field is applicable only when scan blanking
+ * feature is enabled. When scan blanking feature is disabled, this field
+ * will be set to zero.
+ * @padding_detector_info: padding bytes
  */
 struct samp_detector_info {
 	uint32_t start_frequency;
@@ -548,12 +580,13 @@ struct samp_detector_info {
 	uint8_t gainchange;
 	uint8_t pri80ind;
 	uint8_t is_sec80;
+	uint8_t blanking_status;
 	/* Padding bits to make struct size multiple of 4 bytes */
 	uint8_t padding_detector_info[];
 } __packed;
 
 /* Compile time assert to check struct size is divisible by 4 Bytes */
-SPECTRAL_COMPILE_TIME_ASSERT(struct_size_4byte_assertion,
+SPECTRAL_COMPILE_TIME_ASSERT(struct_samp_detector_info_size_4byte_assertion,
 			     (sizeof(struct samp_detector_info) % 4) == 0);
 
 /**
@@ -562,6 +595,7 @@ SPECTRAL_COMPILE_TIME_ASSERT(struct_size_4byte_assertion,
  * Spectral scan and interference detection is carried out.
  * @detector_info: Per-detector Spectral information
  * @num_detectors: Number of detectors per span
+ * @padding_span_info: padding bytes
  */
 struct samp_freq_span_info {
 	struct samp_detector_info detector_info[MAX_NUM_DETECTORS];
@@ -571,7 +605,7 @@ struct samp_freq_span_info {
 } __packed;
 
 /* Compile time assert to check struct size is divisible by 4 Bytes */
-SPECTRAL_COMPILE_TIME_ASSERT(struct_size_4byte_assertion,
+SPECTRAL_COMPILE_TIME_ASSERT(struct_samp_freq_span_info_size_4byte_assertion,
 			     (sizeof(struct samp_freq_span_info) % 4) == 0);
 
 /**
@@ -666,11 +700,15 @@ struct spectral_samp_msg {
  * @bin_pwr:                  Contains FFT magnitudes
  * @bin_pwr_sec80:            Contains FFT magnitudes for the secondary 80
  *                            segment
- * @interf_list:              List of interfernce sources
+ * @interf_list:              List of interference sources
  * @noise_floor:              Indicates the current noise floor
  * @noise_floor_sec80:        Indicates the current noise floor for secondary 80
  *                            segment
  * @ch_width:                 Channel width 20/40/80/160 MHz
+ * @spectral_agc_total_gain:
+ * @spectral_agc_total_gain_sec80:
+ * @spectral_gainchange:
+ * @spectral_gainchange_sec80:
  * @spectral_mode:            Spectral scan mode
  * @spectral_pri80ind:        Indication from hardware that the sample was
  *                            received on the primary 80 MHz segment. If this
@@ -702,6 +740,7 @@ struct spectral_samp_msg {
  *                            via direct DMA framework.
  * @target_reset_count:       Indicates the number of times target went through
  *                            reset routine after spectral was enabled.
+ * @agile_ch_width:
  * @bin_pwr_count_5mhz:       Indicates the number of FFT bins in the extra
  *                            5 MHz for 165 MHz/ Restricted 80p80 mode
  * @bin_pwr_5mhz:             Contains FFT magnitudes corresponding to the extra

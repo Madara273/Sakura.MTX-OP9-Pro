@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -30,6 +30,7 @@
 #include <qdf_module.h>
 #include <qdf_util.h>
 #include <qdf_mem.h>
+#include <qdf_list.h>
 
 /* macro to map qdf trace levels into the bitmask */
 #define QDF_TRACE_LEVEL_TO_MODULE_BITMASK(_level) ((1 << (_level)))
@@ -48,9 +49,19 @@ qdf_declare_param(qdf_log_flush_timer_period, uint);
 #include "qdf_mc_timer.h"
 #include <host_diag_core_log.h>
 
-#ifdef WLAN_FEATURE_CONNECTIVITY_LOGGING
+#ifdef CONNECTIVITY_DIAG_EVENT
 #include <wlan_connectivity_logging.h>
+#include "i_host_diag_core_event.h"
 #endif
+
+#ifdef WLAN_CHIPSET_STATS
+#include "wlan_cp_stats_chipset_stats.h"
+#endif
+
+#ifdef OPLUS_FEATURE_SOFTAP_DCS_SWITCH
+//Add for softap connect SAE status
+#include <wlan_hdd_hostapd.h>
+#endif /* OPLUS_FEATURE_SOFTAP_DCS_SWITCH */
 
 /* Global qdf print id */
 
@@ -132,16 +143,7 @@ static char qdf_module_param[QDF_PARAM_MAX][QDF_PARAM_STR_LENGTH] = {
 	"qdf_log_flush_timer_period",
 };
 #endif
-/**
- * qdf_snprintf() - wrapper function to snprintf
- * @str_buffer: string Buffer
- * @size: defines the size of the data record
- * @str_format: Format string in which the message to be logged. This format
- * string contains printf-like replacement parameters, which follow
- * this parameter in the variable argument list.
- *
- * Return: num of bytes written to buffer
- */
+
 int qdf_snprintf(char *str_buffer, unsigned int size, char *str_format, ...)
 {
 	va_list args;
@@ -157,21 +159,6 @@ qdf_export_symbol(qdf_snprintf);
 
 #ifdef QDF_ENABLE_TRACING
 
-/**
- * qdf_trace_msg() - externally called trace function
- * @module: Module identifier a member of the QDF_MODULE_ID
- * enumeration that identifies the module issuing the trace message.
- * @level: Trace level a member of the QDF_TRACE_LEVEL enumeration
- * indicating the severity of the condition causing the trace message
- * to be issued. More severe conditions are more likely to be logged.
- * @str_format: Format string in which the message to be logged. This format
- * string contains printf-like replacement parameters, which follow
- * this parameter in the variable argument list.
- *
- * Checks the level of severity and accordingly prints the trace messages
- *
- * Return: None
- */
 void qdf_trace_msg(QDF_MODULE_ID module, QDF_TRACE_LEVEL level,
 		   const char *str_format, ...)
 {
@@ -261,25 +248,6 @@ static inline QDF_STATUS allocate_g_qdf_trace_tbl_buffer(void)
 static inline void free_g_qdf_trace_tbl_buffer(void)
 { }
 #endif
-/**
- * qdf_trace_enable() - Enable MTRACE for specific modules
- * @bitmask_of_module_id: Bitmask according to enum of the modules.
- *  32[dec] = 0010 0000 [bin] <enum of HDD is 5>
- *  64[dec] = 0100 0000 [bin] <enum of SME is 6>
- *  128[dec] = 1000 0000 [bin] <enum of PE is 7>
- * @enable: can be true or false true implies enabling MTRACE false implies
- *		disabling MTRACE.
- *
- * Enable MTRACE for specific modules whose bits are set in bitmask and enable
- * is true. if enable is false it disables MTRACE for that module. set the
- * bitmask according to enum value of the modules.
- * This functions will be called when you issue ioctl as mentioned following
- * [iwpriv wlan0 setdumplog <value> <enable>].
- * <value> - Decimal number, i.e. 64 decimal value shows only SME module,
- * 128 decimal value shows only PE module, 192 decimal value shows PE and SME.
- *
- * Return: None
- */
 void qdf_trace_enable(uint32_t bitmask_of_module_id, uint8_t enable)
 {
 	int i;
@@ -319,14 +287,6 @@ void qdf_trace_enable(uint32_t bitmask_of_module_id, uint8_t enable)
 }
 qdf_export_symbol(qdf_trace_enable);
 
-/**
- * qdf_trace_init() - initializes qdf trace structures and variables
- *
- * Called immediately after cds_preopen, so that we can start recording HDD
- * events ASAP.
- *
- * Return: None
- */
 void qdf_trace_init(void)
 {
 	uint8_t i;
@@ -347,14 +307,6 @@ void qdf_trace_init(void)
 }
 qdf_export_symbol(qdf_trace_init);
 
-/**
- * qdf_trace_deinit() - frees memory allocated dynamically
- *
- * Called from cds_deinit, so that we can free the memory and resets
- * the variables
- *
- * Return: None
- */
 void qdf_trace_deinit(void)
 {
 	g_qdf_trace_data.enable = false;
@@ -367,19 +319,6 @@ void qdf_trace_deinit(void)
 
 qdf_export_symbol(qdf_trace_deinit);
 
-/**
- * qdf_trace() - puts the messages in to ring-buffer
- * @module: Enum of module, basically module id.
- * @code: Code to be recorded
- * @session: Session ID of the log
- * @data: Actual message contents
- *
- * This function will be called from each module who wants record the messages
- * in circular queue. Before calling this functions make sure you have
- * registered your module with qdf through qdf_trace_register function.
- *
- * Return: None
- */
 void qdf_trace(uint8_t module, uint16_t code, uint16_t session, uint32_t data)
 {
 	tp_qdf_trace_record rec = NULL;
@@ -394,7 +333,7 @@ void qdf_trace(uint8_t module, uint16_t code, uint16_t session, uint32_t data)
 		return;
 
 	qdf_get_time_of_the_day_in_hr_min_sec_usec(time, sizeof(time));
-	/* Aquire the lock so that only one thread at a time can fill the ring
+	/* Acquire the lock so that only one thread at a time can fill the ring
 	 * buffer
 	 */
 	spin_lock_irqsave(&ltrace_lock, flags);
@@ -471,14 +410,6 @@ void qdf_mtrace(QDF_MODULE_ID src_module, QDF_MODULE_ID dst_module,
 
 qdf_export_symbol(qdf_mtrace);
 
-/**
- * qdf_trace_spin_lock_init() - initializes the lock variable before use
- *
- * This function will be called from cds_alloc_global_context, we will have lock
- * available to use ASAP
- *
- * Return: None
- */
 QDF_STATUS qdf_trace_spin_lock_init(void)
 {
 	spin_lock_init(&ltrace_lock);
@@ -487,19 +418,6 @@ QDF_STATUS qdf_trace_spin_lock_init(void)
 }
 qdf_export_symbol(qdf_trace_spin_lock_init);
 
-/**
- * qdf_trace_register() - registers the call back functions
- * @module_iD: enum value of module
- * @qdf_trace_callback: call back functions to display the messages in
- * particular format.
- *
- * Registers the call back functions to display the messages in particular
- * format mentioned in these call back functions. This functions should be
- * called by interested module in their init part as we will be ready to
- * register as soon as modules are up.
- *
- * Return: None
- */
 void qdf_trace_register(QDF_MODULE_ID module_id,
 			tp_qdf_trace_cb qdf_trace_callback)
 {
@@ -507,26 +425,6 @@ void qdf_trace_register(QDF_MODULE_ID module_id,
 }
 qdf_export_symbol(qdf_trace_register);
 
-/**
- * qdf_trace_dump_all() - Dump data from ring buffer via call back functions
- * registered with QDF
- * @p_mac: Context of particular module
- * @code: Reason code
- * @session: Session id of log
- * @count: Number of lines to dump starting from tail to head
- *
- * This function will be called up on issueing ioctl call as mentioned following
- * [iwpriv wlan0 dumplog 0 0 <n> <bitmask_of_module>]
- *
- * <n> - number lines to dump starting from tail to head.
- *
- * <bitmask_of_module> - if anybody wants to know how many messages were
- * recorded for particular module/s mentioned by setbit in bitmask from last
- * <n> messages. It is optional, if you don't provide then it will dump
- * everything from buffer.
- *
- * Return: None
- */
 void qdf_trace_dump_all(void *p_mac, uint8_t code, uint8_t session,
 	uint32_t count, uint32_t bitmask_of_module)
 {
@@ -544,7 +442,7 @@ void qdf_trace_dump_all(void *p_mac, uint8_t code, uint8_t session,
 		  g_qdf_trace_data.num, g_qdf_trace_data.head,
 		  g_qdf_trace_data.tail);
 
-	/* aquire the lock so that only one thread at a time can read
+	/* acquire the lock so that only one thread at a time can read
 	 * the ring buffer
 	 */
 	spin_lock(&ltrace_lock);
@@ -612,12 +510,6 @@ qdf_export_symbol(qdf_trace_dump_all);
 #endif
 
 #ifdef WLAN_FEATURE_MEMDUMP_ENABLE
-/**
- * qdf_register_debugcb_init() - initializes debug callbacks
- * to NULL
- *
- * Return: None
- */
 void qdf_register_debugcb_init(void)
 {
 	uint8_t i;
@@ -627,17 +519,6 @@ void qdf_register_debugcb_init(void)
 }
 qdf_export_symbol(qdf_register_debugcb_init);
 
-/**
- * qdf_register_debug_callback() - stores callback handlers to print
- * state information
- * @module_id: module id of layer
- * @qdf_state_infocb: callback to be registered
- *
- * This function is used to store callback handlers to print
- * state information
- *
- * Return: None
- */
 void qdf_register_debug_callback(QDF_MODULE_ID module_id,
 					tp_qdf_state_info_cb qdf_state_infocb)
 {
@@ -645,17 +526,8 @@ void qdf_register_debug_callback(QDF_MODULE_ID module_id,
 }
 qdf_export_symbol(qdf_register_debug_callback);
 
-/**
- * qdf_state_info_dump_all() - it invokes callback of layer which registered
- * its callback to print its state information.
- * @buf:  buffer pointer to be passed
- * @size:  size of buffer to be filled
- * @driver_dump_size: actual size of buffer used
- *
- * Return: QDF_STATUS_SUCCESS on success
- */
 QDF_STATUS qdf_state_info_dump_all(char *buf, uint16_t size,
-			uint16_t *driver_dump_size)
+				   uint16_t *driver_dump_size)
 {
 	uint8_t module, ret = QDF_STATUS_SUCCESS;
 	uint16_t buf_len = size;
@@ -719,24 +591,6 @@ static void qdf_dp_unused(struct qdf_dp_trace_record_s *record,
 		  __func__);
 }
 
-/**
- * qdf_dp_trace_init() - enables the DP trace
- * @live_mode_config: live mode configuration
- * @thresh: high throughput threshold for disabling live mode
- * @thresh_time_limit: max time to wait before deciding if thresh is crossed
- * @verbosity: dptrace verbosity level
- * @proto_bitmap: bitmap to enable/disable specific protocols
- *
- * Called during driver load to init dptrace
- *
- * A brief note on the 'thresh' param -
- * Total # of packets received in a bandwidth timer interval beyond which
- * DP Trace logging for data packets (including ICMP) will be disabled.
- * In memory logging will still continue for these packets. Other packets for
- * which proto.bitmap is set will continue to be recorded in logs and in memory.
-
- * Return: None
- */
 void qdf_dp_trace_init(bool live_mode_config, uint8_t thresh,
 				uint16_t time_limit, uint8_t verbosity,
 				uint32_t proto_bitmap)
@@ -806,14 +660,7 @@ void qdf_dp_trace_deinit(void)
 
 	free_g_qdf_dp_trace_tbl_buffer();
 }
-/**
- * qdf_dp_trace_set_value() - Configure the value to control DP trace
- * @proto_bitmap: defines the protocol to be tracked
- * @no_of_records: defines the nth packet which is traced
- * @verbosity: defines the verbosity level
- *
- * Return: None
- */
+
 void qdf_dp_trace_set_value(uint32_t proto_bitmap, uint8_t no_of_record,
 			    uint8_t verbosity)
 {
@@ -824,13 +671,6 @@ void qdf_dp_trace_set_value(uint32_t proto_bitmap, uint8_t no_of_record,
 }
 qdf_export_symbol(qdf_dp_trace_set_value);
 
-/**
- * qdf_dp_trace_set_verbosity() - set verbosity value
- *
- * @val: Value to set
- *
- * Return: Null
- */
 void qdf_dp_trace_set_verbosity(uint32_t val)
 {
 	g_qdf_dp_trace_data.verbosity = val;
@@ -838,7 +678,7 @@ void qdf_dp_trace_set_verbosity(uint32_t val)
 qdf_export_symbol(qdf_dp_trace_set_verbosity);
 
 /**
- * qdf_dp_get_verbosity) - get verbosity value
+ * qdf_dp_get_verbosity() - get verbosity value
  *
  * Return: int
  */
@@ -848,13 +688,6 @@ uint8_t qdf_dp_get_verbosity(void)
 }
 qdf_export_symbol(qdf_dp_get_verbosity);
 
-/**
- * qdf_dp_set_proto_bitmap() - set dp trace proto bitmap
- *
- * @val         : unsigned bitmap to set
- *
- * Return: proto bitmap
- */
 void qdf_dp_set_proto_bitmap(uint32_t val)
 {
 	g_qdf_dp_trace_data.proto_bitmap = val;
@@ -873,24 +706,12 @@ static uint32_t qdf_dp_get_proto_event_bitmap(void)
 	return g_qdf_dp_trace_data.proto_event_bitmap;
 }
 
-/**
- * qdf_dp_set_no_of_record() - set dp trace no_of_record
- *
- * @val         : unsigned no_of_record to set
- *
- * Return: null
- */
 void qdf_dp_set_no_of_record(uint32_t val)
 {
 	g_qdf_dp_trace_data.no_of_record = val;
 }
 qdf_export_symbol(qdf_dp_set_no_of_record);
 
-/**
- * qdf_dp_get_no_of_record() - get dp trace no_of_record
- *
- * Return: number of records
- */
 uint8_t qdf_dp_get_no_of_record(void)
 {
 	return g_qdf_dp_trace_data.no_of_record;
@@ -935,11 +756,6 @@ static bool qdf_dp_trace_verbosity_check(enum QDF_DP_TRACE_ID code)
 	}
 }
 
-/**
- * qdf_dp_get_proto_bitmap() - get dp trace proto bitmap
- *
- * Return: proto bitmap
- */
 uint32_t qdf_dp_get_proto_bitmap(void)
 {
 	if (g_qdf_dp_trace_data.enable)
@@ -948,13 +764,6 @@ uint32_t qdf_dp_get_proto_bitmap(void)
 		return 0;
 }
 
-/**
- * qdf_dp_trace_set_track() - Marks whether the packet needs to be traced
- * @nbuf: defines the netbuf
- * @dir: direction
- *
- * Return: None
- */
 void qdf_dp_trace_set_track(qdf_nbuf_t nbuf, enum qdf_proto_dir dir)
 {
 	uint32_t count = 0;
@@ -1182,7 +991,7 @@ static const char *qdf_dp_type_to_str(enum qdf_proto_type type)
 
 /**
  * qdf_dp_subtype_to_str() - convert packet subtype to string
- * @type: type
+ * @subtype: subtype
  *
  * Return: string version of packet subtype
  */
@@ -1229,6 +1038,8 @@ static const char *qdf_dp_subtype_to_str(enum qdf_proto_subtype subtype)
 		return "NS";
 	case QDF_PROTO_ICMPV6_NA:
 		return "NA";
+	case QDF_PROTO_ICMPV6_MLQ:
+		return "MLQ";
 	case QDF_PROTO_MGMT_ASSOC:
 		return "ASSOC";
 	case QDF_PROTO_MGMT_DISASSOC:
@@ -1243,6 +1054,54 @@ static const char *qdf_dp_subtype_to_str(enum qdf_proto_subtype subtype)
 		return "ROAM COMP";
 	case QDF_ROAM_EVENTID:
 		return "ROAM EVENTID";
+	case QDF_PROTO_EAP_REQUEST:
+		return "EAP REQ";
+	case QDF_PROTO_EAP_RESPONSE:
+		return "EAP RSP";
+	case QDF_PROTO_EAP_SUCCESS:
+		return "EAP SUC";
+	case QDF_PROTO_EAP_FAILURE:
+		return "EAP FAIL";
+	case QDF_PROTO_EAP_INITIATE:
+		return "EAP INIT";
+	case QDF_PROTO_EAP_FINISH:
+		return "EAP FINISH";
+	case QDF_PROTO_EAPOL_START:
+		return "START";
+	case QDF_PROTO_EAPOL_LOGOFF:
+		return "LOGOFF";
+	case QDF_PROTO_EAPOL_ASF:
+		return "ASF";
+	case QDF_PROTO_EAP_REQ_ID:
+		return "EAP REQ ID";
+	case QDF_PROTO_EAP_RSP_ID:
+		return "EAP RSP ID";
+	case QDF_PROTO_EAP_M1:
+		return "EAP M1";
+	case QDF_PROTO_EAP_M2:
+		return "EAP M2";
+	case QDF_PROTO_EAP_M3:
+		return "EAP M3";
+	case QDF_PROTO_EAP_M4:
+		return "EAP M4";
+	case QDF_PROTO_EAP_M5:
+		return "EAP M5";
+	case QDF_PROTO_EAP_M6:
+		return "EAP M6";
+	case QDF_PROTO_EAP_M7:
+		return "EAP M7";
+	case QDF_PROTO_EAP_M8:
+		return "EAP M8";
+	case QDF_PROTO_EAP_WSC_START:
+		return "EAP WSC START";
+	case QDF_PROTO_EAP_WSC_DONE:
+		return "EAP WSC DONE";
+	case QDF_PROTO_EAP_WSC_ACK:
+		return "EAP WSC ACK";
+	case QDF_PROTO_EAP_WSC_NACK:
+		return "EAP WSC NACK";
+	case QDF_PROTO_EAP_WSC_FRAG_ACK:
+		return "EAP WSC FRAG ACK";
 	default:
 		return "invalid";
 	}
@@ -1525,6 +1384,54 @@ uint8_t *qdf_get_pkt_type_string(uint8_t type, uint8_t subtype)
 		return "DNS_Q";
 	case QDF_PROTO_DNS_RES:
 		return "DNS_RS";
+	case QDF_PROTO_EAP_REQUEST:
+		return "EAP_REQ";
+	case QDF_PROTO_EAP_RESPONSE:
+		return "EAP-RSP";
+	case QDF_PROTO_EAP_SUCCESS:
+		return "EAP-SUCCESS";
+	case QDF_PROTO_EAP_FAILURE:
+		return "EAP-FAIL";
+	case QDF_PROTO_EAP_INITIATE:
+		return "EAP-INIT";
+	case QDF_PROTO_EAP_FINISH:
+		return "EAP-FINISH";
+	case QDF_PROTO_EAPOL_START:
+		return "EAPOL-START";
+	case QDF_PROTO_EAPOL_LOGOFF:
+		return "EAPOL-LOGOFF";
+	case QDF_PROTO_EAPOL_ASF:
+		return "EAPOL-ASF";
+	case QDF_PROTO_EAP_REQ_ID:
+		return "EAP-REQ-ID";
+	case QDF_PROTO_EAP_RSP_ID:
+		return "EAP-RSP-ID";
+	case QDF_PROTO_EAP_M1:
+		return "EAP-M1";
+	case QDF_PROTO_EAP_M2:
+		return "EAP-M2";
+	case QDF_PROTO_EAP_M3:
+		return "EAP-M3";
+	case QDF_PROTO_EAP_M4:
+		return "EAP-M4";
+	case QDF_PROTO_EAP_M5:
+		return "EAP-M5";
+	case QDF_PROTO_EAP_M6:
+		return "EAP-M6";
+	case QDF_PROTO_EAP_M7:
+		return "EAP-M7";
+	case QDF_PROTO_EAP_M8:
+		return "EAP-M8";
+	case QDF_PROTO_EAP_WSC_START:
+		return "EAP-WSC-START";
+	case QDF_PROTO_EAP_WSC_DONE:
+		return "EAP-WSC-DONE";
+	case QDF_PROTO_EAP_WSC_ACK:
+		return "EAP-WSC-ACK";
+	case QDF_PROTO_EAP_WSC_NACK:
+		return "EAP-WSC-NACK";
+	case QDF_PROTO_EAP_WSC_FRAG_ACK:
+		return "EAP-WSC-FRAG-ACK";
 	default:
 		switch (type) {
 		case QDF_PROTO_TYPE_EAPOL:
@@ -1566,18 +1473,6 @@ uint8_t *qdf_get_pkt_status_string(uint8_t status)
 	}
 }
 
-/**
- * qdf_dp_log_proto_pkt_info() - Send diag log with pkt info
- * @sa: Source MAC address
- * @da: Destination MAC address
- * @type: packet type
- * @subtype: packet subtype
- * @dir: tx or rx
- * @msdu_id: MSDU id
- * @status: status code
- *
- * Return: none
- */
 void qdf_dp_log_proto_pkt_info(uint8_t *sa, uint8_t *da, uint8_t type,
 			       uint8_t subtype, uint8_t dir, uint16_t msdu_id,
 			       uint8_t status)
@@ -1602,6 +1497,22 @@ void qdf_dp_log_proto_pkt_info(uint8_t *sa, uint8_t *da, uint8_t type,
 	else
 		last_ticks_rx[subtype] = curr_ticks;
 
+#ifdef OPLUS_FEATURE_SOFTAP_DCS_SWITCH
+//Add for softap connect fail monitor
+	switch (subtype) {
+	case QDF_PROTO_EAPOL_M2:
+	case QDF_PROTO_EAPOL_M4:
+	case QDF_PROTO_DHCP_DISCOVER:
+	case QDF_PROTO_DHCP_REQUEST:
+		if (dir == QDF_RX) {
+			hostapd_send_eapol_uevent(type, subtype, status);
+		}
+		break;
+	default:
+		break;
+	}
+#endif /* OPLUS_FEATURE_SOFTAP_DCS_SWITCH */
+
 	if (status == QDF_TX_RX_STATUS_INVALID)
 		qdf_nofl_info("%s %s: SA:" QDF_MAC_ADDR_FMT " DA:" QDF_MAC_ADDR_FMT,
 			      qdf_get_pkt_type_string(type, subtype),
@@ -1617,6 +1528,30 @@ void qdf_dp_log_proto_pkt_info(uint8_t *sa, uint8_t *da, uint8_t type,
 
 qdf_export_symbol(qdf_dp_log_proto_pkt_info);
 
+#ifdef OPLUS_FEATURE_SOFTAP_DCS_SWITCH
+//Add for softap connect EAPOL status
+void hostapd_send_eapol_uevent(uint8_t type, uint8_t subtype, uint8_t status)
+{
+	char event[] = "HOSTAPD_EVENT=sta_connect";
+	char sta_connect_event[30] = {'\0'};
+	char pkt_type[30] = {'\0'};
+	char pkt_statu[30] = {'\0'};
+	char *envp[5];
+
+	snprintf(sta_connect_event, sizeof(sta_connect_event), "STA_CONNECT_EVENT=auth");
+	snprintf(pkt_type, sizeof(pkt_type), "PKTTYPE=%s", qdf_get_pkt_type_string(type, subtype));
+	snprintf(pkt_statu, sizeof(pkt_statu), "PKTSTATU=%s", qdf_get_pkt_status_string(status));
+
+	envp[0] = (char *)&event;
+	envp[1] = (char *)&sta_connect_event;
+	envp[2] = (char *)&pkt_type;
+	envp[3] = (char *)&pkt_statu;
+	envp[4] = NULL;
+
+	hostapdConnSendUevent(envp);
+}
+#endif /* OPLUS_FEATURE_SOFTAP_DCS_SWITCH */
+
 /**
  * qdf_log_icmpv6_pkt() - log ICMPv6 packet
  * @vdev_id: ID of the vdev
@@ -1630,6 +1565,7 @@ static bool qdf_log_icmpv6_pkt(uint8_t vdev_id, struct sk_buff *skb,
 			       enum qdf_proto_dir dir, uint8_t pdev_id)
 {
 	enum qdf_proto_subtype subtype;
+	struct qdf_dp_trace_proto_cmn cmn_info;
 
 	if ((qdf_dp_get_proto_bitmap() & QDF_NBUF_PKT_TRAC_TYPE_ICMPv6) &&
 		((dir == QDF_TX && QDF_NBUF_CB_PACKET_TYPE_ICMPv6 ==
@@ -1644,11 +1580,16 @@ static bool qdf_log_icmpv6_pkt(uint8_t vdev_id, struct sk_buff *skb,
 		else if (dir == QDF_RX)
 			QDF_NBUF_CB_RX_DP_TRACE(skb) = 1;
 
+		cmn_info.vdev_id = vdev_id;
+		cmn_info.type = QDF_PROTO_TYPE_ICMPv6;
+		cmn_info.subtype = subtype;
+		cmn_info.proto_priv_data = 0;
+		cmn_info.mpdu_seq = qdf_nbuf_get_mpdu_seq_num(skb);
 		DPTRACE(qdf_dp_trace_proto_pkt(
 			QDF_DP_TRACE_ICMPv6_PACKET_RECORD,
-			vdev_id, (skb->data + QDF_NBUF_SRC_MAC_OFFSET),
+			(skb->data + QDF_NBUF_SRC_MAC_OFFSET),
 			(skb->data + QDF_NBUF_DEST_MAC_OFFSET),
-			QDF_PROTO_TYPE_ICMPv6, subtype, dir, pdev_id, false, 0));
+			dir, pdev_id, false, &cmn_info));
 
 		switch (subtype) {
 		case QDF_PROTO_ICMPV6_REQ:
@@ -1665,6 +1606,9 @@ static bool qdf_log_icmpv6_pkt(uint8_t vdev_id, struct sk_buff *skb,
 			break;
 		case QDF_PROTO_ICMPV6_NS:
 			g_qdf_dp_trace_data.icmpv6_ns++;
+			break;
+		case QDF_PROTO_ICMPV6_MLQ:
+			g_qdf_dp_trace_data.icmpv6_mlq++;
 			break;
 		case QDF_PROTO_ICMPV6_NA:
 			g_qdf_dp_trace_data.icmpv6_na++;
@@ -1690,24 +1634,26 @@ static bool qdf_log_icmpv6_pkt(uint8_t vdev_id, struct sk_buff *skb,
 static bool qdf_log_icmp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 			     enum qdf_proto_dir dir, uint8_t pdev_id)
 {
-	enum qdf_proto_subtype proto_subtype;
 	uint8_t *data = NULL;
 	uint16_t seq_num = 0;
 	uint16_t icmp_id = 0;
-	uint32_t proto_priv_data = 0;
+	struct qdf_dp_trace_proto_cmn cmn_info;
 
 	if ((qdf_dp_get_proto_bitmap() & QDF_NBUF_PKT_TRAC_TYPE_ICMP) &&
 	    (qdf_nbuf_is_icmp_pkt(skb) == true)) {
 
 		QDF_NBUF_CB_DP_TRACE_PRINT(skb) = false;
-		proto_subtype = qdf_nbuf_get_icmp_subtype(skb);
+		cmn_info.subtype = qdf_nbuf_get_icmp_subtype(skb);
 
 		data = qdf_nbuf_data(skb);
 		icmp_id = qdf_cpu_to_be16(*(uint16_t *)(data + ICMP_ID_OFFSET));
 		seq_num = qdf_cpu_to_be16(*(uint16_t *)(data + ICMP_SEQ_NUM_OFFSET));
 
-		proto_priv_data |= ((proto_priv_data | ((uint32_t)icmp_id)) << 16);
-		proto_priv_data |= (uint32_t)seq_num;
+		cmn_info.proto_priv_data = ((uint32_t)icmp_id) << 16;
+		cmn_info.proto_priv_data |= (uint32_t)seq_num;
+		cmn_info.type = QDF_PROTO_TYPE_ICMP;
+		cmn_info.vdev_id = vdev_id;
+		cmn_info.mpdu_seq = qdf_nbuf_get_mpdu_seq_num(skb);
 
 		if (QDF_TX == dir)
 			QDF_NBUF_CB_TX_DP_TRACE(skb) = 1;
@@ -1715,16 +1661,14 @@ static bool qdf_log_icmp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 			QDF_NBUF_CB_RX_DP_TRACE(skb) = 1;
 
 		DPTRACE(qdf_dp_trace_proto_pkt(QDF_DP_TRACE_ICMP_PACKET_RECORD,
-					       vdev_id,
 					       skb->data +
 					       QDF_NBUF_SRC_MAC_OFFSET,
 					       skb->data +
 					       QDF_NBUF_DEST_MAC_OFFSET,
-					       QDF_PROTO_TYPE_ICMP,
-					       proto_subtype, dir, pdev_id,
-					       false, proto_priv_data));
+					       dir, pdev_id,
+					       false, &cmn_info));
 
-		if (proto_subtype == QDF_PROTO_ICMP_REQ)
+		if (cmn_info.subtype == QDF_PROTO_ICMP_REQ)
 			g_qdf_dp_trace_data.icmp_req++;
 		else
 			g_qdf_dp_trace_data.icmp_resp++;
@@ -1734,7 +1678,46 @@ static bool qdf_log_icmp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 	return false;
 }
 
-#ifdef WLAN_FEATURE_CONNECTIVITY_LOGGING
+#ifdef WLAN_CHIPSET_STATS
+static void
+qdf_log_pkt_cstats(uint8_t *sa, uint8_t *da, enum qdf_proto_type pkt_type,
+		   enum qdf_proto_subtype subtype, enum qdf_proto_dir dir,
+		   enum qdf_dp_tx_rx_status status, uint8_t vdev_id,
+		   enum QDF_OPMODE op_mode)
+{
+	wlan_cp_stats_cstats_pkt_log(sa, da, pkt_type, subtype, dir,
+				     status, vdev_id, op_mode);
+}
+#else
+static void
+qdf_log_pkt_cstats(uint8_t *sa, uint8_t *da, enum qdf_proto_type pkt_type,
+		   enum qdf_proto_subtype subtype, enum qdf_proto_dir dir,
+		   enum qdf_dp_tx_rx_status status, uint8_t vdev_id,
+		   enum QDF_OPMODE op_mode)
+{
+}
+#endif
+
+#ifdef CONNECTIVITY_DIAG_EVENT
+enum diag_tx_status wlan_get_diag_tx_status(enum qdf_dp_tx_rx_status tx_status)
+{
+	switch (tx_status) {
+	case DIAG_TX_RX_STATUS_FW_DISCARD:
+	case DIAG_TX_RX_STATUS_INVALID:
+	case DIAG_TX_RX_STATUS_DROP:
+	case DIAG_TX_RX_STATUS_DOWNLOAD_SUCC:
+	case DIAG_TX_RX_STATUS_DEFAULT:
+	default:
+		return DIAG_TX_STATUS_FAIL;
+	case DIAG_TX_RX_STATUS_NO_ACK:
+		return DIAG_TX_STATUS_NO_ACK;
+	case DIAG_TX_RX_STATUS_OK:
+		return DIAG_TX_STATUS_ACK;
+	}
+
+	return DIAG_TX_STATUS_FAIL;
+}
+
 /**
  * qdf_subtype_to_wlan_main_tag() - Convert qdf subtype to wlan main tag
  * @subtype: EAPoL key subtype
@@ -1745,25 +1728,35 @@ static int qdf_subtype_to_wlan_main_tag(enum qdf_proto_subtype subtype)
 {
 	switch (subtype) {
 	case QDF_PROTO_DHCP_DISCOVER:
-		return WLAN_DHCP_DISCOVER;
+		return WLAN_CONN_DIAG_DHCP_DISC_EVENT;
 	case QDF_PROTO_DHCP_REQUEST:
-		return WLAN_DHCP_REQUEST;
+		return WLAN_CONN_DIAG_DHCP_REQUEST_EVENT;
 	case QDF_PROTO_DHCP_OFFER:
-		return WLAN_DHCP_OFFER;
+		return WLAN_CONN_DIAG_DHCP_OFFER_EVENT;
 	case QDF_PROTO_DHCP_ACK:
-		return WLAN_DHCP_ACK;
+		return WLAN_CONN_DIAG_DHCP_ACK_EVENT;
 	case QDF_PROTO_DHCP_NACK:
-		return WLAN_DHCP_NACK;
+		return WLAN_CONN_DIAG_DHCP_NACK_EVENT;
 	case QDF_PROTO_EAPOL_M1:
-		return WLAN_EAPOL_M1;
+		return WLAN_CONN_DIAG_EAPOL_M1_EVENT;
 	case QDF_PROTO_EAPOL_M2:
-		return WLAN_EAPOL_M2;
+		return WLAN_CONN_DIAG_EAPOL_M2_EVENT;
 	case QDF_PROTO_EAPOL_M3:
-		return WLAN_EAPOL_M3;
+		return WLAN_CONN_DIAG_EAPOL_M3_EVENT;
 	case QDF_PROTO_EAPOL_M4:
-		return WLAN_EAPOL_M4;
+		return WLAN_CONN_DIAG_EAPOL_M4_EVENT;
+	case QDF_PROTO_EAP_REQUEST:
+		return WLAN_CONN_DIAG_EAP_REQ_EVENT;
+	case QDF_PROTO_EAP_RESPONSE:
+		return WLAN_CONN_DIAG_EAP_RESP_EVENT;
+	case QDF_PROTO_EAP_SUCCESS:
+		return WLAN_CONN_DIAG_EAP_SUCC_EVENT;
+	case QDF_PROTO_EAP_FAILURE:
+		return WLAN_CONN_DIAG_EAP_FAIL_EVENT;
+	case QDF_PROTO_EAPOL_START:
+		return WLAN_CONN_DIAG_EAP_START_EVENT;
 	default:
-		return WLAN_TAG_MAX;
+		return WLAN_CONN_DIAG_MAX;
 	}
 }
 
@@ -1779,15 +1772,15 @@ static int qdf_get_wlan_eap_code(uint8_t *data)
 
 	switch (code) {
 	case QDF_EAP_REQUEST:
-		return WLAN_EAP_REQUEST;
-	case QDF_EAP_RESPONE:
-		return WLAN_EAP_RESPONSE;
+		return WLAN_CONN_DIAG_EAP_REQ_EVENT;
+	case QDF_EAP_RESPONSE:
+		return WLAN_CONN_DIAG_EAP_RESP_EVENT;
 	case QDF_EAP_SUCCESS:
-		return WLAN_EAP_SUCCESS;
+		return WLAN_CONN_DIAG_EAP_SUCC_EVENT;
 	case QDF_EAP_FAILURE:
-		return WLAN_EAP_FAILURE;
+		return WLAN_CONN_DIAG_EAP_FAIL_EVENT;
 	default:
-		return WLAN_TAG_MAX;
+		return WLAN_CONN_DIAG_MAX;
 	}
 }
 
@@ -1807,27 +1800,34 @@ uint8_t qdf_eapol_get_key_type(uint8_t *data, enum qdf_proto_subtype subtype)
 	if (key_info & EAPOL_KEY_TYPE_MASK)
 		return qdf_subtype_to_wlan_main_tag(subtype);
 	else if (key_info & EAPOL_KEY_ENCRYPTED_MASK)
-		return WLAN_GTK_M1;
+		return WLAN_CONN_DIAG_GTK_M1_EVENT;
 	else
-		return WLAN_GTK_M2;
+		return WLAN_CONN_DIAG_GTK_M2_EVENT;
 }
 
 /**
  * qdf_skip_wlan_connectivity_log() - Check if connectivity log need to skip
+ * @nbuf: skb pointer
  * @type: Protocol type
  * @subtype: Protocol subtype
  * @dir: Rx or Tx
+ * @op_mode: Vdev Operation mode
  *
  * Return: true or false
  */
 static inline
-bool qdf_skip_wlan_connectivity_log(enum qdf_proto_type type,
+bool qdf_skip_wlan_connectivity_log(qdf_nbuf_t nbuf,
+				    enum qdf_proto_type type,
 				    enum qdf_proto_subtype subtype,
-				    enum qdf_proto_dir dir)
+				    enum qdf_proto_dir dir,
+				    enum QDF_OPMODE op_mode)
 {
-	if ((dir == QDF_RX) && (type == QDF_PROTO_TYPE_DHCP) &&
-	    ((subtype == QDF_PROTO_DHCP_DISCOVER) ||
-	     (subtype == QDF_PROTO_DHCP_REQUEST)))
+	if (op_mode != QDF_STA_MODE)
+		return true;
+
+	if (dir == QDF_RX && type == QDF_PROTO_TYPE_DHCP &&
+	    (subtype == QDF_PROTO_DHCP_DISCOVER ||
+	     subtype == QDF_PROTO_DHCP_REQUEST || qdf_nbuf_is_bcast_pkt(nbuf)))
 		return true;
 	return false;
 }
@@ -1839,8 +1839,10 @@ bool qdf_skip_wlan_connectivity_log(enum qdf_proto_type type,
  * @subtype: Protocol subtype
  * @dir: Rx or Tx
  * @qdf_tx_status: Tx completion status
+ * @op_mode: Vdev Operation mode
  * @vdev_id: DP vdev ID
- * @data: skb data pointer
+ * @nbuf: skb pointer
+ * @band: band
  *
  * Return: None
  */
@@ -1849,29 +1851,50 @@ void qdf_fill_wlan_connectivity_log(enum qdf_proto_type type,
 				    enum qdf_proto_subtype subtype,
 				    enum qdf_proto_dir dir,
 				    enum qdf_dp_tx_rx_status qdf_tx_status,
-				    uint8_t vdev_id, uint8_t *data)
+				    enum QDF_OPMODE op_mode,
+				    uint8_t vdev_id, qdf_nbuf_t nbuf,
+				    uint8_t band)
 {
-	struct wlan_log_record log_buf = {0};
 	uint8_t pkt_type;
+	uint8_t *data;
 
-	if (qdf_skip_wlan_connectivity_log(type, subtype, dir))
+	WLAN_HOST_DIAG_EVENT_DEF(wlan_diag_event, struct wlan_diag_packet_info);
+
+	if (qdf_skip_wlan_connectivity_log(nbuf, type, subtype, dir, op_mode))
 		return;
 
-	log_buf.timestamp_us = qdf_get_time_of_the_day_ms() * 1000;
-	log_buf.ktime_us = qdf_ktime_to_us(qdf_ktime_get());
-	log_buf.vdev_id = vdev_id;
+	qdf_mem_zero(&wlan_diag_event, sizeof(wlan_diag_event));
+
+	wlan_diag_event.diag_cmn.timestamp_us =
+					qdf_get_time_of_the_day_ms() * 1000;
+	wlan_diag_event.diag_cmn.ktime_us = qdf_ktime_to_us(qdf_ktime_get());
+	wlan_diag_event.diag_cmn.vdev_id = vdev_id;
+
+	wlan_diag_event.tx_fail_reason = wlan_get_qdf_to_diag_txrx_status(
+					 qdf_tx_status);
+	wlan_diag_event.version = DIAG_MGMT_VERSION_V5;
+
 	if (type == QDF_PROTO_TYPE_DHCP) {
-		log_buf.log_subtype = qdf_subtype_to_wlan_main_tag(subtype);
+		wlan_diag_event.subtype =
+					qdf_subtype_to_wlan_main_tag(subtype);
 	} else if (type == QDF_PROTO_TYPE_EAPOL) {
+		data = nbuf->data;
 		pkt_type = *(data + EAPOL_PACKET_TYPE_OFFSET);
-		if (pkt_type == 0) {
-			log_buf.log_subtype = qdf_get_wlan_eap_code(data);
-			log_buf.pkt_info.eap_type = *(data + EAP_TYPE_OFFSET);
-			log_buf.pkt_info.eap_len =
+		if (pkt_type == EAPOL_PACKET_TYPE_EAP) {
+			wlan_diag_event.subtype =
+						qdf_get_wlan_eap_code(data);
+			wlan_diag_event.eap_type =
+						*(data + EAP_TYPE_OFFSET);
+			wlan_diag_event.eap_len =
 			   qdf_ntohs(*(uint16_t *)(data + EAP_LENGTH_OFFSET));
 		} else if (pkt_type == EAPOL_PACKET_TYPE_KEY) {
-			log_buf.log_subtype = qdf_eapol_get_key_type(data,
-								     subtype);
+			wlan_diag_event.subtype =
+					qdf_eapol_get_key_type(data, subtype);
+		} else if (pkt_type == EAPOL_PACKET_TYPE_START) {
+			wlan_diag_event.subtype =
+					WLAN_CONN_DIAG_EAP_START_EVENT;
+			wlan_diag_event.eap_len =
+			    qdf_ntohs(*(uint16_t *)(data + EAPOL_PKT_LEN_OFFSET));
 		} else {
 			return;
 		}
@@ -1879,11 +1902,16 @@ void qdf_fill_wlan_connectivity_log(enum qdf_proto_type type,
 		return;
 	}
 
-	/*Tx completion status needs to be logged*/
-	if (dir == QDF_TX)
-		log_buf.pkt_info.tx_status = qdf_tx_status;
+	wlan_diag_event.supported_links = band;
 
-	wlan_connectivity_log_enqueue(&log_buf);
+	/*Tx completion status needs to be logged*/
+	if (dir == QDF_TX) {
+		wlan_diag_event.is_tx = 1;
+		wlan_diag_event.tx_status =
+					wlan_get_diag_tx_status(qdf_tx_status);
+	}
+
+	WLAN_HOST_DIAG_EVENT_REPORT(&wlan_diag_event, EVENT_WLAN_CONN_DP);
 }
 
 #else
@@ -1892,7 +1920,9 @@ void qdf_fill_wlan_connectivity_log(enum qdf_proto_type type,
 				    enum qdf_proto_subtype subtype,
 				    enum qdf_proto_dir dir,
 				    enum qdf_dp_tx_rx_status qdf_tx_status,
-				    uint8_t vdev_id, uint8_t *data)
+				    enum QDF_OPMODE op_mode,
+				    uint8_t vdev_id, qdf_nbuf_t nbuf,
+				    uint8_t band)
 {
 }
 #endif
@@ -1903,15 +1933,18 @@ void qdf_fill_wlan_connectivity_log(enum qdf_proto_type type,
  * @skb: skb pointer
  * @dir: direction
  * @pdev_id: ID of the pdev
+ * @op_mode: Vdev Operation mode
  *
  * Return: true/false
  */
 static bool qdf_log_eapol_pkt(uint8_t vdev_id, struct sk_buff *skb,
-			      enum qdf_proto_dir dir, uint8_t pdev_id)
+			      enum qdf_proto_dir dir, uint8_t pdev_id,
+				  enum QDF_OPMODE op_mode)
 {
 	enum qdf_proto_subtype subtype;
 	uint32_t dp_eap_trace;
 	uint32_t dp_eap_event;
+	struct qdf_dp_trace_proto_cmn cmn_info;
 
 	dp_eap_trace = qdf_dp_get_proto_bitmap() & QDF_NBUF_PKT_TRAC_TYPE_EAPOL;
 	dp_eap_event = qdf_dp_get_proto_event_bitmap() &
@@ -1934,7 +1967,13 @@ static bool qdf_log_eapol_pkt(uint8_t vdev_id, struct sk_buff *skb,
 					  QDF_TRACE_DEFAULT_MSDU_ID,
 					  QDF_TX_RX_STATUS_INVALID);
 		qdf_fill_wlan_connectivity_log(QDF_PROTO_TYPE_EAPOL, subtype,
-					       QDF_RX, 0, vdev_id, skb->data);
+					       QDF_RX, 0, op_mode,
+					       vdev_id, skb,
+					       qdf_nbuf_rx_get_band(skb));
+		qdf_log_pkt_cstats(skb->data + QDF_NBUF_SRC_MAC_OFFSET,
+				   skb->data + QDF_NBUF_DEST_MAC_OFFSET,
+				   QDF_PROTO_TYPE_EAPOL, subtype, dir,
+				   QDF_TX_RX_STATUS_INVALID, vdev_id, op_mode);
 	}
 
 	if (dp_eap_trace) {
@@ -1944,14 +1983,17 @@ static bool qdf_log_eapol_pkt(uint8_t vdev_id, struct sk_buff *skb,
 		else if (QDF_RX == dir)
 			QDF_NBUF_CB_RX_DP_TRACE(skb) = 1;
 
+		cmn_info.vdev_id = vdev_id;
+		cmn_info.type = QDF_PROTO_TYPE_EAPOL;
+		cmn_info.subtype = subtype;
+		cmn_info.proto_priv_data = 0;
+		cmn_info.mpdu_seq = qdf_nbuf_get_mpdu_seq_num(skb);
 		DPTRACE(qdf_dp_trace_proto_pkt(QDF_DP_TRACE_EAPOL_PACKET_RECORD,
-					       vdev_id,
 					       skb->data +
 					       QDF_NBUF_SRC_MAC_OFFSET,
 					       skb->data +
 					       QDF_NBUF_DEST_MAC_OFFSET,
-					       QDF_PROTO_TYPE_EAPOL, subtype,
-					       dir, pdev_id, true, 0));
+					       dir, pdev_id, true, &cmn_info));
 
 		switch (subtype) {
 		case QDF_PROTO_EAPOL_M1:
@@ -1981,15 +2023,18 @@ static bool qdf_log_eapol_pkt(uint8_t vdev_id, struct sk_buff *skb,
  * @skb: skb pointer
  * @dir: direction
  * @pdev_id: ID of the pdev
+ * @op_mode: Vdev Operation mode
  *
  * Return: true/false
  */
 static bool qdf_log_dhcp_pkt(uint8_t vdev_id, struct sk_buff *skb,
-			     enum qdf_proto_dir dir, uint8_t pdev_id)
+			     enum qdf_proto_dir dir, uint8_t pdev_id,
+			     enum QDF_OPMODE op_mode)
 {
 	enum qdf_proto_subtype subtype = QDF_PROTO_INVALID;
 	uint32_t dp_dhcp_trace;
 	uint32_t dp_dhcp_event;
+	struct qdf_dp_trace_proto_cmn cmn_info;
 
 	dp_dhcp_trace = qdf_dp_get_proto_bitmap() & QDF_NBUF_PKT_TRAC_TYPE_DHCP;
 	dp_dhcp_event = qdf_dp_get_proto_event_bitmap() &
@@ -2012,7 +2057,12 @@ static bool qdf_log_dhcp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 					  QDF_TRACE_DEFAULT_MSDU_ID,
 					  QDF_TX_RX_STATUS_INVALID);
 		qdf_fill_wlan_connectivity_log(QDF_PROTO_TYPE_DHCP, subtype,
-					       QDF_RX, 0, vdev_id, 0);
+					       QDF_RX, 0, op_mode, vdev_id, skb,
+					       qdf_nbuf_rx_get_band(skb));
+		qdf_log_pkt_cstats(skb->data + QDF_NBUF_SRC_MAC_OFFSET,
+				   skb->data + QDF_NBUF_DEST_MAC_OFFSET,
+				   QDF_PROTO_TYPE_DHCP, subtype, dir,
+				   QDF_TX_RX_STATUS_INVALID, vdev_id, op_mode);
 	}
 
 	if (dp_dhcp_trace) {
@@ -2022,14 +2072,17 @@ static bool qdf_log_dhcp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 		else if (QDF_RX == dir)
 			QDF_NBUF_CB_RX_DP_TRACE(skb) = 1;
 
+		cmn_info.vdev_id = vdev_id;
+		cmn_info.type = QDF_PROTO_TYPE_DHCP;
+		cmn_info.subtype = subtype;
+		cmn_info.proto_priv_data = 0;
+		cmn_info.mpdu_seq = qdf_nbuf_get_mpdu_seq_num(skb);
 		DPTRACE(qdf_dp_trace_proto_pkt(QDF_DP_TRACE_DHCP_PACKET_RECORD,
-					       vdev_id,
 					       skb->data +
 					       QDF_NBUF_SRC_MAC_OFFSET,
 					       skb->data +
 					       QDF_NBUF_DEST_MAC_OFFSET,
-					       QDF_PROTO_TYPE_DHCP, subtype,
-					       dir, pdev_id, true, 0));
+					       dir, pdev_id, true, &cmn_info));
 
 		switch (subtype) {
 		case QDF_PROTO_DHCP_DISCOVER:
@@ -2069,6 +2122,7 @@ static bool qdf_log_arp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 			    enum qdf_proto_dir dir, uint8_t pdev_id)
 {
 	enum qdf_proto_subtype proto_subtype;
+	struct qdf_dp_trace_proto_cmn cmn_info;
 
 	if ((qdf_dp_get_proto_bitmap() & QDF_NBUF_PKT_TRAC_TYPE_ARP) &&
 		((dir == QDF_TX && QDF_NBUF_CB_PACKET_TYPE_ARP ==
@@ -2082,15 +2136,18 @@ static bool qdf_log_arp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 		else if (QDF_RX == dir)
 			QDF_NBUF_CB_RX_DP_TRACE(skb) = 1;
 
+		cmn_info.vdev_id = vdev_id;
+		cmn_info.type = QDF_PROTO_TYPE_ARP;
+		cmn_info.subtype = proto_subtype;
+		cmn_info.proto_priv_data = 0;
+		cmn_info.mpdu_seq = qdf_nbuf_get_mpdu_seq_num(skb);
 		DPTRACE(qdf_dp_trace_proto_pkt(QDF_DP_TRACE_ARP_PACKET_RECORD,
-					       vdev_id,
 					       skb->data +
 					       QDF_NBUF_SRC_MAC_OFFSET,
 					       skb->data +
 					       QDF_NBUF_DEST_MAC_OFFSET,
-					       QDF_PROTO_TYPE_ARP,
-					       proto_subtype, dir, pdev_id,
-					       true, 0));
+					       dir, pdev_id, true,
+					       &cmn_info));
 
 		if (QDF_PROTO_ARP_REQ == proto_subtype)
 			g_qdf_dp_trace_data.arp_req++;
@@ -2104,15 +2161,16 @@ static bool qdf_log_arp_pkt(uint8_t vdev_id, struct sk_buff *skb,
 
 
 bool qdf_dp_trace_log_pkt(uint8_t vdev_id, struct sk_buff *skb,
-			  enum qdf_proto_dir dir, uint8_t pdev_id)
+			  enum qdf_proto_dir dir, uint8_t pdev_id,
+			  enum QDF_OPMODE op_mode)
 {
 	if (!qdf_dp_get_proto_bitmap() && !qdf_dp_get_proto_event_bitmap())
 		return false;
 	if (qdf_log_arp_pkt(vdev_id, skb, dir, pdev_id))
 		return true;
-	if (qdf_log_dhcp_pkt(vdev_id, skb, dir, pdev_id))
+	if (qdf_log_dhcp_pkt(vdev_id, skb, dir, pdev_id, op_mode))
 		return true;
-	if (qdf_log_eapol_pkt(vdev_id, skb, dir, pdev_id))
+	if (qdf_log_eapol_pkt(vdev_id, skb, dir, pdev_id, op_mode))
 		return true;
 	if (qdf_log_icmp_pkt(vdev_id, skb, dir, pdev_id))
 		return true;
@@ -2268,19 +2326,9 @@ void qdf_dp_display_event_record(struct qdf_dp_trace_record_s *record,
 }
 qdf_export_symbol(qdf_dp_display_event_record);
 
-/**
- * qdf_dp_trace_record_event() - record events
- * @code: dptrace code
- * @vdev_id: vdev id
- * @pdev_id: pdev_id
- * @type: proto type
- * @subtype: proto subtype
- *
- * Return: none
- */
 void qdf_dp_trace_record_event(enum QDF_DP_TRACE_ID code, uint8_t vdev_id,
-		uint8_t pdev_id, enum qdf_proto_type type,
-		enum qdf_proto_subtype subtype)
+			       uint8_t pdev_id, enum qdf_proto_type type,
+			       enum qdf_proto_subtype subtype)
 {
 	struct qdf_dp_trace_event_buf buf;
 	int buf_size = sizeof(struct qdf_dp_trace_event_buf);
@@ -2311,23 +2359,38 @@ void qdf_dp_display_proto_pkt(struct qdf_dp_trace_record_s *record,
 	qdf_mem_zero(prepend_str, sizeof(prepend_str));
 	loc = qdf_dp_trace_fill_meta_str(prepend_str, sizeof(prepend_str),
 					 index, info, record);
-	DPTRACE_PRINT("%s [%d] [%s] SA: "
-		      QDF_MAC_ADDR_FMT " %s DA:"
-		      QDF_MAC_ADDR_FMT " proto priv data = %08x",
-		      prepend_str,
-		      buf->vdev_id,
-		      qdf_dp_subtype_to_str(buf->subtype),
-		      QDF_MAC_ADDR_REF(buf->sa.bytes),
-		      qdf_dp_dir_to_str(buf->dir),
-		      QDF_MAC_ADDR_REF(buf->da.bytes),
-		      buf->proto_priv_data);
+
+	if (QDF_RX == buf->dir)
+		DPTRACE_PRINT("%s [%d] [%d] [%s] SA: "
+			      QDF_MAC_ADDR_FMT " %s DA:"
+			      QDF_MAC_ADDR_FMT " proto priv data = %08x",
+			      prepend_str,
+			      buf->cmn_info.vdev_id,
+			      buf->cmn_info.mpdu_seq,
+			      qdf_dp_subtype_to_str(buf->cmn_info.subtype),
+			      QDF_MAC_ADDR_REF(buf->sa.bytes),
+			      qdf_dp_dir_to_str(buf->dir),
+			      QDF_MAC_ADDR_REF(buf->da.bytes),
+			      buf->cmn_info.proto_priv_data);
+	else
+		DPTRACE_PRINT("%s [%d] [%s] SA: "
+			      QDF_MAC_ADDR_FMT " %s DA:"
+			      QDF_MAC_ADDR_FMT " proto priv data = %08x",
+			      prepend_str,
+			      buf->cmn_info.vdev_id,
+			      qdf_dp_subtype_to_str(buf->cmn_info.subtype),
+			      QDF_MAC_ADDR_REF(buf->sa.bytes),
+			      qdf_dp_dir_to_str(buf->dir),
+			      QDF_MAC_ADDR_REF(buf->da.bytes),
+			      buf->cmn_info.proto_priv_data);
 }
 qdf_export_symbol(qdf_dp_display_proto_pkt);
 
-void qdf_dp_trace_proto_pkt(enum QDF_DP_TRACE_ID code, uint8_t vdev_id,
-		uint8_t *sa, uint8_t *da, enum qdf_proto_type type,
-		enum qdf_proto_subtype subtype, enum qdf_proto_dir dir,
-		uint8_t pdev_id, bool print, uint32_t proto_priv_data)
+void qdf_dp_trace_proto_pkt(enum QDF_DP_TRACE_ID code,
+			    uint8_t *sa, uint8_t *da,
+			    enum qdf_proto_dir dir,
+			    uint8_t pdev_id, bool print,
+			    struct qdf_dp_trace_proto_cmn *cmn_info)
 {
 	struct qdf_dp_trace_proto_buf buf;
 	int buf_size = sizeof(struct qdf_dp_trace_proto_buf);
@@ -2340,11 +2403,8 @@ void qdf_dp_trace_proto_pkt(enum QDF_DP_TRACE_ID code, uint8_t vdev_id,
 
 	memcpy(&buf.sa, sa, QDF_NET_ETH_LEN);
 	memcpy(&buf.da, da, QDF_NET_ETH_LEN);
+	memcpy(&buf.cmn_info, cmn_info, sizeof(*cmn_info));
 	buf.dir = dir;
-	buf.type = type;
-	buf.subtype = subtype;
-	buf.vdev_id = vdev_id;
-	buf.proto_priv_data = proto_priv_data;
 	qdf_dp_add_record(code, pdev_id,
 			  (uint8_t *)&buf, buf_size, NULL, 0, print);
 }
@@ -2509,7 +2569,8 @@ qdf_export_symbol(qdf_dp_get_status_from_a_status);
 void qdf_dp_trace_ptr(qdf_nbuf_t nbuf, enum QDF_DP_TRACE_ID code,
 		uint8_t pdev_id, uint8_t *data, uint8_t size,
 		uint16_t msdu_id, uint16_t buf_arg_status,
-		enum qdf_dp_tx_rx_status qdf_tx_status)
+		enum qdf_dp_tx_rx_status qdf_tx_status,
+		enum QDF_OPMODE op_mode)
 {
 	struct qdf_dp_trace_ptr_buf buf;
 	int buf_size = sizeof(struct qdf_dp_trace_ptr_buf);
@@ -2526,9 +2587,15 @@ void qdf_dp_trace_ptr(qdf_nbuf_t nbuf, enum QDF_DP_TRACE_ID code,
 					 pkt_type, subtype,
 					 QDF_TX, msdu_id, qdf_tx_status);
 		qdf_fill_wlan_connectivity_log(pkt_type, subtype,
-					       QDF_TX, qdf_tx_status,
+					       QDF_TX, qdf_tx_status, op_mode,
 					       QDF_NBUF_CB_TX_VDEV_CTX(nbuf),
-					       nbuf->data);
+					       nbuf,
+					       qdf_nbuf_tx_get_band(nbuf));
+		qdf_log_pkt_cstats(nbuf->data + QDF_NBUF_SRC_MAC_OFFSET,
+				   nbuf->data + QDF_NBUF_DEST_MAC_OFFSET,
+				   pkt_type, subtype, QDF_TX,
+				   qdf_tx_status, QDF_NBUF_CB_TX_VDEV_CTX(nbuf),
+				   op_mode);
 	}
 
 	if (qdf_dp_enable_check(nbuf, code, QDF_TX) == false)
@@ -2629,16 +2696,6 @@ qdf_dp_display_data_pkt_record(struct qdf_dp_trace_record_s *record,
 			  record->size);
 }
 
-/**
- * qdf_dp_trace() - Stores the data in buffer
- * @nbuf  : defines the netbuf
- * @code : defines the event
- * @pdev_id: pdev_id
- * @data : defines the data to be stored
- * @size : defines the size of the data record
- *
- * Return: None
- */
 void qdf_dp_trace(qdf_nbuf_t nbuf, enum QDF_DP_TRACE_ID code, uint8_t pdev_id,
 	uint8_t *data, uint8_t size, enum qdf_proto_dir dir)
 {
@@ -2652,46 +2709,24 @@ void qdf_dp_trace(qdf_nbuf_t nbuf, enum QDF_DP_TRACE_ID code, uint8_t pdev_id,
 }
 qdf_export_symbol(qdf_dp_trace);
 
-/**
- * qdf_dp_trace_spin_lock_init() - initializes the lock variable before use
- * This function will be called from cds_alloc_global_context, we will have lock
- * available to use ASAP
- *
- * Return: None
- */
 void qdf_dp_trace_spin_lock_init(void)
 {
 	spin_lock_init(&l_dp_trace_lock);
 }
 qdf_export_symbol(qdf_dp_trace_spin_lock_init);
 
-/**
- * qdf_dp_trace_disable_live_mode - disable live mode for dptrace
- *
- * Return: none
- */
 void qdf_dp_trace_disable_live_mode(void)
 {
 	g_qdf_dp_trace_data.force_live_mode = 0;
 }
 qdf_export_symbol(qdf_dp_trace_disable_live_mode);
 
-/**
- * qdf_dp_trace_enable_live_mode() - enable live mode for dptrace
- *
- * Return: none
- */
 void qdf_dp_trace_enable_live_mode(void)
 {
 	g_qdf_dp_trace_data.force_live_mode = 1;
 }
 qdf_export_symbol(qdf_dp_trace_enable_live_mode);
 
-/**
- * qdf_dp_trace_clear_buffer() - clear dp trace buffer
- *
- * Return: none
- */
 void qdf_dp_trace_clear_buffer(void)
 {
 	g_qdf_dp_trace_data.head = INVALID_QDF_DP_TRACE_ADDR;
@@ -2786,8 +2821,8 @@ static void qdf_dpt_display_proto_pkt_debugfs(qdf_debugfs_file_t file,
 			   QDF_MAC_ADDR_FMT " %s DA: "
 			   QDF_MAC_ADDR_FMT,
 			   prepend_str,
-			   buf->vdev_id,
-			   qdf_dp_subtype_to_str(buf->subtype),
+			   buf->cmn_info.vdev_id,
+			   qdf_dp_subtype_to_str(buf->cmn_info.subtype),
 			   QDF_MAC_ADDR_REF(buf->sa.bytes),
 			   qdf_dp_dir_to_str(buf->dir),
 			   QDF_MAC_ADDR_REF(buf->da.bytes));
@@ -2881,7 +2916,7 @@ static void qdf_dpt_display_ptr_record_debugfs(qdf_debugfs_file_t file,
 }
 
 /**
- * qdf_dpt_display_ptr_record_debugfs() - display record
+ * qdf_dpt_display_record_debugfs() - display record
  * @file: file to read
  * @record: dptrace record
  * @index: index
@@ -3119,14 +3154,6 @@ QDF_STATUS qdf_dpt_dump_stats_debugfs(qdf_debugfs_file_t file,
 }
 qdf_export_symbol(qdf_dpt_dump_stats_debugfs);
 
-/**
- * qdf_dpt_set_value_debugfs() - Configure the value to control DP trace
- * @proto_bitmap: defines the protocol to be tracked
- * @no_of_records: defines the nth packet which is traced
- * @verbosity: defines the verbosity level
- *
- * Return: None
- */
 void qdf_dpt_set_value_debugfs(uint8_t proto_bitmap, uint8_t no_of_record,
 			    uint8_t verbosity, uint16_t num_records_to_dump)
 {
@@ -3140,14 +3167,6 @@ void qdf_dpt_set_value_debugfs(uint8_t proto_bitmap, uint8_t no_of_record,
 qdf_export_symbol(qdf_dpt_set_value_debugfs);
 
 
-/**
- * qdf_dp_trace_dump_all() - Dump data from ring buffer via call back functions
- * registered with QDF
- * @count: Number of lines to dump starting from tail to head
- * @pdev_id: pdev_id
- *
- * Return: None
- */
 void qdf_dp_trace_dump_all(uint32_t count, uint8_t pdev_id)
 {
 	struct qdf_dp_trace_record_s p_record;
@@ -3173,7 +3192,7 @@ void qdf_dp_trace_dump_all(uint32_t count, uint8_t pdev_id)
 		      g_qdf_dp_trace_data.num, g_qdf_dp_trace_data.head,
 		      g_qdf_dp_trace_data.tail);
 
-	/* aquire the lock so that only one thread at a time can read
+	/* acquire the lock so that only one thread at a time can read
 	 * the ring buffer
 	 */
 	spin_lock_bh(&l_dp_trace_lock);
@@ -3214,22 +3233,6 @@ void qdf_dp_trace_dump_all(uint32_t count, uint8_t pdev_id)
 }
 qdf_export_symbol(qdf_dp_trace_dump_all);
 
-/**
- * qdf_dp_trace_throttle_live_mode() - Throttle DP Trace live mode
- * @high_bw_request: whether this is a high BW req or not
- *
- * The function tries to prevent excessive logging into the live buffer by
- * having an upper limit on number of packets that can be logged per second.
- *
- * The intention is to allow occasional pings and data packets and really low
- * throughput levels while suppressing bursts and higher throughput levels so
- * that we donot hog the live buffer.
- *
- * If the number of packets printed in a particular second exceeds the thresh,
- * disable printing in the next second.
- *
- * Return: None
- */
 void qdf_dp_trace_throttle_live_mode(bool high_bw_request)
 {
 	static int bw_interval_counter;
@@ -3390,7 +3393,7 @@ struct category_name_info g_qdf_category_name[MAX_SUPPORTED_CATEGORY] = {
 	[QDF_MODULE_ID_CFR] = {"CFR"},
 	[QDF_MODULE_ID_DP_TX_CAPTURE] = {"TX_CAPTURE_ENHANCE"},
 	[QDF_MODULE_ID_INTEROP_ISSUES_AP] = {"INTEROP_ISSUES_AP"},
-	[QDF_MODULE_ID_BLACKLIST_MGR] = {"blm"},
+	[QDF_MODULE_ID_DENYLIST_MGR] = {"dlm"},
 	[QDF_MODULE_ID_QLD] = {"QLD"},
 	[QDF_MODULE_ID_DYNAMIC_MODE_CHG] = {"Dynamic Mode Change"},
 	[QDF_MODULE_ID_COEX] = {"COEX"},
@@ -3429,16 +3432,29 @@ struct category_name_info g_qdf_category_name[MAX_SUPPORTED_CATEGORY] = {
 	[QDF_MODULE_ID_MON] = {"MONITOR"},
 	[QDF_MODULE_ID_AFC] = {"AFC"},
 	[QDF_MODULE_ID_TWT] = {"TWT"},
+	[QDF_MODULE_ID_SON] = {"SON"},
+	[QDF_MODULE_ID_WLAN_PRE_CAC] = {"PRE_CAC"},
+	[QDF_MODULE_ID_T2LM] = {"T2LM"},
+	[QDF_MODULE_ID_DP_SAWF] = {"DP_SAWF"},
+	[QDF_MODULE_ID_SCS] = {"SCS"},
+	[QDF_MODULE_ID_DP_UMAC_RESET] = {"UMAC_HW_RESET"},
 	[QDF_MODULE_ID_COAP] = {"COAP"},
+	[QDF_MODULE_ID_FTM_TIME_SYNC] = {"Time Sync"},
+	[QDF_MODULE_ID_WIFI_RADAR] = {"WIFI RADAR"},
+	[QDF_MODULE_ID_CDP] =  {"CDP"},
+	[QDF_MODULE_ID_QMI] = {"QMI"},
+	[QDF_MODULE_ID_SOUNDING] = {"SOUNDING"},
+	[QDF_MODULE_ID_SAWF] = {"SAWF"},
+	[QDF_MODULE_ID_EPCS] = {"EPCS"},
+	[QDF_MODULE_ID_LL_SAP] = {"LL_SAP"},
+	[QDF_MODULE_ID_COHOSTED_BSS] = {"COHOSTED_BSS"},
+	[QDF_MODULE_ID_TELEMETRY_AGENT] = {"TELEMETRY_AGENT"},
+	[QDF_MODULE_ID_RF_PATH_SWITCH] = {"Dynamic RF Path Switch"},
+	[QDF_MODULE_ID_MGMT_RX_SRNG] = {"MGMT_RX_SRNG"},
 	[QDF_MODULE_ID_ANY] = {"ANY"},
 };
 qdf_export_symbol(g_qdf_category_name);
 
-/**
- * qdf_trace_display() - Display trace
- *
- * Return:  None
- */
 void qdf_trace_display(void)
 {
 	QDF_MODULE_ID module_id;
@@ -3473,17 +3489,8 @@ static qdf_time_t __log_window_end;
 static qdf_atomic_t __log_window_count;
 uint32_t qdf_rl_print_count = WLAN_MAX_LOGS_PER_SEC;
 uint32_t qdf_rl_print_time = 1;
-uint32_t qdf_rl_print_supressed;
+uint32_t qdf_rl_print_suppressed;
 
-/**
- * qdf_detected_excessive_logging() - Excessive logging detected
- *
- * Track logging count using a quasi-tumbling window.
- * If the max logging count for a given window is exceeded,
- * return true else fails.
- *
- * Return: true/false
- */
 bool qdf_detected_excessive_logging(void)
 {
 	qdf_time_t now = qdf_system_ticks();
@@ -3522,32 +3529,32 @@ void qdf_rl_print_time_set(uint32_t rl_print_time)
 
 qdf_export_symbol(qdf_rl_print_time_set);
 
-void qdf_rl_print_supressed_log(void)
+void qdf_rl_print_suppressed_log(void)
 {
-	if (qdf_rl_print_supressed) {
-		pr_err("QDF Ratelimiting: %d prints supressed",
-		       qdf_rl_print_supressed);
-		qdf_rl_print_supressed = 0;
+	if (qdf_rl_print_suppressed) {
+		pr_err("QDF Ratelimiting: %d prints suppressed",
+		       qdf_rl_print_suppressed);
+		qdf_rl_print_suppressed = 0;
 	}
 }
 
-void qdf_rl_print_supressed_inc(void)
+void qdf_rl_print_suppressed_inc(void)
 {
-	qdf_rl_print_supressed++;
+	qdf_rl_print_suppressed++;
 }
 #else
-#define qdf_rl_print_supressed_log()
-#define qdf_rl_print_supressed_inc()
+#define qdf_rl_print_suppressed_log()
+#define qdf_rl_print_suppressed_inc()
 #endif /* WLAN_MAX_LOGS_PER_SEC */
 
 #ifdef QDF_TRACE_PRINT_ENABLE
 static inline void print_to_console(char *str_buffer)
 {
 	if (qdf_in_interrupt() && qdf_detected_excessive_logging()) {
-		qdf_rl_print_supressed_inc();
+		qdf_rl_print_suppressed_inc();
 		return;
 	}
-	qdf_rl_print_supressed_log();
+	qdf_rl_print_suppressed_log();
 	pr_err("%s\n", str_buffer);
 }
 #else
@@ -3966,7 +3973,7 @@ static void set_default_trace_levels(struct category_info *cinfo)
 		[QDF_MODULE_ID_CFR] = QDF_TRACE_LEVEL_ERROR,
 		[QDF_MODULE_ID_DP_TX_CAPTURE] = QDF_TRACE_LEVEL_FATAL,
 		[QDF_MODULE_ID_INTEROP_ISSUES_AP] = QDF_TRACE_LEVEL_NONE,
-		[QDF_MODULE_ID_BLACKLIST_MGR] = QDF_TRACE_LEVEL_NONE,
+		[QDF_MODULE_ID_DENYLIST_MGR] = QDF_TRACE_LEVEL_NONE,
 		[QDF_MODULE_ID_QLD] = QDF_TRACE_LEVEL_ERROR,
 		[QDF_MODULE_ID_DYNAMIC_MODE_CHG] = QDF_TRACE_LEVEL_INFO,
 		[QDF_MODULE_ID_COEX] = QDF_TRACE_LEVEL_ERROR,
@@ -4002,9 +4009,27 @@ static void set_default_trace_levels(struct category_info *cinfo)
 		[QDF_MODULE_ID_MLOIE] = QDF_TRACE_LEVEL_INFO,
 		[QDF_MODULE_ID_MBSS] = QDF_TRACE_LEVEL_ERROR,
 		[QDF_MODULE_ID_MON] = QDF_TRACE_LEVEL_ERROR,
-		[QDF_MODULE_ID_MGMT_RX_REO] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_MGMT_RX_REO] = QDF_TRACE_LEVEL_WARN,
 		[QDF_MODULE_ID_TWT] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_WLAN_PRE_CAC] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_T2LM] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_DP_SAWF] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_SCS] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_DP_UMAC_RESET] = QDF_TRACE_LEVEL_ERROR,
 		[QDF_MODULE_ID_COAP] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_FTM_TIME_SYNC] = QDF_TRACE_LEVEL_NONE,
+		[QDF_MODULE_ID_AFC] = QDF_TRACE_LEVEL_NONE,
+		[QDF_MODULE_ID_WIFI_RADAR] = QDF_TRACE_LEVEL_NONE,
+		[QDF_MODULE_ID_TARGET] = QDF_TRACE_LEVEL_NONE,
+		[QDF_MODULE_ID_QMI] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_SOUNDING] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_SAWF] = QDF_TRACE_LEVEL_INFO,
+		[QDF_MODULE_ID_EPCS] = QDF_TRACE_LEVEL_INFO,
+		[QDF_MODULE_ID_LL_SAP] = QDF_TRACE_LEVEL_NONE,
+		[QDF_MODULE_ID_COHOSTED_BSS] = QDF_TRACE_LEVEL_INFO,
+		[QDF_MODULE_ID_TELEMETRY_AGENT] = QDF_TRACE_LEVEL_ERROR,
+		[QDF_MODULE_ID_RF_PATH_SWITCH] = QDF_TRACE_LEVEL_INFO,
+		[QDF_MODULE_ID_MGMT_RX_SRNG] = QDF_TRACE_LEVEL_INFO,
 		[QDF_MODULE_ID_ANY] = QDF_TRACE_LEVEL_INFO,
 	};
 
@@ -4097,7 +4122,8 @@ void qdf_initialize_module_param_from_ini(void)
 	QDF_STATUS status;
 	char *path = QDF_WIFI_MODULE_PARAMS_FILE;
 
-	status = qdf_ini_parse(path, NULL, qdf_module_param_handler, NULL);
+	status = qdf_ini_parse(path, NULL, qdf_module_param_handler, NULL,
+			       NULL);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		QDF_TRACE_ERROR(QDF_MODULE_ID_QDF,
 				"Failed to parse *.ini file @ %s; status:%d",
@@ -4182,10 +4208,9 @@ void qdf_log_dump_at_kernel_level(bool enable)
 
 qdf_export_symbol(qdf_log_dump_at_kernel_level);
 
-bool qdf_print_is_category_enabled(unsigned int idx, QDF_MODULE_ID category)
+QDF_TRACE_LEVEL qdf_print_get_category_verbose(unsigned int idx,
+					       QDF_MODULE_ID category)
 {
-	QDF_TRACE_LEVEL verbose_mask;
-
 	/* Check if index passed is valid */
 	if (idx < 0 || idx >= MAX_PRINT_CONFIG_SUPPORTED) {
 		pr_info("%s: Invalid index - %d\n", __func__, idx);
@@ -4204,14 +4229,23 @@ bool qdf_print_is_category_enabled(unsigned int idx, QDF_MODULE_ID category)
 		return false;
 	}
 
-	verbose_mask =
-		print_ctrl_obj[idx].cat_info[category].category_verbose_mask;
+	return print_ctrl_obj[idx].cat_info[category].category_verbose_mask;
+}
+
+qdf_export_symbol(qdf_print_get_category_verbose);
+
+bool qdf_print_is_category_enabled(unsigned int idx, QDF_MODULE_ID category)
+{
+	QDF_TRACE_LEVEL verbose_mask;
+
+	verbose_mask = qdf_print_get_category_verbose(idx, category);
 
 	if (verbose_mask == QDF_TRACE_LEVEL_NONE)
 		return false;
 	else
 		return true;
 }
+
 qdf_export_symbol(qdf_print_is_category_enabled);
 
 bool qdf_print_is_verbose_enabled(unsigned int idx, QDF_MODULE_ID category,
@@ -4426,9 +4460,134 @@ qdf_export_symbol(qdf_get_pidx);
 #ifdef CONFIG_SLUB_DEBUG
 void __qdf_bug(void)
 {
-	BUG();
+//	BUG();
 }
 qdf_export_symbol(__qdf_bug);
 #endif /* CONFIG_SLUB_DEBUG */
 #endif /* PANIC_ON_BUG */
 
+#ifdef WLAN_QCOM_VA_MINIDUMP
+static bool qdf_va_md_initialized;
+static qdf_list_t qdf_va_md_list;
+static qdf_spinlock_t qdf_va_md_list_lock;
+#define QDF_MINIDUMP_LIST_SIZE 128
+
+struct qdf_va_md_entry {
+	qdf_list_node_t node;
+	struct va_md_entry data;
+};
+
+static int qdf_va_md_notif_handler(struct notifier_block *this,
+				   unsigned long event, void *ptr)
+{
+	struct qdf_va_md_entry *entry;
+	struct qdf_va_md_entry *next;
+
+	qdf_spin_lock_irqsave(&qdf_va_md_list_lock);
+	qdf_list_for_each_del(&qdf_va_md_list, entry, next, node) {
+		qcom_va_md_add_region(&entry->data);
+	}
+
+	qdf_spin_unlock_irqrestore(&qdf_va_md_list_lock);
+	return NOTIFY_OK;
+}
+
+static struct notifier_block qdf_va_md_notif_blk = {
+	.notifier_call = qdf_va_md_notif_handler,
+	.priority = INT_MAX,
+};
+
+void __qdf_minidump_init(void)
+{
+	int ret;
+
+	if (qdf_va_md_initialized)
+		return;
+
+	qdf_spinlock_create(&qdf_va_md_list_lock);
+	qdf_list_create(&qdf_va_md_list, QDF_MINIDUMP_LIST_SIZE);
+	ret = qcom_va_md_register(qdf_trace_wlan_modname(),
+				  &qdf_va_md_notif_blk);
+	qdf_va_md_initialized = !ret;
+}
+
+qdf_export_symbol(__qdf_minidump_init);
+
+void __qdf_minidump_deinit(void)
+{
+	struct qdf_va_md_entry *entry;
+	struct qdf_va_md_entry *next;
+
+	if (!qdf_va_md_initialized)
+		return;
+
+	qdf_va_md_initialized = false;
+	qcom_va_md_unregister(qdf_trace_wlan_modname(),
+			      &qdf_va_md_notif_blk);
+	qdf_spin_lock_irqsave(&qdf_va_md_list_lock);
+	qdf_list_for_each_del(&qdf_va_md_list, entry, next, node) {
+		qdf_list_remove_node(&qdf_va_md_list, &entry->node);
+		qdf_mem_free(entry);
+	}
+
+	qdf_list_destroy(&qdf_va_md_list);
+	qdf_spin_unlock_irqrestore(&qdf_va_md_list_lock);
+	qdf_spinlock_destroy(&qdf_va_md_list_lock);
+}
+
+qdf_export_symbol(__qdf_minidump_deinit);
+
+void __qdf_minidump_log(void *start_addr, size_t size, const char *name)
+{
+	struct qdf_va_md_entry *entry;
+	QDF_STATUS status;
+
+	if (!qdf_va_md_initialized)
+		return;
+
+	entry = qdf_mem_malloc(sizeof(*entry));
+	if (!entry) {
+		qdf_err("malloc failed for %s: %pK, %zu",
+			name, start_addr, size);
+		return;
+	}
+
+	qdf_str_lcopy(entry->data.owner, name, sizeof(entry->data.owner));
+	entry->data.vaddr = (unsigned long)start_addr;
+	entry->data.size = size;
+
+	qdf_spin_lock_irqsave(&qdf_va_md_list_lock);
+	status = qdf_list_insert_front(&qdf_va_md_list, &entry->node);
+	qdf_spin_unlock_irqrestore(&qdf_va_md_list_lock);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		qdf_err("Failed to insert qdf va md entry, status %d", status);
+		qdf_mem_free(entry);
+	}
+}
+
+qdf_export_symbol(__qdf_minidump_log);
+
+void __qdf_minidump_remove(void *addr, size_t size, const char *name)
+{
+	struct qdf_va_md_entry *entry;
+	struct qdf_va_md_entry *next;
+
+	if (!qdf_va_md_initialized)
+		return;
+
+	qdf_spin_lock_irqsave(&qdf_va_md_list_lock);
+	qdf_list_for_each_del(&qdf_va_md_list, entry, next, node) {
+		if (entry->data.vaddr == (unsigned long)addr &&
+		    entry->data.size == size &&
+		    !qdf_str_cmp(entry->data.owner, name)) {
+			qdf_list_remove_node(&qdf_va_md_list, &entry->node);
+			qdf_mem_free(entry);
+			break;
+		}
+	}
+
+	qdf_spin_unlock_irqrestore(&qdf_va_md_list_lock);
+}
+
+qdf_export_symbol(__qdf_minidump_remove);
+#endif

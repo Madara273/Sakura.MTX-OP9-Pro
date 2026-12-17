@@ -5,55 +5,83 @@ define wlog
 $(if $(WLAN_BUILD_DEBUG),$(info $(1)))
 endef
 
+define target_is_dual_wlan
+$(strip \
+  $(if $(TARGET_SUPPORT_DUAL_WLAN), \
+     $(if $(findstring cnss2,$(1)),true,), \
+  ) \
+)
+endef
+
 LOCAL_MODULE_DDK_BUILD := false
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := false
 
-ifeq ($(TARGET_BOARD_PLATFORM), blair)
+ifeq ($(TARGET_BOARD_PLATFORM), sun)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+ifeq ($(TARGET_BOARD_PLATFORM), pineapple)
 LOCAL_MODULE_DDK_BUILD := true
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
 endif
 
-ifeq ($(TARGET_BOARD_PLATFORM), monaco)
-LOCAL_MODULE_DDK_BUILD := true
-LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
-#For old kernel versions, disable DDK bzl compilation
-ifeq ($(TARGET_KERNEL_VERSION),$(filter $(TARGET_KERNEL_VERSION),4.19 5.15))
-LOCAL_MODULE_DDK_BUILD := false
-LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := false
-endif
-endif
-
-ifeq ($(TARGET_BOARD_PLATFORM), pitti)
+ifeq ($(TARGET_BOARD_PLATFORM), niobe)
 LOCAL_MODULE_DDK_BUILD := true
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
 endif
 
-ifeq ($(TARGET_BOARD_PLATFORM), pitti_32go)
+ifeq ($(TARGET_BOARD_PLATFORM), volcano)
 LOCAL_MODULE_DDK_BUILD := true
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
 endif
 
-ifeq ($(TARGET_BOARD_PLATFORM), parrot)
-ifeq ($(TARGET_BOARD_SUFFIX),66)
-LOCAL_MODULE_DDK_BUILD := true
-LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
-endif
-endif
-
-ifeq ($(TARGET_BOARD_PLATFORM), bengal)
+ifeq ($(TARGET_BOARD_PLATFORM), hala)
 LOCAL_MODULE_DDK_BUILD := true
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
 endif
 
-ifeq ($(TARGET_BOARD_PLATFORM), malabar)
+ifeq ($(TARGET_BOARD_PLATFORM), anorak61)
 LOCAL_MODULE_DDK_BUILD := true
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
 endif
 
-ifeq ($(TARGET_BOARD_PLATFORM), lahaina)
+ifeq ($(TARGET_BOARD_PLATFORM), canoe)
 LOCAL_MODULE_DDK_BUILD := true
 LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
 endif
+
+ifeq ($(TARGET_BOARD_PLATFORM), neo61)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+
+ifeq ($(TARGET_BOARD_PLATFORM), seraph)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+
+# Auto Gen4 Target DDK support
+ifeq ($(TARGET_BOARD_PLATFORM), gen4)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+
+# Auto Gen5 Target DDK support
+ifeq ($(TARGET_BOARD_PLATFORM), gen5)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+
+ifeq ($(TARGET_BOARD_PLATFORM), hamoa)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+
+ifeq ($(TARGET_BOARD_PLATFORM), chora)
+LOCAL_MODULE_DDK_BUILD := true
+LOCAL_MODULE_DDK_ALLOW_UNSAFE_HEADERS := true
+endif
+$(info __DEBUG__ Building for TARGET_BOARD_PLATFORM = $(TARGET_BOARD_PLATFORM))
 
 LOCAL_PATH := $(call my-dir)
 $(call wlog,LOCAL_PATH=$(LOCAL_PATH))
@@ -201,7 +229,6 @@ ifeq ($(TARGET_USES_KERNEL_PLATFORM),true)
 else
     include $(DLKM_DIR)/AndroidKernelModule.mk
 endif
-
 endif
 else
 $(foreach chip, $(TARGET_WLAN_CHIP), \
@@ -210,6 +237,14 @@ include $(foreach chip, $(TARGET_WLAN_CHIP), $(LOCAL_PATH)/.$(chip)/Android.mk)
 endif
 
 else # Multi-ok check
+
+# When dual wlan enabled, secondary dev name would be $(chip)_cnss2.
+# Use LOCAL_CHIP_NAME instead of LOCAL_DEV_NAME for secondary one.
+LOCAL_CHIP_NAME := $(LOCAL_DEV_NAME)
+TARGET_SECONDARY_WLAN := $(call target_is_dual_wlan,$(LOCAL_DEV_NAME))
+ifeq ($(TARGET_SECONDARY_WLAN), true)
+LOCAL_CHIP_NAME := $(patsubst %_cnss2,%,$(strip $(LOCAL_DEV_NAME)))
+endif
 
 ifeq ($(WLAN_PROFILE),)
 WLAN_PROFILE := default
@@ -229,17 +264,23 @@ else
 LOCAL_SRC_DIR := .$(LOCAL_DEV_NAME)
 # Use default profile if WLAN_CFG_USE_DEFAULT defined.
 ifeq ($(WLAN_CFG_USE_DEFAULT),)
-WLAN_PROFILE := $(LOCAL_DEV_NAME)
+WLAN_PROFILE := $(LOCAL_CHIP_NAME)
 endif
-TARGET_FW_DIR := firmware/wlan/qca_cld/$(LOCAL_DEV_NAME)
-TARGET_CFG_PATH := /vendor/etc/wifi/$(LOCAL_DEV_NAME)
-TARGET_MAC_BIN_PATH := /mnt/vendor/persist/$(LOCAL_DEV_NAME)
+TARGET_FW_DIR := firmware/wlan/qca_cld/$(LOCAL_CHIP_NAME)
+TARGET_CFG_PATH := /vendor/etc/wifi/$(LOCAL_CHIP_NAME)
+TARGET_MAC_BIN_PATH := /mnt/vendor/persist/$(LOCAL_CHIP_NAME)
 
 ifneq ($(TARGET_MULTI_WLAN), true)
 LOCAL_MOD_NAME := wlan
 DYNAMIC_SINGLE_CHIP := $(LOCAL_DEV_NAME)
 else
 LOCAL_MOD_NAME := $(LOCAL_DEV_NAME)
+endif
+
+ifeq ($(TARGET_SECONDARY_WLAN), true)
+TARGET_SECONDARY_WLAN_NUMBER := 2
+LOCAL_MOD_NAME := $(LOCAL_CHIP_NAME)_$(TARGET_SECONDARY_WLAN_NUMBER)
+DYNAMIC_SINGLE_CHIP := $(LOCAL_CHIP_NAME)
 endif
 
 endif
@@ -270,16 +311,38 @@ KBUILD_OPTIONS += DEVNAME=$(LOCAL_DEV_NAME)
 KBUILD_OPTIONS += BOARD_PLATFORM=$(TARGET_BOARD_PLATFORM)
 KBUILD_OPTIONS += $(WLAN_SELECT)
 
+ifneq ($(TARGET_BOARD_PLATFORM), hala)
+ifneq ($(TARGET_BOARD_PLATFORM), anorak61)
+ifneq ($(TARGET_BOARD_PLATFORM), neo61)
+ifneq ($(TARGET_BOARD_PLATFORM), seraph)
+KBUILD_REQUIRED_KOS := ipam.ko
+endif
+endif
+endif
+endif
+
+
 ifneq ($(WLAN_CFG_OVERRIDE_$(LOCAL_DEV_NAME)),)
 KBUILD_OPTIONS += WLAN_CFG_OVERRIDE="$(WLAN_CFG_OVERRIDE_$(LOCAL_DEV_NAME))"
 endif
 
-# driver expects "/dev/<name>" for WIFI_DRIVER_STATE_CTRL_PARAM
+# driver expects "/dev/<name>" for wifi driver state ctrl parameter.
+# i.e. WIFI_DRIVER_STATE_CTRL_PARAM="/dev/wlan" is defined for single wlan.
+# WIFI_DRIVER_STATE_CTRL_PARAM_SECONDARY="/dev/wlan2" is defined for 2nd wlan.
+ifeq ($(TARGET_SECONDARY_WLAN), true)
+$(call wlog,STATE_CTRL_PARAM_SECONDARY=$(WIFI_DRIVER_STATE_CTRL_PARAM_SECONDARY))
+PARAM_SECONDARY := $(patsubst "%",%,$(WIFI_DRIVER_STATE_CTRL_PARAM_SECONDARY))
+$(call wlog,PARAM_SECONDARY=$(PARAM_SECONDARY))
+ifeq ($(dir $(PARAM_SECONDARY)),/dev/)
+KBUILD_OPTIONS += WLAN_CTRL_NAME=$(notdir $(PARAM_SECONDARY))
+endif
+else
 $(call wlog,WIFI_DRIVER_STATE_CTRL_PARAM=$(WIFI_DRIVER_STATE_CTRL_PARAM))
 PARAM := $(patsubst "%",%,$(WIFI_DRIVER_STATE_CTRL_PARAM))
 $(call wlog,PARAM=$(PARAM))
 ifeq ($(dir $(PARAM)),/dev/)
 KBUILD_OPTIONS += WLAN_CTRL_NAME=$(notdir $(PARAM))
+endif
 endif
 
 # Pass build options per chip to Kbuild. This will be injected from upper layer
@@ -308,7 +371,7 @@ KBUILD_OPTIONS += $(foreach wlan_platform_kbuild_option, \
 		   $(WLAN_PLATFORM_KBUILD_OPTIONS), \
 		   $(wlan_platform_kbuild_option))
 
-KBUILD_OPTIONS += KBUILD_EXTRA_SYMBOLS=$(shell pwd)/$(call intermediates-dir-for,DLKM,wlan-platform-module-symvers)/Module.symvers
+KBUILD_OPTIONS += KBUILD_EXTRA_SYMBOLS+=$(shell pwd)/$(call intermediates-dir-for,DLKM,wlan-platform-module-symvers)/Module.symvers
 endif
 
 include $(CLEAR_VARS)

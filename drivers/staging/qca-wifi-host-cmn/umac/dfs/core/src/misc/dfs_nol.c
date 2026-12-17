@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
  * Copyright (c) 2002-2010, Atheros Communications Inc.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -30,6 +30,7 @@
 #include "../dfs.h"
 #include "../dfs_channel.h"
 #include "../dfs_ioctl_private.h"
+#include "../dfs_zero_cac.h"
 #include "../dfs_internal.h"
 #include <qdf_time.h>
 #include <wlan_dfs_mlme_api.h>
@@ -53,7 +54,8 @@ bool dfs_get_update_nol_flag(struct wlan_dfs *dfs)
 }
 
 /**
- * dfs_nol_elem_free_work_cb -  Free NOL element
+ * dfs_nol_elem_free_work_cb() -  Free NOL element
+ * @context: work context (wlan_dfs)
  *
  * Free the NOL element memory
  */
@@ -70,8 +72,7 @@ static void dfs_nol_elem_free_work_cb(void *context)
 			TAILQ_REMOVE(&dfs->dfs_nol_free_list, nol_head,
 				     nolelem_list);
 			WLAN_DFSNOL_UNLOCK(dfs);
-
-			qdf_timer_free(&nol_head->nol_timer);
+			qdf_hrtimer_kill(&nol_head->nol_timer);
 			qdf_mem_free(nol_head);
 		} else {
 			WLAN_DFSNOL_UNLOCK(dfs);
@@ -88,6 +89,11 @@ void dfs_nol_attach(struct wlan_dfs *dfs)
 	TAILQ_INIT(&dfs->dfs_nol_free_list);
 	dfs->dfs_use_nol = 1;
 	WLAN_DFSNOL_LOCK_CREATE(dfs);
+
+	if (dfs->is_retain_nol_cfg_enabled)
+		dfs->dfs_mm_nolinfo = dfs_mlme_nol_alloc_nol(dfs->dfs_pdev_obj);
+	else
+		dfs->dfs_mm_nolinfo = NULL;
 }
 
 void dfs_nol_detach(struct wlan_dfs *dfs)
@@ -152,22 +158,29 @@ static void dfs_nol_delete(struct wlan_dfs *dfs,
 
 /**
  * dfs_remove_from_nol() - Remove the freq from NOL list.
+ * @arg: argument of the timer
  *
  * When NOL times out, this function removes the channel from NOL list.
  */
 #ifdef CONFIG_CHAN_FREQ_API
-static os_timer_func(dfs_remove_from_nol)
+
+static enum qdf_hrtimer_restart_status
+dfs_remove_from_nol(qdf_hrtimer_data_t *arg)
 {
-	struct dfs_nolelem *nol_arg;
 	struct wlan_dfs *dfs;
 	uint16_t delfreq;
+	qdf_freq_t nolfreq;
 	uint16_t delchwidth;
 	uint8_t chan;
+	struct dfs_nolelem *nol_arg;
 
-	OS_GET_TIMER_ARG(nol_arg, struct dfs_nolelem *);
-
+	nol_arg = container_of(arg, struct dfs_nolelem, nol_timer);
 	dfs = nol_arg->nol_dfs;
 	delfreq = nol_arg->nol_freq;
+	/* Since the content of delfreq might change remember it.
+	 * The NOL freq will be used by NOL puncture handler.
+	 */
+	nolfreq = delfreq;
 	delchwidth = nol_arg->nol_chwidth;
 
 	/* Delete the given NOL entry. */
@@ -188,6 +201,8 @@ static os_timer_func(dfs_remove_from_nol)
 
 	utils_dfs_save_nol(dfs->dfs_pdev_obj);
 
+	if (dfs->dfs_use_puncture)
+		dfs_handle_nol_puncture(dfs, nolfreq);
 	/*
 	 * Check if a channel is configured by the user to which we have to
 	 * switch after it's NOL expiry. If that is the case, change
@@ -199,21 +214,34 @@ static os_timer_func(dfs_remove_from_nol)
 	 * of, after VAP start.
 	 */
 	if (dfs_switch_to_postnol_chan_if_nol_expired(dfs))
-		return;
-
-	/* In case of interCAC feature, check if the user configured
-	 * desired channel is RCAC done or not.
-	 * (AP operating on an intermediate channel as desired channel
-	 * is still not CAC done). If the RCAC of the desired channel
-	 * was interrupted by radar, initiate RCAC on NOL expiry
-	 * of the channel.
-	 *
-	 * If rcac is not started by dfs_restart_rcac_on_nol_expiry() API,
-	 * initiate rcac start here.
+		return QDF_HRTIMER_NORESTART;
+	/*
+	 * If BW Expand is enabled, check if the user configured channel is
+	 * available. If it is available, STOP the AGILE SM and Restart the
+	 * AGILE SM. This will clear any old preCAC/RCAC chan information.
 	 */
-	if (!dfs_restart_rcac_on_nol_expiry(dfs))
+	if (dfs_bwexpand_find_usr_cnf_chan(dfs)) {
+		utils_dfs_agile_sm_deliver_evt(dfs->dfs_pdev_obj,
+					       DFS_AGILE_SM_EV_AGILE_STOP);
 		utils_dfs_agile_sm_deliver_evt(dfs->dfs_pdev_obj,
 					       DFS_AGILE_SM_EV_AGILE_START);
+	} else {
+		/*
+		 * In case of interCAC feature, check if the user configured
+		 * desired channel is RCAC done or not.
+		 * (AP operating on an intermediate channel as desired channel
+		 * is still not CAC done). If the RCAC of the desired channel
+		 * was interrupted by radar, initiate RCAC on NOL expiry
+		 * of the channel.
+		 *
+		 * If rcac is not started by dfs_restart_rcac_on_nol_expiry()
+		 * API initiate rcac start here.
+		 */
+		if (!dfs_restart_rcac_on_nol_expiry(dfs))
+			utils_dfs_agile_sm_deliver_evt(dfs->dfs_pdev_obj,
+						       DFS_AGILE_SM_EV_AGILE_START);
+	}
+	return QDF_HRTIMER_NORESTART;
 }
 #endif
 
@@ -305,6 +333,25 @@ void dfs_get_nol(struct wlan_dfs *dfs,
 	}
 }
 
+void dfs_get_radar_status(struct wlan_dfs *dfs,
+			  uint8_t *nchan)
+{
+	struct dfs_nolelem *nol;
+
+	*nchan = 0;
+
+	if (!dfs) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "dfs is NULL");
+		return;
+	}
+
+	nol = dfs->dfs_nol;
+	while (nol) {
+		++(*nchan);
+		nol = nol->nol_next;
+	}
+}
+
 #ifdef CONFIG_CHAN_FREQ_API
 void dfs_set_nol(struct wlan_dfs *dfs,
 		 struct dfsreq_nolelem *dfs_nol,
@@ -333,6 +380,11 @@ void dfs_set_nol(struct wlan_dfs *dfs,
 
 			DFS_NOL_ADD_CHAN_LOCKED(dfs, chan.dfs_ch_freq,
 						(nol_time_lft_ms / TIME_IN_MS));
+
+			utils_dfs_deliver_event(dfs->dfs_pdev_obj,
+						chan.dfs_ch_freq,
+						WLAN_EV_NOL_STARTED);
+
 			utils_dfs_reg_update_nol_chan_for_freq(
 						dfs->dfs_pdev_obj,
 						&chan.dfs_ch_freq,
@@ -371,10 +423,11 @@ void dfs_nol_addchan(struct wlan_dfs *dfs,
 			dfs_debug(dfs, WLAN_DEBUG_DFS_NOL,
 				"Update OS Ticks for NOL %d MHz / %d MHz",
 				 nol->nol_freq, nol->nol_chwidth);
-
-			qdf_timer_sync_cancel(&nol->nol_timer);
-			qdf_timer_start(&nol->nol_timer,
-					dfs_nol_timeout * TIME_IN_MS);
+			qdf_hrtimer_cancel(&nol->nol_timer);
+			qdf_hrtimer_start(&nol->nol_timer,
+					  qdf_time_ms_to_ktime(
+						nol->nol_timeout_ms),
+					  QDF_HRTIMER_MODE_REL);
 			return;
 		}
 		prev = nol;
@@ -400,11 +453,12 @@ void dfs_nol_addchan(struct wlan_dfs *dfs,
 		dfs->dfs_nol = elem;
 	}
 
-	qdf_timer_init(NULL,
-		       &elem->nol_timer, dfs_remove_from_nol,
-		       elem, QDF_TIMER_TYPE_WAKE_APPS);
-
-	qdf_timer_start(&elem->nol_timer, dfs_nol_timeout * TIME_IN_MS);
+	qdf_hrtimer_init(&elem->nol_timer, dfs_remove_from_nol,
+			 QDF_CLOCK_MONOTONIC, QDF_HRTIMER_MODE_REL,
+			 QDF_CONTEXT_TASKLET);
+	qdf_hrtimer_start(&elem->nol_timer,
+			  qdf_time_ms_to_ktime(dfs_nol_timeout * TIME_IN_MS),
+			  QDF_HRTIMER_MODE_REL);
 
 	/* Update the NOL counter. */
 	dfs->dfs_nol_count++;
@@ -526,8 +580,7 @@ void dfs_nol_timer_cleanup(struct wlan_dfs *dfs)
 					&nol_freq,
 					1,
 					DFS_NOL_RESET);
-
-			qdf_timer_free(&nol->nol_timer);
+			qdf_hrtimer_kill(&nol->nol_timer);
 			qdf_mem_free(nol);
 		} else {
 			WLAN_DFSNOL_UNLOCK(dfs);
@@ -557,6 +610,11 @@ void dfs_getnol(struct wlan_dfs *dfs, void *dfs_nolinfo)
 	struct dfsreq_nolinfo *nolinfo = (struct dfsreq_nolinfo *)dfs_nolinfo;
 
 	DFS_GET_NOL_LOCKED(dfs, nolinfo->dfs_nol, &(nolinfo->dfs_ch_nchans));
+}
+
+void dfs_getnol_status(struct wlan_dfs *dfs, uint8_t *nchans)
+{
+	DFS_GET_NOL_LOCKED_STATUS(dfs, nchans);
 }
 
 #if !defined(MOBILE_DFS_SUPPORT)
@@ -642,7 +700,9 @@ void dfs_remove_spoof_channel_from_nol(struct wlan_dfs *dfs)
 		nol = dfs->dfs_nol;
 		while (nol) {
 			if (nol->nol_freq == freq_list[i]) {
-				OS_SET_TIMER(&nol->nol_timer, 0);
+				qdf_hrtimer_start(&nol->nol_timer,
+						  qdf_time_ms_to_ktime(0),
+						  QDF_HRTIMER_MODE_REL);
 				break;
 			}
 			nol = nol->nol_next;

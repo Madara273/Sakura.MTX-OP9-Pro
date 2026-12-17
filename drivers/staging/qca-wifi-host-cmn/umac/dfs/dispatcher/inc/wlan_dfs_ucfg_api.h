@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -34,19 +35,34 @@
  * struct dfs_to_mlme - These are MLME function pointer used by DFS component.
  * @pdev_component_obj_attach:         Attach DFS object to PDEV.
  * @pdev_component_obj_detach:         Detach DFS object from PDEV.
- * @pdev_get_comp_private_obj:         Get DFS object from PDEV.
  * @dfs_start_rcsa:                    Send RCSA to RootAP.
+ * @mlme_mark_dfs:                     Mark DFS channel frequency as radar.
+ * @mlme_start_csa_for_freq:
  * @mlme_proc_cac:                     Process the CAC completion event.
  * @mlme_deliver_event_up_after_cac:   Send a CAC timeout, VAP up event to user
  *                                     space
+ * @mlme_get_extchan_for_freq:         Get the extension channel.
  * @mlme_set_no_chans_available:       Sets no_chans_available flag.
  * @mlme_ieee2mhz:                     Gets Channel freq from ieee number.
+ * @mlme_find_dot11_chan_for_freq:     Find a channel pointer.
+ * @mlme_get_dfs_channels_for_freq:    Get DFS channels from current channel
+ *                                     list.
  * @mlme_dfs_ch_flags_ext:             Gets channel extension flag.
  * @mlme_channel_change_by_precac:     Channel change triggered by PreCAC.
+ * @mlme_precac_chan_change_csa_for_freq:Channel change triggered by PrCAC using
+ *                                     Channel Switch Announcement.
+ * @mlme_postnol_chan_switch:          Channel change post NOL using Channel
+ *                                     Switch Announcement.
+ * @mlme_unpunc_chan_switch:           After DFS unpuncture occurs send VDEV
+ *                                     restart.
+ * @mlme_check_punc_sm_sanity:         MLME cb to check if puncturing SM can
+ *                                     be initialized.
  * @mlme_nol_timeout_notification:     NOL timeout notification.
  * @mlme_clist_update:                 Updates the channel list.
  * @mlme_is_opmode_sta:                Check if pdev opmode is STA.
- * @mlme_rebuild_chan_list_with_non_dfs_channel: Rebuild channels with non-dfs
+ * @mlme_get_cac_timeout_for_freq:     Get CAC timeout for a given channel
+ *                                     frequency.
+ * @mlme_rebuild_chan_list_with_non_dfs_channels: Rebuild channels with non-dfs
  *                                     channels.
  * @mlme_restart_vaps_with_non_dfs_chan: Restart vaps with non-dfs channel.
  * @mlme_check_allowed_prim_chanlist:  Check whether the given channel is
@@ -55,21 +71,19 @@
  * @mlme_update_scan_channel_list:     Update the scan channel list sent to FW.
  * @mlme_bringdown_vaps:               Bringdown vaps if no chans is present.
  * @mlme_dfs_deliver_event:            Deliver DFS events to user space
- * @mlme_precac_chan_change_csa_for_freq:Channel change triggered by PrCAC using
- *                                     Channel Switch Announcement.
- * @mlme_postnol_chan_switch:          Channel change post NOL using Channel
- *                                     Switch Announcement.
- * @mlme_mark_dfs:                     Mark DFS channel frequency as radar.
- * @mlme_get_extchan_for_freq:         Get the extension channel.
- * @mlme_find_dot11_chan_for_freq:     Find a channel pointer.
- * @mlme_get_dfs_channels_for_freq:    Get DFS channels from current channel
- *                                     list.
- * @mlme_get_cac_timeout_for_freq:     Get CAC timeout for a given channel
- *                                     frequency.
+ * @mlme_dfs_alloc_nol:                Allocate a persistent memory for DFS NOL.
+ * @mlme_dfs_get_cc:                   Get current country code.
+ * @mlme_is_inter_band_chan_switch_allowed: Check if switch between 5 GHz and
+ *                                     6 GHz is allowed.
  * @mlme_acquire_radar_mode_switch_lock: Acquire lock for radar processing over
  *                                     mode switch.
  * @mlme_release_radar_mode_switch_lock: Release lock taken for radar processing
  *                                     over mode switch.
+ * @mlme_proc_spoof_success:           Called when FW send spoof success event.
+ * @mlme_set_tx_flag:                  Called when Radar is detected to
+ *                                     indicate stop data traffic.
+ * @mlme_is_pdev_valid_for_curhwmode:  Validates if the given input pdev is
+ *                                     valid for the current HW mode.
  */
 struct dfs_to_mlme {
 	QDF_STATUS (*pdev_component_obj_attach)(struct wlan_objmgr_pdev *pdev,
@@ -85,7 +99,8 @@ struct dfs_to_mlme {
 			uint8_t ieee,
 			uint16_t freq,
 			uint16_t vhtop_ch_freq_seg2,
-			uint64_t flags);
+			uint64_t flags,
+			uint16_t dfs_radar_bitmap);
 #ifdef CONFIG_CHAN_FREQ_API
 	QDF_STATUS (*mlme_start_csa_for_freq)(struct wlan_objmgr_pdev *pdev,
 					      uint8_t ieee_chan, uint16_t freq,
@@ -152,12 +167,18 @@ struct dfs_to_mlme {
 						    enum wlan_phymode des_mode);
 #endif
 #endif
-#ifdef QCA_SUPPORT_DFS_CHAN_POSTNOL
+#if defined(QCA_SUPPORT_DFS_CHAN_POSTNOL) || defined(QCA_DFS_BW_EXPAND)
 	QDF_STATUS
 	(*mlme_postnol_chan_switch)(struct wlan_objmgr_pdev *pdev,
 				    qdf_freq_t des_chan_freq,
 				    qdf_freq_t des_cfreq2,
 				    enum wlan_phymode des_mode);
+#endif
+#if defined(QCA_DFS_BW_PUNCTURE) && !defined(CONFIG_REG_CLIENT)
+	QDF_STATUS
+	    (*mlme_unpunc_chan_switch)(struct wlan_objmgr_pdev *pdev,
+				       uint16_t new_punc_pattern);
+	bool (*mlme_check_punc_sm_sanity)(struct wlan_objmgr_pdev *pdev);
 #endif
 	QDF_STATUS (*mlme_nol_timeout_notification)(
 			struct wlan_objmgr_pdev *pdev);
@@ -173,8 +194,10 @@ struct dfs_to_mlme {
 					     uint64_t dfs_ch_flags,
 					     int *cac_timeout);
 #endif
+#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
 	QDF_STATUS (*mlme_rebuild_chan_list_with_non_dfs_channels)
 			(struct wlan_objmgr_pdev *pdev);
+#endif
 	QDF_STATUS (*mlme_restart_vaps_with_non_dfs_chan)
 			(struct wlan_objmgr_pdev *pdev, int no_chans_avail);
 	bool (*mlme_check_allowed_prim_chanlist)
@@ -187,14 +210,25 @@ struct dfs_to_mlme {
 			(struct wlan_objmgr_pdev *pdev,
 			 uint16_t freq,
 			 enum WLAN_DFS_EVENTS event);
+	void (*mlme_dfs_alloc_nol)
+			(struct wlan_objmgr_pdev *pdev,
+			 struct dfsreq_nolinfo **dfs_mm_nolinfo);
+	void (*mlme_dfs_get_cc)
+			(struct wlan_objmgr_pdev *pdev,
+			 uint16_t *cc);
 	bool (*mlme_is_inter_band_chan_switch_allowed)
 			(struct wlan_objmgr_pdev *pdev);
 	void (*mlme_acquire_radar_mode_switch_lock)
 			(struct wlan_objmgr_pdev *pdev);
 	void (*mlme_release_radar_mode_switch_lock)
 			(struct wlan_objmgr_pdev *pdev);
+#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
 	QDF_STATUS (*mlme_proc_spoof_success)
 			(struct wlan_objmgr_pdev *pdev);
+#endif
+	QDF_STATUS (*mlme_set_tx_flag)(struct wlan_objmgr_pdev *pdev,
+				       bool is_tx_allowed);
+	bool (*mlme_is_pdev_valid_for_curhwmode)(struct wlan_objmgr_pdev *pdev);
 };
 
 extern struct dfs_to_mlme global_dfs_to_mlme;
@@ -202,6 +236,7 @@ extern struct dfs_to_mlme global_dfs_to_mlme;
 /**
  * wlan_dfs_pdev_obj_create_notification() - DFS pdev object create handler.
  * @pdev: Pointer to DFS pdev object.
+ * @arg: component argument
  */
 QDF_STATUS wlan_dfs_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev,
 		void *arg);
@@ -209,6 +244,7 @@ QDF_STATUS wlan_dfs_pdev_obj_create_notification(struct wlan_objmgr_pdev *pdev,
 /**
  * wlan_dfs_pdev_obj_destroy_notification() - DFS pdev object delete handler.
  * @pdev: Pointer to DFS pdev object.
+ * @arg: component argument
  */
 QDF_STATUS wlan_dfs_pdev_obj_destroy_notification(struct wlan_objmgr_pdev *pdev,
 		void *arg);
@@ -235,9 +271,21 @@ QDF_STATUS ucfg_dfs_is_ap_cac_timer_running(struct wlan_objmgr_pdev *pdev,
 QDF_STATUS ucfg_dfs_getnol(struct wlan_objmgr_pdev *pdev, void *dfs_nolinfo);
 
 /**
+ * ucfg_dfs_getnol_status() - Wrapper function for dfs_get_radar_status()
+ * @pdev: Pointer to DFS pdev object.
+ * @nchans: Pointer to get the number of radar channels.
+ *
+ * Wrapper function for dfs_getnol_status().
+ * This function called from outside of dfs component.
+ */
+QDF_STATUS ucfg_dfs_getnol_status(struct wlan_objmgr_pdev *pdev,
+				  uint8_t *nchans);
+
+/**
  * ucfg_dfs_override_cac_timeout() -  Override the default CAC timeout.
  * @pdev: Pointer to DFS pdev object.
  * @cac_timeout: CAC timeout value.
+ * @status: pointer to save status
  *
  * Wrapper function for dfs_override_cac_timeout().
  * This function called from outside of dfs component.
@@ -249,6 +297,7 @@ QDF_STATUS ucfg_dfs_override_cac_timeout(struct wlan_objmgr_pdev *pdev,
  * ucfg_dfs_get_override_cac_timeout() -  Get override CAC timeout value.
  * @pdev: Pointer to DFS pdev object.
  * @cac_timeout: Pointer to save the CAC timeout value.
+ * @status: pointer to save status
  *
  * Wrapper function for dfs_get_override_cac_timeout().
  * This function called from outside of dfs component.
@@ -281,25 +330,13 @@ QDF_STATUS ucfg_dfs_override_precac_timeout(struct wlan_objmgr_pdev *pdev,
 /**
  * ucfg_dfs_set_precac_enable() - Set precac enable flag.
  * @pdev: Pointer to DFS pdev object.
- * @value: input value for dfs_legacy_precac_ucfg flag.
+ * @precac_en: input value for dfs_legacy_precac_ucfg flag.
  *
  * Wrapper function for dfs_set_precac_enable().
  * This function called from outside of dfs component.
  */
 QDF_STATUS ucfg_dfs_set_precac_enable(struct wlan_objmgr_pdev *pdev,
-				      uint32_t value);
-
-/**
- * ucfg_dfs_get_legacy_precac_enable() - Get the legacy precac enable flag.
- * @pdev: Pointer to DFS pdev object.
- * @buff: Pointer to save precac_enable value.
- *
- * Wrapper function for dfs_is_legacy_precac_enabled() and returns the
- * legacy precac enable flag for partial offload chipsets.
- * This function called from outside of dfs component.
- */
-QDF_STATUS ucfg_dfs_get_legacy_precac_enable(struct wlan_objmgr_pdev *pdev,
-					     bool *buff);
+				      bool precac_en);
 
 /**
  * ucfg_dfs_get_agile_precac_enable() - Get agile precac enable flag.
@@ -351,7 +388,7 @@ QDF_STATUS ucfg_dfs_get_precac_intermediate_chan(struct wlan_objmgr_pdev *pdev,
  * ucfg_dfs_get_precac_chan_state_for_freq() - Get precac status for the
  * given channel.
  * @pdev: Pointer to DFS pdev object.
- * @precac_chan: Channel frequency for which precac state needs to be
+ * @precac_freq: Channel frequency for which precac state needs to be
  *               determined.
  *
  * Wrapper function for dfs_get_precac_chan_state_for_freq().
@@ -509,7 +546,7 @@ QDF_STATUS ucfg_dfs_reinit_timers(struct wlan_objmgr_pdev *pdev);
 
 /**
  * ucfg_dfs_reset_agile_config() - Reset ADFS config.
- * @pdev: Pointer to wlan_objmgr_pdev structure.
+ * @psoc: Pointer to wlan_objmgr_psoc structure.
  *
  * Wrapper function to reset Agile DFS config such as the variables which hold
  * information about the state of the preCAC timer, active precac

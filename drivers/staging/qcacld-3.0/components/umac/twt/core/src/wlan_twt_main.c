@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -22,11 +22,16 @@
 #include <wlan_utility.h>
 #include <wlan_mlme_api.h>
 #include <wlan_mlme_main.h>
-#include "wlan_twt_priv.h"
-#include "wlan_twt_common.h"
+#include "twt/core/src/wlan_twt_priv.h"
+#include "twt/core/src/wlan_twt_common.h"
 #include <wlan_twt_tgt_if_ext_tx_api.h>
 #include <wlan_serialization_api.h>
 #include "wlan_twt_main.h"
+#include "cfg_twt.h"
+#include "wlan_twt_cfg_ext_api.h"
+
+#define TWT_COMMAND_PENDING_FLAG_SET	1
+#define TWT_COMMAND_PENDING_FLAG_RESET	0
 
 /**
  * wlan_twt_add_session()  - Add TWT session entry in the TWT context
@@ -786,12 +791,10 @@ wlan_twt_sap_init_context(struct wlan_objmgr_psoc *psoc,
 			  struct qdf_mac_addr *peer_mac,
 			  uint8_t dialog_id)
 {
-	if (qdf_is_macaddr_broadcast(peer_mac)) {
-		return wlan_twt_init_all_peers_context(psoc, vdev_id,
-						       dialog_id);
-	} else {
+	if (!qdf_is_macaddr_broadcast(peer_mac))
 		return wlan_twt_init_context(psoc, peer_mac, dialog_id);
-	}
+
+	return wlan_twt_init_all_peers_context(psoc, vdev_id, dialog_id);
 }
 
 /**
@@ -931,7 +934,7 @@ bool wlan_twt_is_max_sessions_reached(struct wlan_objmgr_psoc *psoc,
 				peer_priv->session_info[i].dialog_id;
 
 		if (existing_session_dialog_id != TWT_ALL_SESSIONS_DIALOG_ID &&
-			existing_session_dialog_id != dialog_id)
+		    existing_session_dialog_id != dialog_id)
 			num_twt_sessions++;
 	}
 
@@ -996,6 +999,7 @@ bool wlan_twt_is_setup_in_progress(struct wlan_objmgr_psoc *psoc,
  * @psoc: Pointer to global psoc object
  * @peer_mac: Global peer mac address
  * @dialog_id: Dialog ID
+ * @context: TWT context
  *
  * Return: QDF_STATUS
  */
@@ -1052,6 +1056,7 @@ wlan_twt_set_ack_context(struct wlan_objmgr_psoc *psoc,
  * @psoc: Pointer to global psoc object
  * @peer_mac: Global peer mac address
  * @dialog_id: Dialog ID
+ * @context: TWT context
  *
  * Return: QDF_STATUS
  */
@@ -1169,10 +1174,22 @@ QDF_STATUS wlan_twt_setup_req(struct wlan_objmgr_psoc *psoc,
 			      void *context)
 {
 	QDF_STATUS status;
+	struct wlan_objmgr_vdev *vdev;
 	bool cmd_in_progress, notify_in_progress;
 	enum wlan_twt_commands active_cmd = WLAN_TWT_NONE;
+	enum QDF_OPMODE mode;
 
-	if (wlan_twt_is_max_sessions_reached(psoc, &req->peer_macaddr,
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, req->vdev_id,
+						    WLAN_TWT_ID);
+	if (!vdev) {
+		twt_err("vdev:%d is NULL", req->vdev_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+	mode = wlan_vdev_mlme_get_opmode(vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_TWT_ID);
+
+	if (mode != QDF_P2P_GO_MODE && mode != QDF_SAP_MODE &&
+	    wlan_twt_is_max_sessions_reached(psoc, &req->peer_macaddr,
 					     req->dialog_id)) {
 		twt_err("TWT add failed(dialog_id:%d), another TWT already exists (max reached)",
 			req->dialog_id);
@@ -1186,6 +1203,15 @@ QDF_STATUS wlan_twt_setup_req(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_ALREADY;
 	}
 
+	/*
+	 * Avoid checking user PS config for P2P Go mode as
+	 * only Broadcast TWT is supported on P2P GO role.
+	 */
+	if (mode == QDF_P2P_GO_MODE || mode == QDF_SAP_MODE) {
+		twt_err("Goto Add session for p2pGo");
+		goto add_session;
+	}
+
 	if (!mlme_get_user_ps(psoc, req->vdev_id)) {
 		twt_warn("Power save mode disable");
 		return QDF_STATUS_E_AGAIN;
@@ -1197,6 +1223,7 @@ QDF_STATUS wlan_twt_setup_req(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_BUSY;
 	}
 
+add_session:
 	cmd_in_progress = wlan_twt_is_command_in_progress(
 					psoc, &req->peer_macaddr, req->dialog_id,
 					WLAN_TWT_ANY, &active_cmd);
@@ -1424,11 +1451,26 @@ QDF_STATUS wlan_twt_ac_pdev_param_send(struct wlan_objmgr_psoc *psoc,
 	return status;
 }
 
+QDF_STATUS
+wlan_twt_send_unavailability_mode(struct wlan_objmgr_psoc *psoc,
+				  struct wlan_objmgr_vdev *vdev,
+				  bool unavailability_mode)
+{
+	QDF_STATUS status;
+
+	status = tgt_twt_send_unavailability_mode(psoc, vdev,
+						  unavailability_mode);
+	if (QDF_IS_STATUS_ERROR(status))
+		twt_err("vdev:%d failed to send unavailability mode",
+			wlan_vdev_get_id(vdev));
+
+	return status;
+}
+
 /**
  * wlan_twt_sap_teardown_req() - sap TWT teardown request
  * @psoc: Pointer to psoc object
  * @req: TWT del dialog parameters
- * @context: TWT context
  *
  * Return: QDF Status
  */
@@ -1616,7 +1658,7 @@ wlan_twt_set_setup_done(struct wlan_objmgr_psoc *psoc,
 /**
  * wlan_twt_set_session_state() - Set the TWT session state for the given dialog
  * id in TWT context
- * @peer: Pointer to peer object
+ * @psoc: Pointer to psoc object
  * @peer_mac: Pointer to peer mac address
  * @dialog_id: Dialog id
  * @state: TWT session state
@@ -1729,7 +1771,7 @@ wlan_twt_process_renego_failure(struct wlan_objmgr_psoc *psoc,
  * wlan_twt_process_add_initial_nego() - Process initial TWT setup or
  * re-negotiation successful setup
  * @psoc: psoc
- * @add_dialog_event: pointer to event buf containing twt response parameters
+ * @event: pointer to event buf containing twt response parameters
  *
  * Return: None
  */
@@ -1758,6 +1800,180 @@ wlan_twt_process_add_initial_nego(struct wlan_objmgr_psoc *psoc,
 	wlan_twt_set_session_state(psoc, &event->params.peer_macaddr,
 				   event->params.dialog_id,
 				   WLAN_TWT_SETUP_STATE_ACTIVE);
+}
+
+/*
+ * wlan_twt_clear_wake_dur_and_interval() - Clear cached TWT wake duration and
+ * wake interval of peer.
+ * @psoc: Pointer to psoc object
+ * @vdev_id: Vdev Id
+ * @peer_mac: Peer mac address
+ * @dialog_id: Dialog Id
+ *
+ * Return: QDF_STATUS
+ */
+static void
+wlan_twt_clear_wake_dur_and_interval(struct wlan_objmgr_psoc *psoc,
+				     uint8_t vdev_id,
+				     struct qdf_mac_addr *peer_mac,
+				     uint8_t dialog_id)
+{
+	struct twt_peer_priv_obj *peer_priv;
+	struct wlan_objmgr_peer *peer;
+	uint8_t i;
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc, peer_mac->bytes,
+					   WLAN_TWT_ID);
+	if (!peer) {
+		twt_err("Peer object not found "QDF_MAC_ADDR_FMT,
+			QDF_MAC_ADDR_REF(peer_mac->bytes));
+		return;
+	}
+	peer_priv = wlan_objmgr_peer_get_comp_private_obj(peer,
+							  WLAN_UMAC_COMP_TWT);
+	if (!peer_priv) {
+		wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+		twt_err(" peer twt component object is NULL");
+		return;
+	}
+
+	qdf_mutex_acquire(&peer_priv->twt_peer_lock);
+
+	for (i = 0; i < peer_priv->num_twt_sessions; i++) {
+		if (peer_priv->session_info[i].dialog_id == dialog_id) {
+			peer_priv->session_info[i].dialog_id = TWT_ALL_SESSIONS_DIALOG_ID;
+			peer_priv->session_info[i].wake_dur = 0;
+			peer_priv->session_info[i].wake_interval = 0;
+			twt_debug("vdev:%d peer:" QDF_MAC_ADDR_FMT
+				  " dialog_id:%d wake_dur:%d wake_interval:%d",
+				  vdev_id, QDF_MAC_ADDR_REF(peer_mac->bytes),
+				  peer_priv->session_info[i].dialog_id,
+				  peer_priv->session_info[i].wake_dur,
+				  peer_priv->session_info[i].wake_interval);
+			break;
+		}
+	}
+
+	qdf_mutex_release(&peer_priv->twt_peer_lock);
+	wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+}
+
+QDF_STATUS
+wlan_twt_cfg_get_wake_dur_and_interval(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id,
+				       struct qdf_mac_addr *peer_mac,
+				       uint32_t *dialog_id,
+				       uint32_t *wake_dur,
+				       uint32_t *wake_interval)
+{
+	struct twt_peer_priv_obj *peer_priv;
+	struct wlan_objmgr_peer *peer;
+	uint8_t i;
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc, peer_mac->bytes,
+					   WLAN_TWT_ID);
+
+	if (!peer) {
+		twt_err("Peer object not found "QDF_MAC_ADDR_FMT,
+			QDF_MAC_ADDR_REF(peer_mac->bytes));
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	peer_priv = wlan_objmgr_peer_get_comp_private_obj(peer,
+							  WLAN_UMAC_COMP_TWT);
+	if (!peer_priv) {
+		wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+		twt_err(" peer twt component object is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_mutex_acquire(&peer_priv->twt_peer_lock);
+
+	for (i = 0; i < peer_priv->num_twt_sessions; i++) {
+		if (peer_priv->session_info[i].dialog_id == *dialog_id) {
+			*wake_dur = peer_priv->session_info[i].wake_dur;
+			*wake_interval =
+				peer_priv->session_info[i].wake_interval;
+			break;
+		}
+	}
+
+	twt_debug("vdev:%d peer:" QDF_MAC_ADDR_FMT " dialog_id:%u wake_dur:%u wake_interval:%u",
+		  vdev_id, QDF_MAC_ADDR_REF(peer_mac->bytes),
+		  *dialog_id, *wake_dur, *wake_interval);
+
+	qdf_mutex_release(&peer_priv->twt_peer_lock);
+	wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/*
+ * wlan_twt_set_wake_dur_and_interval() - Set TWT wake duration and wake
+ * interval of peer.
+ * @psoc: Pointer to psoc object
+ * @vdev_id: Vdev Id
+ * @peer_mac: Peer mac address
+ * @dialog_id: Dialog Id
+ * @wake_dur: TWT wake duration
+ * @wake_interval: TWT wake interval
+ *
+ * Return: QDF_STATUS
+ */
+static void
+wlan_twt_set_wake_dur_and_interval(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id,
+				   struct qdf_mac_addr *peer_mac,
+				   uint8_t dialog_id,
+				   uint32_t wake_dur,
+				   uint32_t wake_interval)
+{
+	struct twt_peer_priv_obj *peer_priv;
+	struct wlan_objmgr_peer *peer;
+	uint8_t i;
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc, peer_mac->bytes,
+					   WLAN_TWT_ID);
+	if (!peer) {
+		twt_err("Peer object not found "QDF_MAC_ADDR_FMT,
+			QDF_MAC_ADDR_REF(peer_mac->bytes));
+		return;
+	}
+
+	peer_priv = wlan_objmgr_peer_get_comp_private_obj(peer,
+							  WLAN_UMAC_COMP_TWT);
+	if (!peer_priv) {
+		wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+		twt_err(" peer twt component object is NULL");
+		return;
+	}
+
+	qdf_mutex_acquire(&peer_priv->twt_peer_lock);
+
+	for (i = 0; i < peer_priv->num_twt_sessions; i++) {
+		if (peer_priv->session_info[i].dialog_id == dialog_id) {
+			peer_priv->session_info[i].wake_dur = wake_dur;
+			peer_priv->session_info[i].wake_interval = wake_interval;
+				break;
+		} else {
+			if (peer_priv->session_info[i].dialog_id == TWT_ALL_SESSIONS_DIALOG_ID) {
+				peer_priv->session_info[i].dialog_id = dialog_id;
+				peer_priv->session_info[i].wake_dur = wake_dur;
+				peer_priv->session_info[i].wake_interval = wake_interval;
+				break;
+			}
+		}
+
+		twt_debug("vdev:%d peer:" QDF_MAC_ADDR_FMT " dialog_id:%d wake_dur:%d wake_interval:%d",
+			  vdev_id,
+			  QDF_MAC_ADDR_REF(peer_mac->bytes),
+			  peer_priv->session_info[i].dialog_id,
+			  peer_priv->session_info[i].wake_dur,
+			  peer_priv->session_info[i].wake_interval);
+	}
+
+	qdf_mutex_release(&peer_priv->twt_peer_lock);
+	wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
 }
 
 QDF_STATUS
@@ -1790,10 +2006,18 @@ wlan_twt_setup_complete_event_handler(struct wlan_objmgr_psoc *psoc,
 
 	switch (opmode) {
 	case QDF_SAP_MODE:
+	case QDF_P2P_GO_MODE:
+		wlan_twt_set_wake_dur_and_interval(
+					psoc, vdev_id,
+					&event->params.peer_macaddr,
+					event->params.dialog_id,
+					event->additional_params.wake_dur_us,
+					event->additional_params.wake_intvl_us);
 		qdf_status = mlme_twt_osif_setup_complete_ind(psoc, event,
 							      false);
 		break;
 	case QDF_STA_MODE:
+	case QDF_P2P_CLIENT_MODE:
 		is_evt_allowed = wlan_twt_is_command_in_progress(
 						psoc,
 						&event->params.peer_macaddr,
@@ -1866,7 +2090,8 @@ wlan_twt_handle_sta_del_dialog_event(struct wlan_objmgr_psoc *psoc,
 	    event->dialog_id != TWT_ALL_SESSIONS_DIALOG_ID &&
 	    event->status != HOST_TWT_DEL_STATUS_ROAMING &&
 	    event->status != HOST_TWT_DEL_STATUS_PEER_INIT_TEARDOWN &&
-	    event->status != HOST_TWT_DEL_STATUS_CONCURRENCY) {
+	    event->status != HOST_TWT_DEL_STATUS_CONCURRENCY &&
+	    event->status != HOST_TWT_DEL_STATUS_MULTIPLE_LINKS_ACTIVE_TERMINATE) {
 		twt_err("Drop TWT Del dialog event for dialog_id:%d status:%d active_cmd:%d",
 			event->dialog_id, event->status, active_cmd);
 
@@ -1881,7 +2106,8 @@ wlan_twt_handle_sta_del_dialog_event(struct wlan_objmgr_psoc *psoc,
 	mlme_twt_osif_teardown_complete_ind(psoc, event);
 
 	if (event->status == HOST_TWT_DEL_STATUS_ROAMING ||
-	    event->status == HOST_TWT_DEL_STATUS_CONCURRENCY)
+	    event->status == HOST_TWT_DEL_STATUS_CONCURRENCY ||
+	    event->status == HOST_TWT_DEL_STATUS_MULTIPLE_LINKS_ACTIVE_TERMINATE)
 		wlan_twt_set_wait_for_notify(psoc, event->vdev_id, true);
 
 	wlan_twt_set_command_in_progress(psoc, &event->peer_macaddr,
@@ -1923,6 +2149,10 @@ wlan_twt_teardown_complete_event_handler(struct wlan_objmgr_psoc *psoc,
 	switch (opmode) {
 	case QDF_SAP_MODE:
 		mlme_twt_osif_teardown_complete_ind(psoc, event);
+
+		wlan_twt_clear_wake_dur_and_interval(psoc, vdev_id,
+						     &event->peer_macaddr,
+						     event->dialog_id);
 
 		/*
 		 * If this is an unsolicited TWT del event initiated from the
@@ -2112,6 +2342,74 @@ fail:
 	return qdf_status;
 }
 
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_twt_clear_wait_for_notify_flag_for_ml() - Clear wait for notify flag
+ * for ml sta.
+ * @psoc: pointer to psoc object
+ * @vdev: pointer to vdev object
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+wlan_twt_clear_wait_for_notify_flag_for_ml(
+				struct wlan_objmgr_psoc *psoc,
+				struct wlan_objmgr_vdev *vdev)
+{
+	struct wlan_mlo_dev_context *ml_dev_ctx;
+	struct wlan_objmgr_vdev *vdev_iter;
+	uint32_t i;
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+
+	ml_dev_ctx = vdev->mlo_dev_ctx;
+	if (!ml_dev_ctx)
+		return QDF_STATUS_E_FAILURE;
+
+	for (i =  0; i < WLAN_UMAC_MLO_MAX_VDEVS; i++) {
+		if (!ml_dev_ctx->wlan_vdev_list[i])
+			continue;
+		vdev_iter = ml_dev_ctx->wlan_vdev_list[i];
+		status = wlan_twt_set_wait_for_notify(
+						psoc,
+						wlan_vdev_get_id(vdev_iter),
+						false);
+	}
+
+	return status;
+}
+#else
+static QDF_STATUS
+wlan_twt_clear_wait_for_notify_flag_for_ml(struct wlan_objmgr_psoc *psoc,
+					   struct wlan_objmgr_vdev *vdev)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
+static QDF_STATUS
+wlan_twt_clear_wait_for_notify_flag(struct wlan_objmgr_psoc *psoc,
+				    uint32_t vdev_id)
+{
+	struct wlan_objmgr_vdev *vdev;
+	QDF_STATUS status;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						    WLAN_TWT_ID);
+	if (!vdev)
+		return QDF_STATUS_E_FAILURE;
+
+	if (!wlan_vdev_mlme_is_mlo_vdev(vdev)) {
+		status = wlan_twt_set_wait_for_notify(psoc, vdev_id, false);
+		goto rel;
+	} else {
+		status = wlan_twt_clear_wait_for_notify_flag_for_ml(psoc, vdev);
+	}
+
+rel:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_TWT_ID);
+	return status;
+}
+
 QDF_STATUS
 wlan_twt_notify_event_handler(struct wlan_objmgr_psoc *psoc,
 			      struct twt_notify_event_param *event)
@@ -2119,8 +2417,9 @@ wlan_twt_notify_event_handler(struct wlan_objmgr_psoc *psoc,
 	QDF_STATUS status;
 
 	if (event->status == HOST_TWT_NOTIFY_EVENT_READY)
-		status = wlan_twt_set_wait_for_notify(psoc, event->vdev_id,
-						      false);
+		status = wlan_twt_clear_wait_for_notify_flag(
+							psoc,
+							event->vdev_id);
 	else
 		status = wlan_twt_update_peer_twt_required_bit(psoc, event);
 
@@ -2150,7 +2449,9 @@ QDF_STATUS wlan_twt_update_beacon_template(void)
 
 void wlan_twt_set_work_params(
 			struct wlan_objmgr_vdev *vdev,
-			struct twt_add_dialog_complete_event_param *params,
+			struct qdf_mac_addr *peer_mac,
+			uint8_t dialog_id,
+			bool is_ps_disabled,
 			uint32_t twt_next_action)
 {
 	struct twt_vdev_priv_obj *twt_vdev_priv;
@@ -2163,12 +2464,14 @@ void wlan_twt_set_work_params(
 		return;
 	}
 
-	qdf_copy_macaddr(&twt_vdev_priv->peer_macaddr, &params->peer_macaddr);
-	twt_vdev_priv->dialog_id = params->dialog_id;
+	qdf_copy_macaddr(&twt_vdev_priv->peer_macaddr, peer_mac);
+	twt_vdev_priv->dialog_id = dialog_id;
+	twt_vdev_priv->is_ps_disabled = is_ps_disabled;
 	twt_vdev_priv->next_action = twt_next_action;
 
-	twt_debug("renego: twt_terminate: dialog_id:%d next_action:%d peer mac_addr  "
+	twt_debug("TWT terminate: dialog_id:%d is_ps_disabled:%d next_action:%d peer mac_addr  "
 		   QDF_MAC_ADDR_FMT, twt_vdev_priv->dialog_id,
+		   twt_vdev_priv->is_ps_disabled,
 		   twt_vdev_priv->next_action,
 		   QDF_MAC_ADDR_REF(twt_vdev_priv->peer_macaddr.bytes));
 }
@@ -2188,5 +2491,125 @@ void wlan_twt_get_work_params(struct wlan_objmgr_vdev *vdev,
 
 	qdf_copy_macaddr(&params->peer_macaddr, &twt_vdev_priv->peer_macaddr);
 	params->dialog_id = twt_vdev_priv->dialog_id;
+	params->is_ps_disabled = twt_vdev_priv->is_ps_disabled;
 	*next_action = twt_vdev_priv->next_action;
+}
+
+bool
+wlan_is_twt_session_present_for_given_peer(struct wlan_objmgr_psoc *psoc,
+					   uint8_t *peer_macaddr)
+{
+	struct twt_peer_priv_obj *peer_priv;
+	struct wlan_objmgr_peer *peer;
+	bool status = false;
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc, peer_macaddr,
+					   WLAN_TWT_ID);
+	if (!peer) {
+		twt_err("peer is null for " QDF_MAC_ADDR_FMT,
+					QDF_MAC_ADDR_REF(peer_macaddr));
+		return status;
+	}
+
+	peer_priv = wlan_objmgr_peer_get_comp_private_obj(peer,
+							  WLAN_UMAC_COMP_TWT);
+	if (!peer_priv) {
+		twt_err(" peer twt component object is NULL");
+		goto end;
+	}
+
+	if (peer_priv->num_twt_sessions)
+		status = true;
+
+end:
+	wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+	return status;
+}
+
+QDF_STATUS
+wlan_twt_set_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+	struct twt_psoc_priv_obj *twt_psoc =
+		wlan_objmgr_psoc_get_comp_private_obj(psoc, WLAN_UMAC_COMP_TWT);
+
+	if (!twt_psoc) {
+		twt_err("null twt psoc priv obj");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (qdf_atomic_read(&twt_psoc->twt_requestor_enable_pending)) {
+		twt_nofl_debug("Previous TWT requestor enable is in progress");
+		return QDF_STATUS_E_ALREADY;
+	}
+
+	qdf_atomic_set(&twt_psoc->twt_requestor_enable_pending,
+		       TWT_COMMAND_PENDING_FLAG_SET);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void
+wlan_twt_reset_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+	struct twt_psoc_priv_obj *twt_psoc =
+		wlan_objmgr_psoc_get_comp_private_obj(psoc, WLAN_UMAC_COMP_TWT);
+
+	if (!twt_psoc) {
+		twt_err("null twt psoc priv obj");
+		return;
+	}
+
+	qdf_atomic_set(&twt_psoc->twt_requestor_enable_pending,
+		       TWT_COMMAND_PENDING_FLAG_RESET);
+}
+
+QDF_STATUS
+wlan_twt_tgt_caps_get_wake_dur_and_wake_intvl(
+				struct wlan_objmgr_psoc *psoc,
+				uint32_t *min_wake_dur,
+				uint32_t *max_wake_dur,
+				uint32_t *min_wake_intvl,
+				uint32_t *max_wake_intvl)
+{
+	struct twt_psoc_priv_obj *twt_psoc;
+
+	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
+							 WLAN_UMAC_COMP_TWT);
+
+	if (!twt_psoc) {
+		twt_err("null twt psoc priv obj");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*min_wake_dur = twt_psoc->twt_caps.min_wake_dur;
+	*max_wake_dur = twt_psoc->twt_caps.max_wake_dur;
+	*min_wake_intvl = twt_psoc->twt_caps.min_wake_intvl;
+	*max_wake_intvl = twt_psoc->twt_caps.max_wake_intvl;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+wlan_twt_send_responder_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id)
+{
+	return tgt_twt_send_responder_disable_per_vdev(psoc, vdev_id);
+}
+
+bool wlan_twt_check_responder_bit(struct wlan_objmgr_psoc *psoc,
+				  uint8_t vdev_id, enum QDF_OPMODE device_mode,
+				  uint8_t cfg)
+{
+	switch (device_mode) {
+	case QDF_SAP_MODE:
+		if (policy_mgr_is_vdev_ll_lt_sap(psoc, vdev_id))
+			return TWT_RESPONDER_IS_LL_LT_SAP_PRESENT(cfg);
+		return TWT_RESPONDER_IS_SAP_PRESENT(cfg);
+	case QDF_P2P_GO_MODE:
+		return TWT_RESPONDER_IS_P2P_GO_PRESENT(cfg);
+	default:
+		break;
+	}
+
+	return false;
 }

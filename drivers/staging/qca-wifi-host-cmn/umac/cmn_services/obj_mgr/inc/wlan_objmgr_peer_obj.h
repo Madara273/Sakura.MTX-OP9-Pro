@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -16,10 +16,10 @@
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
- /**
-  * DOC: Define the peer data structure of UMAC
-  *	Public APIs to perform operations on Global objects
-  */
+/**
+ * DOC: Define the peer data structure of UMAC
+ *	Public APIs to perform operations on Global objects
+ */
 #ifndef _WLAN_OBJMGR_PEER_OBJ_H_
 #define _WLAN_OBJMGR_PEER_OBJ_H_
 
@@ -98,6 +98,12 @@
 
 /* MLO enabled peer */
 #define WLAN_PEER_FEXT_MLO                          0x00000001
+/* Peer is QCN Node */
+#define WLAN_PEER_QCN_NODE                          0x00000010
+/* Peer is 4 Address node */
+#define WLAN_PEER_MESH_NODE                         0x00000020
+/* Partner Peer ASSOC rejected */
+#define WLAN_PEER_FEXT_ASSOC_REJ                    0x00000040
 
 /**
  * enum wlan_peer_state  - peer state
@@ -132,6 +138,7 @@ enum wlan_peer_state {
  * @state:           State of the peer
  * @seq_num:         Sequence number
  * @rssi:            Last received RSSI value
+ * @is_authenticated: true if peer is authenticated
  * @assoc_peer:      assoc req/response is handled in this peer
  */
 struct wlan_objmgr_peer_mlme {
@@ -156,14 +163,12 @@ struct wlan_objmgr_peer_mlme {
  * @ref_cnt:           Ref count
  * @ref_id_dbg:        Array to track Ref count
  * @print_cnt:         Count to throttle Logical delete prints
- * @wlan_objmgr_trace: Trace ref and deref
+ * @trace:             Trace ref and deref
  */
 struct wlan_objmgr_peer_objmgr {
 	struct wlan_objmgr_vdev *vdev;
 	qdf_atomic_t ref_cnt;
-#ifdef WLAN_OBJMGR_REF_ID_DEBUG
 	qdf_atomic_t ref_id_dbg[WLAN_REF_ID_MAX];
-#endif
 	uint8_t print_cnt;
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
 	struct wlan_objmgr_trace trace;
@@ -174,20 +179,26 @@ struct wlan_objmgr_peer_objmgr {
  * struct wlan_objmgr_peer -  PEER common object
  * @psoc_peer:        peer list node for psoc's qdf list
  * @vdev_peer:        peer list node for vdev's qdf list
- * @macaddr[]:        Peer MAC address
+ * @free_node:        peer list node for free in a delayed work
+ * @macaddr:          Peer MAC address
  * @peer_mlme:	      Peer MLME common structure
  * @peer_objmgr:      Peer Object manager common structure
- * @peer_comp_priv_obj[]:  Component's private object pointers
- * @obj_status[]:     status of each component object
+ * @peer_comp_priv_obj:  Component's private object pointers
+ * @obj_status:       status of each component object
  * @obj_state:        Status of Peer object
  * @pdev_id:          Pdev ID
  * @peer_lock:        Lock for access/update peer contents
  * @mlo_peer_ctx:     Reference to MLO Peer context
  * @mldaddr:          Peer MLD MAC address
+ * @mlo_bridge_peer:  Indicates bridge peer
+ * @peer_flags:        QCN flag and 4 address mode flag
  */
 struct wlan_objmgr_peer {
 	qdf_list_node_t psoc_peer;
 	qdf_list_node_t vdev_peer;
+#ifdef FEATURE_DELAYED_PEER_OBJ_DESTROY
+	qdf_list_node_t free_node;
+#endif
 	uint8_t macaddr[QDF_MAC_ADDR_SIZE];
 	uint8_t pdev_id;
 	struct wlan_objmgr_peer_mlme peer_mlme;
@@ -199,19 +210,33 @@ struct wlan_objmgr_peer {
 #ifdef WLAN_FEATURE_11BE_MLO
 	struct wlan_mlo_peer_context *mlo_peer_ctx;
 	uint8_t mldaddr[QDF_MAC_ADDR_SIZE];
+	u_int32_t peer_flags;
+	bool mlo_bridge_peer;
 #endif
 };
 
 /**
- ** APIs to Create/Delete Global object APIs
+ * wlan_peer_set_phymode() - set phymode
+ * @peer: PEER object
+ * @phymode: phymode of peer
+ *
+ * API to set phymode
+ *
+ * Return: void
+ */
+void wlan_peer_set_phymode(struct wlan_objmgr_peer *peer,
+			   enum wlan_phymode phymode);
+
+/*
+ * APIs to Create/Delete Global object APIs
  */
 /**
  * wlan_objmgr_peer_obj_create() - peer object create
  * @vdev: VDEV object on which this peer gets created
- * @peer_type: peer type (AP/STA)
+ * @type: peer type (AP/STA)
  * @macaddr: MAC address
  *
- * Creates Peer object, intializes with default values
+ * Creates Peer object, initializes with default values
  * Attaches to psoc and vdev objects
  * Invokes the registered notifiers to create component object
  *
@@ -235,8 +260,42 @@ struct wlan_objmgr_peer *wlan_objmgr_peer_obj_create(
  */
 QDF_STATUS wlan_objmgr_peer_obj_delete(struct wlan_objmgr_peer *peer);
 
+#ifdef FEATURE_DELAYED_PEER_OBJ_DESTROY
 /**
- ** APIs to attach/detach component objects
+ * wlan_delayed_peer_obj_free_init() - Init for delayed peer obj freed queue
+ * @data: PDEV object
+ *
+ * Initialize main data structures to process peer obj destroy in a delayed
+ * workqueue.
+ *
+ * Return: QDF_STATUS_SUCCESS on success else a QDF error.
+ */
+QDF_STATUS wlan_delayed_peer_obj_free_init(void *data);
+
+/**
+ * wlan_delayed_peer_obj_free_deinit() - De-Init delayed peer freed processing
+ * @data: PDEV object
+ *
+ * De-initialize main data structures to process peer obj freed in a delayed
+ * workqueue.
+ *
+ * Return: QDF_STATUS_SUCCESS on success else a QDF error.
+ */
+QDF_STATUS wlan_delayed_peer_obj_free_deinit(void *data);
+#else
+static inline QDF_STATUS wlan_delayed_peer_obj_free_init(void *data)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS wlan_delayed_peer_obj_free_deinit(void *data)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+/*
+ * APIs to attach/detach component objects
  */
 /**
  * wlan_objmgr_peer_component_obj_attach() - attach comp object to peer
@@ -273,8 +332,8 @@ QDF_STATUS wlan_objmgr_peer_component_obj_detach(
 		enum wlan_umac_comp_id id,
 		void *comp_priv_obj);
 
-/**
- ** APIs to operations on peer objects
+/*
+ * APIs to operations on peer objects
  */
 
 /**
@@ -325,7 +384,7 @@ void *wlan_objmgr_peer_get_comp_private_obj(
 
 /**
  * wlan_peer_obj_lock() - Acquire PEER spinlock
- * @psoc: PEER object
+ * @peer: PEER object
  *
  * API to acquire PEER spin lock
  * Parent lock should not be taken in child lock context
@@ -393,12 +452,12 @@ static inline void wlan_peer_obj_unlock(struct wlan_objmgr_peer *peer)
  * Return: void
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_peer_get_ref(peer, id) \
+		wlan_objmgr_peer_get_ref_debug(peer, id, __func__, __LINE__)
+
 void wlan_objmgr_peer_get_ref_debug(struct wlan_objmgr_peer *peer,
 				    wlan_objmgr_ref_dbgid id,
 				    const char *func, int line);
-
-#define wlan_objmgr_peer_get_ref(peer, dbgid) \
-		wlan_objmgr_peer_get_ref_debug(peer, dbgid, __func__, __LINE__)
 #else
 void wlan_objmgr_peer_get_ref(struct wlan_objmgr_peer *peer,
 					wlan_objmgr_ref_dbgid id);
@@ -414,13 +473,13 @@ void wlan_objmgr_peer_get_ref(struct wlan_objmgr_peer *peer,
  * Return: void
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_peer_try_get_ref(peer, id) \
+		wlan_objmgr_peer_try_get_ref_debug(peer, id, \
+		__func__, __LINE__)
+
 QDF_STATUS wlan_objmgr_peer_try_get_ref_debug(struct wlan_objmgr_peer *peer,
 					      wlan_objmgr_ref_dbgid id,
 					      const char *func, int line);
-
-#define wlan_objmgr_peer_try_get_ref(peer, dbgid) \
-		wlan_objmgr_peer_try_get_ref_debug(peer, dbgid, \
-		__func__, __LINE__)
 #else
 QDF_STATUS wlan_objmgr_peer_try_get_ref(struct wlan_objmgr_peer *peer,
 						 wlan_objmgr_ref_dbgid id);
@@ -437,13 +496,13 @@ QDF_STATUS wlan_objmgr_peer_try_get_ref(struct wlan_objmgr_peer *peer,
  * Return: void
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_peer_release_ref(peer, id) \
+		wlan_objmgr_peer_release_ref_debug(peer, id, \
+		__func__, __LINE__)
+
 void wlan_objmgr_peer_release_ref_debug(struct wlan_objmgr_peer *peer,
 					wlan_objmgr_ref_dbgid id,
 					const char *func, int line);
-
-#define wlan_objmgr_peer_release_ref(peer, dbgid) \
-		wlan_objmgr_peer_release_ref_debug(peer, dbgid, \
-		__func__, __LINE__)
 #else
 void wlan_objmgr_peer_release_ref(struct wlan_objmgr_peer *peer,
 						 wlan_objmgr_ref_dbgid id);
@@ -459,21 +518,20 @@ void wlan_objmgr_peer_release_ref(struct wlan_objmgr_peer *peer,
  *
  * API to get the next peer of given peer (of psoc's peer list)
  *
- * Return:
- * @next_peer: PEER object
+ * Return: PEER object
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_peer_get_next_peer_of_psoc_ref(peer_list, hash_index, peer, \
+	dbg_id) \
+		wlan_peer_get_next_peer_of_psoc_ref_debug(peer_list, \
+		hash_index, peer, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_psoc_ref_debug(
 				struct wlan_peer_list *peer_list,
 				uint8_t hash_index,
 				struct wlan_objmgr_peer *peer,
 				wlan_objmgr_ref_dbgid dbg_id,
 				const char *func, int line);
-
-#define wlan_peer_get_next_peer_of_psoc_ref(peer_list, hash_index, peer, \
-	dbgid) \
-		wlan_peer_get_next_peer_of_psoc_ref_debug(peer_list, \
-		hash_index, peer, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_psoc_ref(
 				struct wlan_peer_list *peer_list,
@@ -492,21 +550,20 @@ struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_psoc_ref(
  *
  * API to get the next peer of given peer (of psoc's peer list)
  *
- * Return:
- * @next_peer: PEER object
+ * Return: PEER object
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_peer_get_next_active_peer_of_psoc(peer_list, hash_index, \
+	peer, dbg_id) \
+		wlan_peer_get_next_active_peer_of_psoc_debug(peer_list, \
+		hash_index, peer, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_peer_get_next_active_peer_of_psoc_debug(
 					struct wlan_peer_list *peer_list,
 					uint8_t hash_index,
 					struct wlan_objmgr_peer *peer,
 					wlan_objmgr_ref_dbgid dbg_id,
 					const char *func, int line);
-
-#define wlan_peer_get_next_active_peer_of_psoc(peer_list, hash_index, \
-	peer, dbgid) \
-		wlan_peer_get_next_active_peer_of_psoc_debug(peer_list, \
-		hash_index, peer, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_peer_get_next_active_peer_of_psoc(
 					struct wlan_peer_list *peer_list,
@@ -524,20 +581,19 @@ struct wlan_objmgr_peer *wlan_peer_get_next_active_peer_of_psoc(
  *
  * API to get the next active peer of given peer (of vdev's peer list)
  *
- * Return:
- * @next_peer: PEER object
+ * Return: PEER object
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_peer_get_next_active_peer_of_vdev(vdev, peer_list, peer, dbg_id) \
+		wlan_peer_get_next_active_peer_of_vdev_debug(vdev, peer_list, \
+		peer, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_peer_get_next_active_peer_of_vdev_debug(
 				struct wlan_objmgr_vdev *vdev,
 				qdf_list_t *peer_list,
 				struct wlan_objmgr_peer *peer,
 				wlan_objmgr_ref_dbgid dbg_id,
 				const char *func, int line);
-
-#define wlan_peer_get_next_active_peer_of_vdev(vdev, peer_list, peer, dbgid) \
-		wlan_peer_get_next_active_peer_of_vdev_debug(vdev, peer_list, \
-		peer, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_peer_get_next_active_peer_of_vdev(
 				struct wlan_objmgr_vdev *vdev,
@@ -554,19 +610,18 @@ struct wlan_objmgr_peer *wlan_peer_get_next_active_peer_of_vdev(
  *
  * API to get the active head peer of given peer (of vdev's peer list)
  *
- * Return:
- * @peer: active head peer
+ * Return: active head peer
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_vdev_peer_list_peek_active_head(vdev, peer_list, dbg_id) \
+		wlan_vdev_peer_list_peek_active_head_debug(vdev, peer_list, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_vdev_peer_list_peek_active_head_debug(
 				struct wlan_objmgr_vdev *vdev,
 				qdf_list_t *peer_list,
 				wlan_objmgr_ref_dbgid dbg_id,
 				const char *func, int line);
-
-#define wlan_vdev_peer_list_peek_active_head(vdev, peer_list, dbgid) \
-		wlan_vdev_peer_list_peek_active_head_debug(vdev, peer_list, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_vdev_peer_list_peek_active_head(
 				struct wlan_objmgr_vdev *vdev,
@@ -583,19 +638,19 @@ struct wlan_objmgr_peer *wlan_vdev_peer_list_peek_active_head(
  *
  * API to get the head peer of given peer (of psoc's peer list)
  *
- * Return:
- * @peer: head peer
+ * Return: head peer
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_psoc_peer_list_peek_head_ref(peer_list, hash_index, dbg_id) \
+		wlan_psoc_peer_list_peek_head_ref_debug(peer_list, hash_index, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_head_ref_debug(
 					struct wlan_peer_list *peer_list,
 					uint8_t hash_index,
 					wlan_objmgr_ref_dbgid dbg_id,
 					const char *func, int line);
 
-#define wlan_psoc_peer_list_peek_head_ref(peer_list, hash_index, dbgid) \
-		wlan_psoc_peer_list_peek_head_ref_debug(peer_list, hash_index, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_head_ref(
 					struct wlan_peer_list *peer_list,
@@ -611,19 +666,18 @@ struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_head_ref(
  *
  * API to get the head peer of given peer (of psoc's peer list)
  *
- * Return:
- * @peer: head peer
+ * Return: head peer
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_psoc_peer_list_peek_active_head(peer_list, hash_index, dbg_id) \
+		wlan_psoc_peer_list_peek_active_head_debug(peer_list, \
+		hash_index, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_active_head_debug(
 					struct wlan_peer_list *peer_list,
 					uint8_t hash_index,
 					wlan_objmgr_ref_dbgid dbg_id,
 					const char *func, int line);
-
-#define wlan_psoc_peer_list_peek_active_head(peer_list, hash_index, dbgid) \
-		wlan_psoc_peer_list_peek_active_head_debug(peer_list, \
-		hash_index, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_active_head(
 					struct wlan_peer_list *peer_list,
@@ -639,8 +693,7 @@ struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_active_head(
  *
  * Caller need to acquire lock with wlan_peer_obj_lock()
  *
- * Return:
- * @peer: head peer
+ * Return: head peer
  */
 static inline struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_head(
 					qdf_list_t *peer_list)
@@ -664,8 +717,7 @@ static inline struct wlan_objmgr_peer *wlan_psoc_peer_list_peek_head(
  *
  * Caller need to acquire lock with wlan_peer_obj_lock()
  *
- * Return:
- * @peer: head peer
+ * Return: head peer
  */
 static inline struct wlan_objmgr_peer *wlan_vdev_peer_list_peek_head(
 					qdf_list_t *peer_list)
@@ -683,14 +735,14 @@ static inline struct wlan_objmgr_peer *wlan_vdev_peer_list_peek_head(
 
 /**
  * wlan_peer_get_next_peer_of_vdev() - get next peer of vdev list
+ * @peer_list: PEER object list
  * @peer: PEER object
  *
  * API to get the next peer of given peer (of vdev's peer list)
  *
  * Caller need to acquire lock with wlan_peer_obj_lock()
  *
- * Return:
- * @next_peer: PEER object
+ * Return: PEER object
  */
 static inline struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_vdev(
 			qdf_list_t *peer_list, struct wlan_objmgr_peer *peer)
@@ -715,7 +767,7 @@ static inline struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_vdev(
 
 /**
  * wlan_peer_set_next_peer_of_vdev() - add peer to vdev peer list
- * @peer: PEER object
+ * @peer_list: PEER object list
  * @new_peer: PEER object
  *
  * API to set as the next peer to given peer (of vdev's peer list)
@@ -742,8 +794,7 @@ static inline void wlan_peer_set_next_peer_of_vdev(qdf_list_t *peer_list,
  *
  * Caller need to acquire lock with wlan_peer_obj_lock()
  *
- * Return:
- * @next_peer: PEER object
+ * Return: PEER object
  */
 static inline struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_psoc(
 			qdf_list_t *peer_list, struct wlan_objmgr_peer *peer)
@@ -768,7 +819,7 @@ static inline struct wlan_objmgr_peer *wlan_peer_get_next_peer_of_psoc(
 
 /**
  * wlan_peer_set_next_peer_of_psoc() - add peer to psoc peer list
- * @peer: PEER object
+ * @peer_list: PEER object list
  * @new_peer: PEER object
  *
  * API to set as the next peer to given peer (of psoc's peer list)
@@ -789,7 +840,7 @@ static inline void wlan_peer_set_next_peer_of_psoc(qdf_list_t *peer_list,
 /**
  * wlan_peer_set_peer_type() - set peer type
  * @peer: PEER object
- * @peer_type: type of PEER
+ * @type: type of PEER
  *
  * API to set peer type
  *
@@ -807,8 +858,7 @@ static inline void wlan_peer_set_peer_type(struct wlan_objmgr_peer *peer,
  *
  * API to get peer type
  *
- * Return:
- * @peer_type: type of PEER
+ * Return: type of PEER
  */
 static inline enum wlan_peer_type wlan_peer_get_peer_type(
 				struct wlan_objmgr_peer *peer)
@@ -817,28 +867,12 @@ static inline enum wlan_peer_type wlan_peer_get_peer_type(
 }
 
 /**
- * wlan_peer_set_phymode() - set phymode
- * @peer: PEER object
- * @phymode: phymode of peer
- *
- * API to set phymode
- *
- * Return: void
- */
-static inline void wlan_peer_set_phymode(struct wlan_objmgr_peer *peer,
-					 enum wlan_phymode phymode)
-{
-	peer->peer_mlme.phymode = phymode;
-}
-
-/**
  * wlan_peer_get_phymode() - get phymode
  * @peer: PEER object
  *
  * API to get phymode
  *
- * Return:
- * @phymode: phymode of PEER
+ * Return: phymode of PEER
  */
 static inline enum wlan_phymode wlan_peer_get_phymode(
 				struct wlan_objmgr_peer *peer)
@@ -867,8 +901,7 @@ static inline void wlan_peer_set_rssi(struct wlan_objmgr_peer *peer,
  *
  * API to get RSSI
  *
- * Return:
- * @rssi: RSSI of PEER
+ * Return: RSSI of PEER
  */
 static inline int8_t wlan_peer_get_rssi(
 				struct wlan_objmgr_peer *peer)
@@ -917,8 +950,7 @@ QDF_STATUS wlan_peer_update_macaddr(struct wlan_objmgr_peer *peer,
  *
  * Caller need to acquire lock with wlan_peer_obj_lock()
  *
- * Return:
- * @macaddr: MAC address
+ * Return: MAC address
  */
 static inline uint8_t *wlan_peer_get_macaddr(struct wlan_objmgr_peer *peer)
 {
@@ -932,8 +964,7 @@ static inline uint8_t *wlan_peer_get_macaddr(struct wlan_objmgr_peer *peer)
  *
  * API to get peer's vdev
  *
- * Return:
- * @vdev: VDEV object
+ * Return: VDEV object
  */
 static inline struct wlan_objmgr_vdev *wlan_peer_get_vdev(
 			struct wlan_objmgr_peer *peer)
@@ -1017,7 +1048,7 @@ static inline void wlan_peer_mlme_flag_ext_set(struct wlan_objmgr_peer *peer,
 }
 
 /**
- * wlan_peer_mlme_flag_clear() - mlme ext flag clear
+ * wlan_peer_mlme_flag_ext_clear() - mlme ext flag clear
  * @peer: PEER object
  * @flag: ext flag to be cleared
  *
@@ -1043,7 +1074,7 @@ static inline void wlan_peer_mlme_flag_ext_clear(struct wlan_objmgr_peer *peer,
 static inline uint8_t wlan_peer_mlme_flag_ext_get(struct wlan_objmgr_peer *peer,
 						  uint32_t flag)
 {
-	return (peer && (peer->peer_mlme.peer_ext_flags & flag)) ? 1 : 0;
+	return (peer->peer_mlme.peer_ext_flags & flag) ? 1 : 0;
 }
 
 /**
@@ -1191,7 +1222,7 @@ static inline bool wlan_peer_mlme_get_auth_state(
 
 /**
  * wlan_peer_mlme_get_next_seq_num() - get peer mlme next sequence number
- * @peer: PEER object
+ * @seq_num: Current sequence number
  *
  * API to get mlme peer next sequence number
  *
@@ -1199,16 +1230,17 @@ static inline bool wlan_peer_mlme_get_auth_state(
  *
  * Return: peer mlme next sequence number
  */
-static inline uint32_t wlan_peer_mlme_get_next_seq_num(
-				struct wlan_objmgr_peer *peer)
+static inline uint16_t wlan_peer_mlme_get_next_seq_num(uint16_t *seq_num)
 {
-	/* This API is invoked with lock acquired, do not add log prints */
-	if (peer->peer_mlme.seq_num < WLAN_MAX_SEQ_NUM)
-		peer->peer_mlme.seq_num++;
-	else
-		peer->peer_mlme.seq_num = 0;
+	uint16_t cur_seq_num = *seq_num;
 
-	return peer->peer_mlme.seq_num;
+	/* This API is invoked with lock acquired, do not add log prints */
+	if (*seq_num < WLAN_MAX_SEQ_NUM)
+		*seq_num = ++cur_seq_num;
+	else
+		*seq_num = 0;
+
+	return *seq_num;
 }
 
 /**

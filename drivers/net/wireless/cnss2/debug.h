@@ -25,6 +25,7 @@ extern enum log_level cnss_kernel_log_level;
 #if IS_ENABLED(CONFIG_IPC_LOGGING)
 #include <linux/ipc_logging.h>
 #include <asm/current.h>
+#include <soc/oplus/system/oplus_project.h>
 
 extern void *cnss_ipc_log_context;
 extern void *cnss_ipc_log_long_context;
@@ -47,18 +48,22 @@ extern enum log_level cnss_ipc_log_level;
 		 cnss_debug_ipc_log_print((void *)NULL, _x)
 #endif
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 19, 0))
-#define proc_name (in_hardirq() ? "irq" : \
-		   (in_softirq() ? "soft_irq" : current->comm))
-#else
 #define proc_name (in_irq() ? "irq" : \
 		   (in_softirq() ? "soft_irq" : current->comm))
-#endif
 
+#ifndef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
 #define cnss_pr_err(_fmt, ...) \
 	cnss_debug_log_print(proc_name, __func__, \
 			     ERR_LOG, ERR_LOG, _fmt, ##__VA_ARGS__)
 
+#else
+#define cnss_pr_err(_fmt, ...) do {					\
+	cnss_debug_log_print(proc_name, __func__,		\
+			     ERR_LOG, ERR_LOG, _fmt, ##__VA_ARGS__);    \
+	oplus_cnss_error_log_add(_fmt, ##__VA_ARGS__);			\
+} while (0)
+#endif  /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 #define cnss_pr_warn(_fmt, ...) \
 	cnss_debug_log_print(proc_name, __func__, \
 			     WARNING_LOG, WARNING_LOG, _fmt, ##__VA_ARGS__)
@@ -91,13 +96,20 @@ extern enum log_level cnss_ipc_log_level;
 		}							\
 	} while (0)
 #else
+//#ifndef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//modify for: close bug in user build
 #define CNSS_ASSERT(_condition) do {					\
 		if (!(_condition)) {					\
 			cnss_pr_err("ASSERT at line %d\n",		\
 				    __LINE__);				\
-			WARN_ON(1);					\
+			if ((FACTORY == get_eng_version()) || (AGING == get_eng_version())) {	\
+				BUG();					\
+			} else {					\
+				WARN_ON(1);				\
+			}						\
 		}							\
 	} while (0)
+//#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 #endif
 
 #define cnss_fatal_err(_fmt, ...)					\
@@ -110,4 +122,11 @@ void cnss_debugfs_destroy(struct cnss_plat_data *plat_priv);
 void cnss_debug_ipc_log_print(void *log_ctx, char *process, const char *fn,
 			      enum log_level kern_log_level,
 			      enum log_level ipc_log_level, char *fmt, ...);
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
+void oplus_cnss_error_log_add(char *fmt, ...);
+#endif  /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
+struct device_driver;
+ssize_t icnss_show_cnss_debug(struct device_driver *driver, char *buf);
+
 #endif /* _CNSS_DEBUG_H */

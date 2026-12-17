@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -34,6 +34,9 @@
 #include "wlan_mlme_main.h"
 
 #define CSR_INVALID_SCANRESULT_HANDLE       (NULL)
+
+/* Length to print MAC 12 char + 5 ":" + 2 space + mld string */
+#define MAC_ADDR_DUMP_LEN 26
 
 enum csr_akm_type {
 	/* never used */
@@ -72,6 +75,8 @@ enum csr_akm_type {
 	eCSR_AUTH_TYPE_OSEN,
 	eCSR_AUTH_TYPE_FT_SAE,
 	eCSR_AUTH_TYPE_FT_SUITEB_EAP_SHA384,
+	eCSR_AUTH_TYPE_SAE_EXT_KEY,
+	eCSR_AUTH_TYPE_FT_SAE_EXT_KEY,
 	eCSR_NUM_OF_SUPPORT_AUTH_TYPE,
 	eCSR_AUTH_TYPE_FAILED = 0xff,
 	eCSR_AUTH_TYPE_UNKNOWN = eCSR_AUTH_TYPE_FAILED,
@@ -183,8 +188,6 @@ typedef enum {
 	eCSR_INI_CHANNEL_BONDING_STATE_MAX = 11
 } eIniChanBondState;
 
-#define CSR_RSN_MAX_PMK_LEN         48
-
 typedef struct tagCsrChannelInfo {
 	uint8_t numOfChannels;
 	uint32_t *freq_list;
@@ -285,6 +288,9 @@ typedef enum {
 	eCSR_ROAM_CHANNEL_COMPLETE_IND = 47,
 	eCSR_ROAM_CAC_COMPLETE_IND = 48,
 	eCSR_ROAM_SAE_COMPUTE = 49,
+	eCSR_ROAM_CHANNEL_INFO_EVENT_IND = 50,
+	/* Channel switch started indication from lower layers */
+	eCSR_ROAM_CHANNEL_SWITCH_STARTED_IND = 51,
 } eRoamCmdStatus;
 
 /* comment inside indicates what roaming callback gets */
@@ -296,22 +302,11 @@ typedef enum {
 	 * struct csr_roam_info's bss_desc may pass back
 	 */
 	eCSR_ROAM_RESULT_FAILURE,
-	/* Pass back pointer to struct csr_roam_info */
-	eCSR_ROAM_RESULT_ASSOCIATED,
-	eCSR_ROAM_RESULT_NOT_ASSOCIATED,
-	eCSR_ROAM_RESULT_MIC_FAILURE,
 	eCSR_ROAM_RESULT_FORCED,
 	eCSR_ROAM_RESULT_DISASSOC_IND,
-	eCSR_ROAM_RESULT_DEAUTH_IND,
-	eCSR_ROAM_RESULT_CAP_CHANGED,
-	eCSR_ROAM_RESULT_LOSTLINK,
 	eCSR_ROAM_RESULT_MIC_ERROR_UNICAST,
 	eCSR_ROAM_RESULT_MIC_ERROR_GROUP,
 	eCSR_ROAM_RESULT_AUTHENTICATED,
-	eCSR_ROAM_RESULT_NEW_RSN_BSS,
-#ifdef FEATURE_WLAN_WAPI
-	eCSR_ROAM_RESULT_NEW_WAPI_BSS,
-#endif /* FEATURE_WLAN_WAPI */
 	/* INFRA started successfully */
 	eCSR_ROAM_RESULT_INFRA_STARTED,
 	/* INFRA start failed */
@@ -322,47 +317,19 @@ typedef enum {
 	eCSR_ROAM_RESULT_INFRA_ASSOCIATION_IND,
 	/* A station joined INFRA AP */
 	eCSR_ROAM_RESULT_INFRA_ASSOCIATION_CNF,
-	/* INFRA disassociated */
-	eCSR_ROAM_RESULT_INFRA_DISASSOCIATED,
 	eCSR_ROAM_RESULT_WPS_PBC_PROBE_REQ_IND,
-	eCSR_ROAM_RESULT_SEND_ACTION_FAIL,
 	/* peer rejected assoc because max assoc limit reached */
 	eCSR_ROAM_RESULT_MAX_ASSOC_EXCEEDED,
-	/* Assoc rejected due to concurrent session running on a diff channel */
-	eCSR_ROAM_RESULT_ASSOC_FAIL_CON_CHANNEL,
-	/* TDLS events */
-	eCSR_ROAM_RESULT_ADD_TDLS_PEER,
-	eCSR_ROAM_RESULT_UPDATE_TDLS_PEER,
-	eCSR_ROAM_RESULT_DELETE_TDLS_PEER,
-	eCSR_ROAM_RESULT_TEARDOWN_TDLS_PEER_IND,
-	eCSR_ROAM_RESULT_DELETE_ALL_TDLS_PEER_IND,
-	eCSR_ROAM_RESULT_LINK_ESTABLISH_REQ_RSP,
-	eCSR_ROAM_RESULT_TDLS_SHOULD_DISCOVER,
-	eCSR_ROAM_RESULT_TDLS_SHOULD_TEARDOWN,
-	eCSR_ROAM_RESULT_TDLS_SHOULD_PEER_DISCONNECTED,
-	eCSR_ROAM_RESULT_TDLS_CONNECTION_TRACKER_NOTIFICATION,
 	eCSR_ROAM_RESULT_DFS_RADAR_FOUND_IND,
 	eCSR_ROAM_RESULT_CHANNEL_CHANGE_SUCCESS,
 	eCSR_ROAM_RESULT_CHANNEL_CHANGE_FAILURE,
 	eCSR_ROAM_RESULT_CSA_RESTART_RSP,
 	eCSR_ROAM_RESULT_DFS_CHANSW_UPDATE_SUCCESS,
 	eCSR_ROAM_EXT_CHG_CHNL_UPDATE_IND,
-
 	eCSR_ROAM_RESULT_NDI_CREATE_RSP,
 	eCSR_ROAM_RESULT_NDI_DELETE_RSP,
-	eCSR_ROAM_RESULT_NDP_INITIATOR_RSP,
-	eCSR_ROAM_RESULT_NDP_NEW_PEER_IND,
-	eCSR_ROAM_RESULT_NDP_CONFIRM_IND,
-	eCSR_ROAM_RESULT_NDP_INDICATION,
-	eCSR_ROAM_RESULT_NDP_SCHED_UPDATE_RSP,
-	eCSR_ROAM_RESULT_NDP_RESPONDER_RSP,
-	eCSR_ROAM_RESULT_NDP_END_RSP,
-	eCSR_ROAM_RESULT_NDP_PEER_DEPARTED_IND,
-	eCSR_ROAM_RESULT_NDP_END_IND,
 	eCSR_ROAM_RESULT_CAC_END_IND,
-	/* If Scan for SSID failed to found proper BSS */
-	eCSR_ROAM_RESULT_SCAN_FOR_SSID_FAILURE,
-	eCSR_ROAM_RESULT_INVOKE_FAILED,
+	eCSR_ROAM_RESULT_CHANNEL_SWITCH_STARTED_NOTIFY,
 } eCsrRoamResult;
 
 typedef enum {
@@ -387,27 +354,6 @@ typedef enum {
 	eCSR_OPERATING_CHANNEL_AUTO = eCSR_OPERATING_CHANNEL_ALL,
 	eCSR_OPERATING_CHANNEL_ANY = eCSR_OPERATING_CHANNEL_ALL,
 } eOperationChannel;
-
-typedef enum {
-	/*
-	 * Roaming because HDD requested for reassoc by changing one of the
-	 * fields in tCsrRoamModifyProfileFields. OR Roaming because SME
-	 * requested for reassoc by changing one of the fields in
-	 * tCsrRoamModifyProfileFields.
-	 */
-	eCsrRoamReasonStaCapabilityChanged,
-	/*
-	 * Roaming because SME requested for reassoc to a different AP,
-	 * as part of inter AP handoff.
-	 */
-	eCsrRoamReasonBetterAP,
-	/*
-	 * Roaming because SME requested it as the link is lost - placeholder,
-	 * will clean it up once handoff code gets in
-	 */
-	eCsrRoamReasonSmeIssuedForLostLink,
-
-} eCsrRoamReasonCodes;
 
 /*
  * Following fields might need modification dynamically once STA is up
@@ -444,12 +390,8 @@ struct csr_roam_profile {
 	uint32_t nRSNReqIELength; /* The byte count in the pRSNReqIE */
 	uint8_t *pRSNReqIE;       /* If not null,it's IE byte stream for RSN */
 	uint8_t privacy;
-	bool fwdWPSPBCProbeReq;
 	tAniAuthType csr80211AuthType;
 	uint32_t dtimPeriod;
-	bool ApUapsdEnable;
-	bool protEnabled;
-	bool obssProtEnabled;
 	bool chan_switch_hostapd_rate_enabled;
 	uint16_t cfg_protection;
 	uint8_t wps_state;
@@ -569,6 +511,7 @@ struct csr_roam_info {
 	tDot11fIEHTCaps ht_caps;
 	tDot11fIEVHTCaps vht_caps;
 	bool he_caps_present;
+	bool eht_caps_present;
 	bool ampdu;
 	bool sgi_enable;
 	bool tx_stbc;
@@ -577,11 +520,14 @@ struct csr_roam_info {
 	enum sir_sme_phy_mode mode;
 	uint8_t max_supp_idx;
 	uint8_t max_ext_idx;
+	uint8_t max_real_mcs_idx;
 	uint8_t max_mcs_idx;
 	uint8_t rx_mcs_map;
 	uint8_t tx_mcs_map;
 	/* Extended capabilities of STA */
 	uint8_t ecsa_capable;
+	uint32_t ext_cap;
+	uint8_t supported_band;
 	int rssi;
 	int tx_rate;
 	int rx_rate;
@@ -592,7 +538,16 @@ struct csr_roam_info {
 	struct sir_sae_info *sae_info;
 #endif
 	struct assoc_ind *owe_pending_assoc_ind;
+	struct assoc_ind *ft_pending_assoc_ind;
+
 	struct qdf_mac_addr peer_mld;
+#ifdef WLAN_FEATURE_SAP_ACS_OPTIMIZE
+	uint32_t chan_info_freq;
+#endif
+	struct switch_channel_ind *pSirSmeSwitchChInd;
+	bool is_fils_connection;
+	uint8_t vht_mcs_10_11_supp;
+	uint16_t he_mcs_12_13_map;
 };
 
 typedef struct sSirSmeAssocIndToUpperLayerCnf {
@@ -621,10 +576,13 @@ typedef struct sSirSmeAssocIndToUpperLayerCnf {
 	uint8_t max_supp_idx;
 	uint8_t max_ext_idx;
 	uint8_t max_mcs_idx;
+	uint8_t max_real_mcs_idx;
 	uint8_t rx_mcs_map;
 	uint8_t tx_mcs_map;
 	/* Extended capabilities of STA */
 	uint8_t              ecsa_capable;
+	uint32_t ext_cap;
+	uint8_t supported_band;
 
 	uint32_t ies_len;
 	uint8_t *ies;
@@ -632,9 +590,13 @@ typedef struct sSirSmeAssocIndToUpperLayerCnf {
 	tDot11fIEVHTCaps vht_caps;
 	tSirMacCapabilityInfo capability_info;
 	bool he_caps_present;
+	bool eht_caps_present;
+	bool is_fils_connection;
 #ifdef WLAN_FEATURE_11BE_MLO
 	tSirMacAddr peer_mld_addr;
 #endif
+	uint8_t vht_mcs_10_11_supp;
+	uint16_t he_mcs_12_13_map;
 } tSirSmeAssocIndToUpperLayerCnf, *tpSirSmeAssocIndToUpperLayerCnf;
 
 typedef struct tagCsrSummaryStatsInfo {
@@ -660,6 +622,10 @@ typedef struct tagCsrSummaryStatsInfo {
 typedef struct tagCsrGlobalClassAStatsInfo {
 	uint8_t tx_nss;
 	uint8_t rx_nss;
+	uint8_t tx_preamble;
+	uint8_t rx_preamble;
+	uint8_t tx_bw;
+	uint8_t rx_bw;
 	uint32_t max_pwr;
 	uint32_t tx_rate;
 	uint32_t rx_rate;
@@ -674,7 +640,8 @@ typedef struct tagCsrGlobalClassAStatsInfo {
 	enum txrate_gi  rx_gi;
 	/* to diff between HT20 & HT40 rates;short & long guard interval */
 	enum tx_rate_info tx_rx_rate_flags;
-
+	uint8_t tx_rate_version;
+	uint8_t is_tx_rate_version_checked;
 } tCsrGlobalClassAStatsInfo;
 
 typedef struct tagCsrGlobalClassDStatsInfo {
@@ -736,18 +703,40 @@ typedef struct tagCsrEseBeaconReq {
 
 struct csr_del_sta_params {
 	struct qdf_mac_addr peerMacAddr;
+	struct qdf_mac_addr peer_mld_addr;
 	uint16_t reason_code;
 	uint8_t subtype;
+};
+
+/* Struct bss_dot11_config - Dot11 parameters for
+ * SAP operation
+ * @vdev_id: vdev id
+ * @privacy: privacy config
+ * @phy_mode: phy mode
+ * @bss_op_ch_freq: operational frequency
+ * @dot11_mode: dot11 mode
+ * @nw_type: network type
+ * @p_band: operating band
+ * @opr_rates: operational rates
+ * @ext_rates: extended rates
+ */
+struct bss_dot11_config {
+	uint8_t vdev_id;
+	uint8_t privacy;
+	eCsrPhyMode phy_mode;
+	uint32_t bss_op_ch_freq;
+	uint8_t dot11_mode;
+	tSirNwType nw_type;
+	enum reg_wifi_band p_band;
+	tSirMacRateSet opr_rates;
+	tSirMacRateSet ext_rates;
 };
 
 typedef QDF_STATUS (*csr_roam_complete_cb)(struct wlan_objmgr_psoc *psoc,
 					   uint8_t session_id,
 					   struct csr_roam_info *param,
-					   uint32_t roam_id,
 					   eRoamCmdStatus roam_status,
 					   eCsrRoamResult roam_result);
-typedef QDF_STATUS (*csr_session_open_cb)(uint8_t session_id,
-					  QDF_STATUS qdf_status);
 typedef QDF_STATUS (*csr_session_close_cb)(uint8_t session_id);
 
 #define CSR_IS_ANY_BSS_TYPE(pProfile) (eCSR_BSS_TYPE_ANY == \
@@ -818,24 +807,6 @@ static inline void csr_packetdump_timer_start(void) {}
 #endif
 
 /**
- * csr_get_channel_status() - get chan info via channel number
- * @mac: Pointer to Global MAC structure
- * @chan_freq: channel frequency
- *
- * Return: chan status info
- */
-struct lim_channel_status *
-csr_get_channel_status(struct mac_context *mac, uint32_t chan_freq);
-
-/**
- * csr_clear_channel_status() - clear chan info
- * @mac: Pointer to Global MAC structure
- *
- * Return: none
- */
-void csr_clear_channel_status(struct mac_context *mac);
-
-/**
  * csr_update_owe_info() - Update OWE info
  * @mac: mac context
  * @assoc_ind: assoc ind
@@ -844,6 +815,17 @@ void csr_clear_channel_status(struct mac_context *mac);
  */
 QDF_STATUS csr_update_owe_info(struct mac_context *mac,
 			       struct assoc_ind *assoc_ind);
+
+/**
+ * csr_update_ft_info() - Update FT info
+ * @mac: mac context
+ * @assoc_ind: assoc ind
+ *
+ * Return: QDF_STATUS
+ */
+
+QDF_STATUS csr_update_ft_info(struct mac_context *mac,
+			      struct assoc_ind *assoc_ind);
 
 typedef void (*csr_ani_callback)(int8_t *ani, void *context);
 
@@ -936,4 +918,37 @@ QDF_STATUS csr_mlme_vdev_stop_bss(uint8_t vdev_id);
  * Return: concurrent frequency
  */
 qdf_freq_t csr_mlme_get_concurrent_operation_freq(void);
+
+/* csr_convert_mode_to_nw_type() - CSR API to convert dot11 mode
+ * to network type.
+ *
+ * @dot11_mode: dot11 mode
+ * @band: reg band
+ *
+ * Return: network type
+ */
+tSirNwType
+csr_convert_mode_to_nw_type(enum csr_cfgdot11mode dot11_mode,
+			    enum reg_wifi_band band);
+
+/*
+ * csr_roam_get_phy_mode_band_for_bss() - CSR API to get phy mode and
+ * band for particular dot11 config
+ * @mac : mac context
+ * @dot11_cfg : pointer to the dot11 config
+ *
+ * Return : Void
+ */
+enum csr_cfgdot11mode
+csr_roam_get_phy_mode_band_for_bss(struct mac_context *mac,
+				   struct bss_dot11_config *dot11_cfg);
+
+/**
+ * csr_send_csa_restart_req() - send csa restart req to lim
+ * @vdev_id: vdev id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS csr_send_csa_restart_req(uint8_t vdev_id);
+
 #endif

@@ -405,7 +405,7 @@ lim_tspec_find_by_sta_addr(struct mac_context *mac,
 
 /** -------------------------------------------------------------
    \fn lim_tspec_find_by_assoc_id
-   \brief find tspec with matchin staid and Tspec
+   \brief find tspec with matching staid and Tspec
    \param   struct mac_context *mac
    \param       uint32_t               staid
    \param       struct mac_tspec_ie    *pTspecIE

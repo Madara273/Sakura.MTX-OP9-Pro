@@ -12,3 +12,5 @@ ccflags-y += -DCONFIG_CNSS_PREALLOC_DEBUG_LEAK
 endif
 
 obj-$(CONFIG_WCNSS_MEM_PRE_ALLOC) += cnss_prealloc.o
+
+ccflags-y += -I$(srctree)/include/net -I$(srctree)/drivers/net/wireless/cnss_utils

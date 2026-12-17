@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -42,6 +42,7 @@
 #include "wma_if.h"
 #include "wma_types.h"
 #include "scheduler_api.h"
+#include "spatial_reuse_api.h"
 
 /* Macro to count heartbeat */
 #define limResetHBPktCount(pe_session)   (pe_session->LimRxedBeaconCntDuringHB = 0)
@@ -56,6 +57,8 @@
 #define LIM_IS_P2P_DEVICE_GO(pe_session)     (GET_LIM_SYSTEM_ROLE(pe_session) == eLIM_P2P_DEVICE_GO)
 #define LIM_IS_NDI_ROLE(pe_session) \
 		(GET_LIM_SYSTEM_ROLE(pe_session) == eLIM_NDI_ROLE)
+#define LIM_IS_PASSTHRU_ROLE(pe_session) \
+		(GET_LIM_SYSTEM_ROLE(pe_session) == eLIM_PASSTHRU_ROLE)
 /* gLimSmeState */
 #define GET_LIM_SME_STATE(mac)                 (mac->lim.gLimSmeState)
 #define SET_LIM_SME_STATE(mac, state)          (mac->lim.gLimSmeState = state)
@@ -68,6 +71,39 @@
 #define LIM_IS_CONNECTION_ACTIVE(pe_session)  (pe_session->LimRxedBeaconCntDuringHB)
 /*mac->lim.gLimProcessDefdMsgs*/
 #define GET_LIM_PROCESS_DEFD_MESGS(mac) (mac->lim.gLimProcessDefdMsgs)
+
+#ifdef WLAN_FEATURE_SR
+/**
+ * enum sr_status_of_roamed_ap - SR(Spatial Reuse) status of roamed AP
+ * SR_DISALLOW: SR not supported by roamed AP
+ * SR_THRESHOLD_IN_RANGE: SR is supported by roamed AP/after param change
+ * in beacon/probe resp and the configured threshold is in range.
+ * SR_THRESHOLD_NOT_IN_RANGE: SR is supported by roamed AP/after param change
+ * in beacon/probe resp and configured threshold is not in range.
+ */
+enum sr_status_of_roamed_ap {
+	SR_DISALLOW,
+	SR_THRESHOLD_IN_RANGE,
+	SR_THRESHOLD_NOT_IN_RANGE,
+};
+#endif
+
+/**
+ * lim_remove_invalid_partner_links() - remove invalid partner links
+ * @session_entry: pe session
+ *
+ * Return: void
+ */
+void lim_remove_invalid_partner_links(struct pe_session *session_entry);
+
+/**
+ * lim_clear_ml_partner_info() - clear partner link info
+ * @session_entry: pe session
+ * @idx: index of partner link info to be cleared
+ *
+ * Return: void
+ */
+void lim_clear_ml_partner_info(struct pe_session *session_entry, int8_t idx);
 
 /**
  * lim_post_msg_api() - post normal priority PE message
@@ -102,6 +138,7 @@ lim_post_msg_to_process_deferred_queue(struct mac_context *mac)
 
 #define SET_LIM_PROCESS_DEFD_MESGS(mac, val) \
 	mac->lim.gLimProcessDefdMsgs = val; \
+	mac->lim.defer_caller = __func__; \
 	pe_debug("Defer LIM msg %d", val); \
 	lim_post_msg_to_process_deferred_queue(mac);
 
@@ -134,6 +171,8 @@ typedef enum eMgmtFrmDropReason {
 	eMGMT_DROP_SPURIOUS_FRAME,
 	eMGMT_DROP_DUPLICATE_AUTH_FRAME,
 	eMGMT_DROP_EXCESSIVE_MGMT_FRAME,
+	eMGMT_DROP_DEAUTH_DURING_ROAM_STARTED,
+	eMGMT_DROP_CONNECT_DURING_ROAMING,
 } tMgmtFrmDropReason;
 
 /**
@@ -155,6 +194,27 @@ void pe_stop(struct mac_context *mac);
  * Return: True if RMF enabled and key is installed
  */
 bool is_mgmt_protected(uint32_t vdev_id, const uint8_t *peer_mac_addr);
+
+/**
+ * lim_check_ap_assist_dfs_p2p_group() - Evaluate AP assisted DFS P2P entities
+ *
+ * The API checks if any active AP assisted P2P entities are present and calls
+ * P2P module to re-evaulate the conditions for continued group operation when
+ * any concurrency changes on STA interface.
+ * @is_incr_session: Is callback due to session count increase
+ *
+ * Return: void
+ */
+void lim_check_ap_assist_dfs_p2p_group(bool is_incr_session);
+
+/**
+ * lim_fill_dfs_p2p_group_params() - Fill the params of P2P group operating
+ * in DFS channel.
+ * @pe_session: Session
+ *
+ * Return: void
+ */
+void lim_fill_dfs_p2p_group_params(struct pe_session *pe_session);
 
 /**
  * lim_stop_pmfcomeback_timer() - stop pmf comeback timer
@@ -257,10 +317,20 @@ void lim_send_sme_tdls_del_sta_ind(struct mac_context *mac, tpDphHashNode sta,
 				   uint16_t reasonCode);
 #endif
 
-/* / Function that checks for change in AP's capabilties on STA */
-void lim_detect_change_in_ap_capabilities(struct mac_context *,
-					  tpSirProbeRespBeacon,
-					  struct pe_session *);
+/**
+ * lim_detect_change_in_ap_capabilities() - Detect any change in AP's
+ * capabilities.
+ * @mac: Pointer to Global MAC structure
+ * @pBeacon: Pointer to parsed Beacon/probe rsp structure
+ * @session: pe session
+ * @is_bcn: if passed pointer is beacon or probe
+ *
+ * Return: void
+ */
+void lim_detect_change_in_ap_capabilities(struct mac_context *mac,
+					  tpSirProbeRespBeacon pBeacon,
+					  struct pe_session *session,
+					  bool is_bcn);
 
 QDF_STATUS lim_update_short_slot(struct mac_context *mac,
 				    tpSirProbeRespBeacon pBeacon,
@@ -343,6 +413,10 @@ pe_disconnect_callback(struct mac_context *mac, uint8_t vdev_id,
 		       uint16_t deauth_disassoc_frame_len,
 		       uint16_t reason_code);
 
+QDF_STATUS
+pe_set_ie_for_roam_invoke(struct mac_context *mac_ctx, uint8_t vdev_id,
+			  uint16_t dot11_mode, enum QDF_OPMODE opmode);
+
 #else
 static inline QDF_STATUS
 pe_roam_synch_callback(struct mac_context *mac_ctx,
@@ -359,6 +433,13 @@ pe_disconnect_callback(struct mac_context *mac, uint8_t vdev_id,
 		       uint8_t *deauth_disassoc_frame,
 		       uint16_t deauth_disassoc_frame_len,
 		       uint16_t reason_code)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+pe_set_ie_for_roam_invoke(struct mac_context *mac_ctx, uint8_t vdev_id,
+			  uint16_t dot11_mode, enum QDF_OPMODE opmode)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
@@ -455,6 +536,21 @@ void lim_process_abort_scan_ind(struct mac_context *mac, uint8_t vdev_id,
 void __lim_process_sme_assoc_cnf_new(struct mac_context *, uint32_t, uint32_t *);
 
 /**
+ * lim_handle_frame_genby_mbssid() - wrapper for beacon and probe response
+ * @frame: the pointer of frame data
+ * @frame_len: the length of frame data
+ * @frm_subtype: frame type
+ * @bssid: the pointer to bssid
+ *
+ * This function is used as wrapper to handle the beacon and probe response
+ * frames which is generated by MBSSID frame.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_handle_frame_genby_mbssid(uint8_t *frame, uint32_t frame_len,
+					 uint8_t frm_subtype, char *bssid);
+
+/**
  * lim_process_sme_addts_rsp_timeout(): Send addts rsp timeout to SME
  * @mac: Pointer to Global MAC structure
  * @param: Addts rsp timer count
@@ -467,7 +563,7 @@ void __lim_process_sme_assoc_cnf_new(struct mac_context *, uint32_t, uint32_t *)
 void lim_process_sme_addts_rsp_timeout(struct mac_context *mac, uint32_t param);
 QDF_STATUS lim_update_ext_cap_ie(struct mac_context *mac_ctx, uint8_t *ie_data,
 				 uint8_t *local_ie_buf, uint16_t *local_ie_len,
-				 struct pe_session *session);
+				 uint8_t vdev_id);
 
 /**
  * lim_handle_sap_beacon(): Handle the beacon received from scan module for SAP
@@ -519,6 +615,17 @@ void lim_set_twt_peer_capabilities(struct mac_context *mac_ctx,
 				   struct qdf_mac_addr *peer_mac,
 				   tDot11fIEhe_cap *he_cap,
 				   tDot11fIEhe_op *he_op);
+
+/**
+ * lim_set_twt_ext_capabilities() - Update twt caps for 11n devices
+ * @mac_ctx: Pointer to mac context
+ * @peer_mac: peer mac address
+ * @ext_cap: pointer to Extended capabilities IE
+ *
+ */
+void lim_set_twt_ext_capabilities(struct mac_context *mac_ctx,
+				  struct qdf_mac_addr *peer_mac,
+				  struct s_ext_cap *ext_cap);
 #else
 static inline
 void lim_fill_roamed_peer_twt_caps(struct mac_context *mac_ctx, uint8_t vdev_id,
@@ -530,6 +637,12 @@ void lim_set_twt_peer_capabilities(struct mac_context *mac_ctx,
 				    struct qdf_mac_addr *peer_mac,
 				    tDot11fIEhe_cap *he_cap,
 				    tDot11fIEhe_op *he_op)
+{}
+
+static inline
+void lim_set_twt_ext_capabilities(struct mac_context *mac_ctx,
+				  struct qdf_mac_addr *peer_mac,
+				  struct s_ext_cap *ext_cap)
 {}
 #endif
 
@@ -545,10 +658,43 @@ void lim_set_twt_peer_capabilities(struct mac_context *mac_ctx,
 void lim_get_basic_rates(tSirMacRateSet *b_rates, uint32_t chan_freq);
 
 /**
+ * lim_disable_ht_he_dynamic_smps() - disable dynamic SMPS for STA/P2P client
+ *@session: pe session
+ *@chan_freq: channel frequency
+ *
+ * When connecting with a 2.4 GHz only STA or a P2P client, disable STA HT and
+ * HE dynamic SMPS capabilities.
+ *
+ * Return: None
+ */
+void
+lim_disable_ht_he_dynamic_smps(struct pe_session *session,
+			       qdf_freq_t chan_freq);
+
+#define FW_CTS2SELF_PROFILE 34
+
+/**
+ * lim_enable_cts_to_self_for_exempted_iot_ap() - enable cts to self for iot ap
+ * @mac_ctx: mac context
+ * @session: pe session
+ * @ie_ptr: ie pointer
+ * @ie_len: ie length
+ *
+ * Return: true on success else false
+ */
+bool lim_enable_cts_to_self_for_exempted_iot_ap(
+				       struct mac_context *mac_ctx,
+				       struct pe_session *session,
+				       uint8_t *ie_ptr,
+				       uint16_t ie_len);
+
+/**
  * lim_fill_pe_session() - Lim fill pe session
  * @mac_ctx: Pointer to mac context
  * @session: pe session
  * @bss_desc: Pointer to bss description
+ * @phy_mode: phy mode of scan entry
+ * @req_fail_status_code: Connect req fail status code pointer
  *
  * This api will fill lim pe session with info
  * from bss description
@@ -558,7 +704,208 @@ void lim_get_basic_rates(tSirMacRateSet *b_rates, uint32_t chan_freq);
 QDF_STATUS
 lim_fill_pe_session(struct mac_context *mac_ctx,
 		    struct pe_session *session,
-		    struct bss_description *bss_desc);
+		    struct bss_description *bss_desc,
+		    enum wlan_phymode phy_mode,
+		    enum wlan_status_code *req_fail_status_code);
+
+/**
+ * lim_is_he_dynamic_smps_enabled() - Check if Dynamic SMPS enabled in HE caps
+ * @session: PE session
+ *
+ * Return: True if Dynamic SMPS is enabled, False otherwise
+ */
+#ifdef WLAN_FEATURE_11AX
+bool lim_is_he_dynamic_smps_enabled(struct pe_session *session);
+#else
+static inline
+bool lim_is_he_dynamic_smps_enabled(struct pe_session *session)
+{
+	return false;
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/*
+ * lim_add_bcn_probe() - Add the probe resp to scan DB
+ * @pdev: PDEV object manager
+ * @bcn_probe: Pointer to bcn/probe
+ * @len: Length of frame.
+ * @is_gen_entry: is locally generated scan entry
+ * @freq: Freq on frame.
+ * @rssi: RSSI of the frame.
+ * @snr: SNR of frame
+ * @tsf_delta: TSF delta of frame
+ *
+ * Prepares the meta data to add the bcn/probe frame to
+ * scan DB.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+lim_add_bcn_probe(struct wlan_objmgr_pdev *pdev, uint8_t *bcn_probe,
+		  uint32_t len, bool is_gen_entry, qdf_freq_t freq,
+		  int32_t rssi, uint8_t snr, uint32_t tsf_delta);
+
+/**
+ * lim_update_mlo_mgr_info() - API to update mlo_mgr link info
+ * @mac_ctx: Pointer to mac context
+ * @vdev: vdev
+ * @link_addr: link address
+ * @link_id: Link id
+ * @freq: chan freq
+ *
+ * This api will update link sp[ecific info into mlo_mgr
+ *
+ * Return: qdf_status
+ */
+QDF_STATUS
+lim_update_mlo_mgr_info(struct mac_context *mac_ctx,
+			struct wlan_objmgr_vdev *vdev,
+			struct qdf_mac_addr *link_addr, uint8_t link_id,
+			uint16_t freq);
+/**
+ * lim_gen_link_specific_probe_rsp() - Generate link specific prb response
+ * @mac_ctx: Pointer to mac context
+ * @session_entry: pe session
+ * @rcvd_probe_resp: Pointer to received prb resp from AP.
+ * @probe_rsp: ptr to prb rsp
+ * @probe_rsp_len: length of prb rsp
+ * @rssi : rssi for link
+ *
+ * This api will generate link specific probe response
+ * and save in scan database.
+ *
+ * Return: qdf status
+ */
+QDF_STATUS
+lim_gen_link_specific_probe_rsp(struct mac_context *mac_ctx,
+				struct pe_session *session_entry,
+				tpSirProbeRespBeacon rcvd_probe_resp,
+				uint8_t *probe_rsp,
+				uint32_t probe_rsp_len,
+				int32_t rssi);
+/**
+ * lim_check_for_ml_probe_req() - check if ml probe req is sent
+ * @session: pe session
+ *
+ * Return qdf status
+ */
+QDF_STATUS lim_check_for_ml_probe_req(struct pe_session *session);
+
+/**
+ * lim_process_cu_for_probe_rsp() - process critical update for probe response
+ * @mac_ctx: Pointer to mac context
+ * @session: pe session
+ * @rx_packet_info: Received Rx packet
+ *
+ * This api will generate link specific probe response and invoke function
+ * to process critical update IEs
+ *
+ * Return: qdf status
+ */
+QDF_STATUS lim_process_cu_for_probe_rsp(struct mac_context *mac_ctx,
+					struct pe_session *session,
+					uint8_t *rx_packet_info);
+
+#else
+static inline QDF_STATUS
+lim_add_bcn_probe(struct wlan_objmgr_pdev *pdev, uint8_t *bcn_probe,
+		  uint32_t len, bool is_gen_entry, qdf_freq_t freq,
+		  int32_t rssi, uint8_t snr, uint32_t tsf_delta)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+lim_update_mlo_mgr_info(struct mac_context *mac_ctx,
+			struct wlan_objmgr_vdev *vdev,
+			struct qdf_mac_addr *link_addr, uint8_t link_id,
+			uint16_t freq)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+lim_gen_link_specific_probe_rsp(struct mac_context *mac_ctx,
+				struct pe_session *session_entry,
+				tpSirProbeRespBeacon rcvd_probe_resp,
+				uint8_t *probe_rsp,
+				uint32_t probe_rsp_len,
+				int32_t rssi)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+lim_check_for_ml_probe_req(struct pe_session *session)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+lim_process_cu_for_probe_rsp(struct mac_context *mac_ctx,
+			     struct pe_session *session,
+			     uint8_t *rx_packet_info)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+#ifdef WLAN_FEATURE_SR
+
+/**
+ * lim_update_vdev_sr_elements() - Update VDEV variable with
+ * parsed values received in SRP IE
+ * @session_entry: pe session
+ * @sta_ds: STA node
+ *
+ * Return void
+ */
+void lim_update_vdev_sr_elements(struct pe_session *session_entry,
+				 tpDphHashNode sta_ds);
+
+/**
+ * lim_process_srp_ie() - process srp ie during re/association
+ * @tpSirAssocRsp: assoc response
+ * @tpDphHashNode: sta node
+ *
+ * Return: success/failure
+ */
+QDF_STATUS lim_process_srp_ie(tpSirAssocRsp ar, tpDphHashNode sta_ds);
+
+/**
+ * lim_handle_sr_cap() - To handle SR(Spatial Reuse) capability
+ * of roamed AP
+ * @vdev: objmgr vdev
+ * @reason: reason for the update
+ *
+ * This function is to check and compare SR cap of previous and
+ * roamed AP and takes decision to send event to userspace.
+ *
+ * Return: None
+ */
+void lim_handle_sr_cap(struct wlan_objmgr_vdev *vdev,
+		       enum sr_osif_reason_code reason);
+
+#else
+static inline void
+lim_update_vdev_sr_elements(struct pe_session *session_entry,
+			    tpDphHashNode sta_ds)
+{
+}
+
+static inline
+QDF_STATUS lim_process_srp_ie(tpSirAssocRsp ar, tpDphHashNode sta_ds)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void
+lim_handle_sr_cap(struct wlan_objmgr_vdev *vdev,
+		  enum sr_osif_reason_code reason)
+{
+}
+#endif
 
 #if defined(WLAN_FEATURE_ROAM_OFFLOAD) && defined(WLAN_FEATURE_11BE_MLO)
 /**
@@ -623,12 +970,11 @@ lim_cm_fill_link_session(struct mac_context *mac_ctx,
  *
  * This api will create mlo peer called during mlo roaming scenario
  *
- * Return: none
+ * Return: QDF_STATUS
  */
-void lim_roam_mlo_create_peer(struct mac_context *mac,
-			      struct roam_offload_synch_ind *sync_ind,
-			      uint8_t vdev_id,
-			      uint8_t *peer_mac);
+QDF_STATUS lim_roam_mlo_create_peer(struct mac_context *mac,
+				    struct roam_offload_synch_ind *sync_ind,
+				    uint8_t vdev_id, uint8_t *peer_mac);
 
 /**
  * lim_mlo_roam_delete_link_peer() - Delete mlo link peer
@@ -670,12 +1016,12 @@ lim_cm_fill_link_session(struct mac_context *mac_ctx,
 	return QDF_STATUS_E_NOSUPPORT;
 }
 
-static inline void
+static inline QDF_STATUS
 lim_roam_mlo_create_peer(struct mac_context *mac,
 			 struct roam_offload_synch_ind *sync_ind,
-			 uint8_t vdev_id,
-			 uint8_t *peer_mac)
+			 uint8_t vdev_id, uint8_t *peer_mac)
 {
+	return QDF_STATUS_SUCCESS;
 }
 
 static inline void
@@ -685,8 +1031,180 @@ lim_mlo_roam_delete_link_peer(struct pe_session *pe_session,
 }
 #endif /* WLAN_FEATURE_ROAM_OFFLOAD && WLAN_FEATURE_11BE_MLO */
 
+#if defined(WLAN_FEATURE_11BE_MLO)
+/**
+ * lim_update_cuflag_bpcc_each_link() - Update cu flag and bpcc from
+ * rx mlo link info sync event to pe session.
+ * @cu_params: parameter of mlo link info
+ *
+ * Return: None
+ */
+void
+lim_update_cuflag_bpcc_each_link(struct mlo_mgmt_ml_info *cu_params);
+#endif
+
 enum ani_akm_type
 lim_get_connected_akm(struct pe_session *session, int32_t ucast_cipher,
 		      int32_t auth_mode, int32_t akm);
-/************************************************************/
+
+/**
+ * lim_get_encrypt_ed_type() - Get encrypt type
+ * @ucast_cipher: Ucast cipher
+ *
+ * Return: Encryption type enum
+ */
+tAniEdType lim_get_encrypt_ed_type(int32_t ucast_cipher);
+
+#ifdef WLAN_FEATURE_LL_LT_SAP
+/**
+ * lim_ll_sap_send_ecsa_action_frame() - Send ECSA action frame
+ * for LL_LT_SAP
+ * @vdev: vdev object
+ * @macaddr: peer mac addr
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_ll_sap_send_ecsa_action_frame(struct wlan_objmgr_vdev *vdev,
+					     uint8_t *macaddr);
+
+/**
+ * lim_ll_sap_continue_vdev_restart() - Continue vdev restart for LL_SAP
+ * @vdev: pointer to vdev object
+ *
+ * Return: None
+ */
+QDF_STATUS lim_ll_sap_continue_vdev_restart(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * lim_ll_sap_notify_chan_switch_started() - Notify channel switch started for
+ * LL_LT_SAP
+ *
+ * Return
+ */
+QDF_STATUS lim_ll_sap_notify_chan_switch_started(struct wlan_objmgr_vdev *vdev);
+#else
+static inline
+QDF_STATUS lim_ll_sap_send_ecsa_action_frame(struct wlan_objmgr_vdev *vdev,
+					     uint8_t *macaddr)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline
+QDF_STATUS lim_ll_sap_continue_vdev_restart(struct wlan_objmgr_vdev *vdev)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline
+QDF_STATUS lim_ll_sap_notify_chan_switch_started(struct wlan_objmgr_vdev *vdev)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
+/**
+ * lim_cfg_dsmps_for_iot_ap() - Configure dynamic SMPS for IOT AP
+ * @mac_ctx: mac context
+ * @session: pe session
+ * @bss_desc: bss descriptor
+ * @is_roaming: is roaming
+ *
+ * Configure DSMPS based on allowlist and denylist.
+ *
+ * Configuration Priority:
+ * - If allowlist is configured (non-empty), use allowlist logic
+ * - If allowlist is not configured (empty), use denylist logic
+ *
+ * Allowlist Solution:
+ * ==================
+ * Initial Connection:
+ *   1. AP not in allowlist:
+ *      - Send VDEV param 0x0 to disable DSMPS
+ *
+ *   2. AP in allowlist AND in vendor RSSI OUI list:
+ *      - Send VDEV param DSMPS_EN | DSMPS_BASE_ON_RSSI_EN to enable DSMPS with
+ *      - RSSI-based control
+ *
+ *   3. AP in allowlist AND NOT in vendor RSSI OUI list:
+ *      - Send VDEV param DSMPS_EN to enable DSMPS without RSSI-based control
+ *
+ * Roaming:
+ *   - Always send VDEV param 0x0 to disable DSMPS after roaming
+ *     (regardless of AP's presence in allowlist or RSSI OUI list)
+ *
+ * Denylist Solution:
+ * ==================
+ * Initial Connection or Roaming:
+ *   1. AP in denylist:
+ *      - Send VDEV param 0x0 to disable DSMPS
+ *
+ *   2. AP not in denylist AND in vendor RSSI OUI list:
+ *      - Send VDEV param DSMPS_EN | DSMPS_BASE_ON_RSSI_EN to enable DSMPS with
+ *      - RSSI-based control
+ *
+ *   3. AP not in denylist AND NOT in vendor RSSI OUI list:
+ *      - Send VDEV param DSMPS_EN to enable DSMPS without RSSI-based control
+ *
+ * Return: None
+ */
+void
+lim_cfg_dsmps_for_iot_ap(struct mac_context *mac_ctx,
+			 struct pe_session *session,
+			 struct bss_description *bss_desc,
+			 bool is_roaming);
+
+/**
+ * lim_set_amsdu_for_2g_oui() - Set amsdu for 2 GHz IOT AP
+ * @mac_ctx: mac context
+ * @session: pe session
+ * @bss_desc: bss descriptor
+ *
+ * Query action OUI database for IoT AP, set amsdu state in pe session
+ *
+ * Return: None
+ */
+void lim_set_amsdu_for_2g_oui(struct mac_context *mac_ctx,
+			      struct pe_session *session,
+			      struct bss_description *bss_desc);
+
+#ifdef DRIVER_PASSTHRU_MODE
+/**
+ * lim_passthrough_init_session() - Initialize PE session for passthrough mode
+ * @mac_ptr: Pointer to global MAC context
+ * @msg: Pointer to session creation message containing BSSID and vdev ID
+ *
+ * This function creates a new PE session for passthrough mode operation.
+ *
+ * Return: None
+ */
+void lim_passthrough_init_session(struct mac_context *mac_ptr,
+				  struct sir_create_session *msg);
+
+/**
+ * lim_passthrough_deinit_session() - Delete PE session for passthrough mode
+ * @mac_ptr: Pointer to global MAC context
+ * @msg: Pointer to session deletion message containing vdev ID
+ *
+ * This function deletes an existing PE session that was created for
+ * passthrough mode operation. It triggers the VDEV state machine to
+ * transition to DOWN state and then removes the session from PE.
+ *
+ * Return: None
+ */
+void lim_passthrough_deinit_session(struct mac_context *mac_ptr,
+				    struct sir_delete_session *msg);
+#else
+static inline
+void lim_passthrough_init_session(struct mac_context *mac_ptr,
+				  struct sir_create_session *msg)
+{
+}
+
+static inline
+void lim_passthrough_deinit_session(struct mac_context *mac_ptr,
+				    struct sir_delete_session *msg)
+{
+}
+#endif
 #endif /* __LIM_API_H */

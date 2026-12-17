@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -16,9 +16,9 @@
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
- /**
-  * DOC: Public APIs to perform operations on Global objects
-  */
+/**
+ * DOC: Public APIs to perform operations on Global objects
+ */
 
 #include <wlan_objmgr_cmn.h>
 #include <wlan_objmgr_global_obj.h>
@@ -36,8 +36,8 @@
 #include "wlan_objmgr_vdev_obj_i.h"
 #include <wlan_utility.h>
 
-/**
- ** APIs to Create/Delete Global object APIs
+/*
+ * APIs to Create/Delete Global object APIs
  */
 static QDF_STATUS wlan_objmgr_psoc_object_status(
 			struct wlan_objmgr_psoc *psoc)
@@ -187,6 +187,10 @@ struct wlan_objmgr_psoc *wlan_objmgr_psoc_obj_create(uint32_t phy_version,
 	}
 	wlan_minidump_log(psoc, sizeof(*psoc), psoc,
 			  WLAN_MD_OBJMGR_PSOC, "wlan_objmgr_psoc");
+
+	wlan_minidump_log(g_umac_glb_obj, sizeof(*g_umac_glb_obj), psoc,
+			  WLAN_MD_OBJMGR_GLOBAL, "wlan_objmgr_global");
+
 	obj_mgr_info("Created psoc %d", psoc->soc_objmgr.psoc_id);
 
 	return psoc;
@@ -218,6 +222,8 @@ static QDF_STATUS wlan_objmgr_psoc_obj_destroy(struct wlan_objmgr_psoc *psoc)
 	wlan_minidump_remove(psoc, sizeof(*psoc), psoc,
 			     WLAN_MD_OBJMGR_PSOC, "wlan_objmgr_psoc");
 
+	wlan_minidump_remove(g_umac_glb_obj, sizeof(*g_umac_glb_obj), psoc,
+			     WLAN_MD_OBJMGR_GLOBAL, "wlan_objmgr_global");
 	/* Invoke registered create handlers */
 	for (id = 0; id < WLAN_UMAC_MAX_COMPONENTS; id++) {
 		handler = g_umac_glb_obj->psoc_destroy_handler[id];
@@ -310,7 +316,7 @@ QDF_STATUS wlan_objmgr_psoc_component_obj_attach(
 	if (psoc->obj_state != WLAN_OBJ_STATE_PARTIALLY_CREATED)
 		return QDF_STATUS_SUCCESS;
 	/* If PSOC object status is partially created means, this API is
-	 * invoked with differnt context, this block should be executed for
+	 * invoked with different context, this block should be executed for
 	 * async components only
 	 */
 	/* Derive status */
@@ -327,7 +333,7 @@ QDF_STATUS wlan_objmgr_psoc_component_obj_attach(
 	/* Notify components about the CREATION success/failure */
 	if ((obj_status == QDF_STATUS_SUCCESS) ||
 	    (obj_status == QDF_STATUS_E_FAILURE)) {
-		/* nofity object status */
+		/* notify object status */
 		for (i = 0; i < WLAN_UMAC_MAX_COMPONENTS; i++) {
 			stat_handler = g_umac_glb_obj->psoc_status_handler[i];
 			arg = g_umac_glb_obj->psoc_status_handler_arg[i];
@@ -364,7 +370,7 @@ QDF_STATUS wlan_objmgr_psoc_component_obj_detach(
 	wlan_psoc_obj_unlock(psoc);
 
 	/* If PSOC object status is partially created means, this API is
-	 * invoked with differnt context, this block should be executed for
+	 * invoked with different context, this block should be executed for
 	 * async components only
 	 */
 	if ((psoc->obj_state == WLAN_OBJ_STATE_PARTIALLY_DELETED) ||
@@ -495,7 +501,7 @@ QDF_STATUS wlan_objmgr_iterate_obj_list_all(
 	struct wlan_objmgr_peer *peer_next;
 	uint16_t max_vdev_cnt;
 
-	/* If caller requests for lock free opeation, do not acquire,
+	/* If caller requests for lock free operation, do not acquire,
 	 * handler will handle the synchronization
 	 */
 
@@ -557,7 +563,7 @@ qdf_export_symbol(wlan_objmgr_iterate_obj_list_all);
  * @obj_type: PDEV_OP/VDEV_OP/PEER_OP
  * @handler: the handler will be called for each object of requested type
  *            the handler should be implemented to perform required operation
- * @arg:     agruments passed by caller
+ * @arg:     arguments passed by caller
  *
  * API to be used for performing the operations on all PDEV/VDEV/PEER objects
  * of psoc with lock protected
@@ -581,7 +587,7 @@ static QDF_STATUS wlan_objmgr_iterate_obj_list_all_noref(
 	struct wlan_objmgr_peer *peer_next;
 	uint16_t max_vdev_cnt;
 
-	/* If caller requests for lock free opeation, do not acquire,
+	/* If caller requests for lock free operation, do not acquire,
 	 * handler will handle the synchronization
 	 */
 	wlan_psoc_obj_lock(psoc);
@@ -870,6 +876,7 @@ struct wlan_objmgr_pdev *wlan_objmgr_get_pdev_by_id_no_state(
 
 	return pdev;
 }
+
 QDF_STATUS wlan_objmgr_psoc_vdev_attach(struct wlan_objmgr_psoc *psoc,
 					struct wlan_objmgr_vdev *vdev)
 {
@@ -879,6 +886,12 @@ QDF_STATUS wlan_objmgr_psoc_vdev_attach(struct wlan_objmgr_psoc *psoc,
 
 	wlan_psoc_obj_lock(psoc);
 	objmgr = &psoc->soc_objmgr;
+
+	/* For bridge vdevs allocate vdev ids at the end */
+	if ((vdev->vdev_objmgr.c_flags & WLAN_MLO_BRIDGE_VAP) &&
+	    (objmgr->max_vdev_count > WLAN_MAX_PDEV_BRIDGE_VDEVS))
+		id = objmgr->max_vdev_count - WLAN_MAX_PDEV_BRIDGE_VDEVS;
+
 	/* Find first free vdev id */
 	while ((id < objmgr->max_vdev_count)) {
 		if (qdf_test_bit(id, objmgr->wlan_vdev_id_map)) {
@@ -1345,22 +1358,25 @@ static QDF_STATUS wlan_peer_bssid_match(struct wlan_objmgr_peer *peer,
 		return QDF_STATUS_E_FAILURE;
 }
 
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
 /**
- * wlan_obj_psoc_peerlist_get_peer_by_pdev_id() - get peer from
+ * wlan_obj_psoc_peerlist_get_peer_by_pdev_id_debug() - get peer from
  *                                                      psoc peer list
- * @psoc: PSOC object
+ * @obj_list: Peer object list
  * @macaddr: MAC address
- * #pdev_id: Pdev id
+ * @pdev_id: Pdev id
+ * @dbg_id: id of the caller
+ * @func: function name
+ * @line: line number
  *
  * API to finds peer object pointer by MAC addr and pdev id from hash list
  *
  * Return: peer pointer
  *         NULL on FAILURE
  */
-#ifdef WLAN_OBJMGR_REF_ID_TRACE
 static struct wlan_objmgr_peer
 	*wlan_obj_psoc_peerlist_get_peer_by_pdev_id_debug(
-				qdf_list_t *obj_list, uint8_t *macaddr,
+				qdf_list_t *obj_list, const uint8_t *macaddr,
 				uint8_t pdev_id, wlan_objmgr_ref_dbgid dbg_id,
 				const char *func, int line)
 {
@@ -1389,8 +1405,21 @@ static struct wlan_objmgr_peer
 	return NULL;
 }
 #else
+/**
+ * wlan_obj_psoc_peerlist_get_peer_by_pdev_id() - get peer from
+ *                                                      psoc peer list
+ * @obj_list: Peer object list
+ * @macaddr: MAC address
+ * @pdev_id: Pdev id
+ * @dbg_id: id of the caller
+ *
+ * API to finds peer object pointer by MAC addr and pdev id from hash list
+ *
+ * Return: peer pointer
+ *         NULL on FAILURE
+ */
 static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_by_pdev_id(
-				qdf_list_t *obj_list, uint8_t *macaddr,
+				qdf_list_t *obj_list, const uint8_t *macaddr,
 				uint8_t pdev_id, wlan_objmgr_ref_dbgid dbg_id)
 {
 	struct wlan_objmgr_peer *peer;
@@ -1418,17 +1447,20 @@ static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_by_pdev_id(
 }
 #endif
 
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
 /**
- * wlan_obj_psoc_peerlist_get_peer() - get peer from psoc peer list
- * @psoc: PSOC object
+ * wlan_obj_psoc_peerlist_get_peer_debug() - get peer from psoc peer list
+ * @obj_list: Peer object list
  * @macaddr: MAC address
+ * @dbg_id: id of the caller
+ * @func: function name
+ * @line: line number
  *
  * API to finds peer object pointer by MAC addr from hash list
  *
  * Return: peer pointer
  *         NULL on FAILURE
  */
-#ifdef WLAN_OBJMGR_REF_ID_TRACE
 static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_debug(
 		qdf_list_t *obj_list, uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id,
@@ -1458,6 +1490,17 @@ static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_debug(
 	return NULL;
 }
 #else
+/**
+ * wlan_obj_psoc_peerlist_get_peer() - get peer from psoc peer list
+ * @obj_list: Peer object list
+ * @macaddr: MAC address
+ * @dbg_id: id of the caller
+ *
+ * API to finds peer object pointer by MAC addr from hash list
+ *
+ * Return: peer pointer
+ *         NULL on FAILURE
+ */
 static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer(
 		qdf_list_t *obj_list, uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id)
@@ -1486,18 +1529,21 @@ static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer(
 }
 #endif
 
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
 /**
- * wlan_obj_psoc_peerlist_get_peer_logically_deleted() - get peer
+ * wlan_obj_psoc_peerlist_get_peer_logically_deleted_debug() - get peer
  * from psoc peer list
- * @psoc: PSOC object
+ * @obj_list: Peer object list
  * @macaddr: MAC address
+ * @dbg_id: id of the caller
+ * @func: function name
+ * @line: line number
  *
  * API to finds peer object pointer of logically deleted peer
  *
  * Return: peer pointer
  *         NULL on FAILURE
  */
-#ifdef WLAN_OBJMGR_REF_ID_TRACE
 static struct wlan_objmgr_peer *
 		wlan_obj_psoc_peerlist_get_peer_logically_deleted_debug(
 				qdf_list_t *obj_list, uint8_t *macaddr,
@@ -1532,6 +1578,18 @@ static struct wlan_objmgr_peer *
 	return NULL;
 }
 #else
+/**
+ * wlan_obj_psoc_peerlist_get_peer_logically_deleted() - get peer
+ * from psoc peer list
+ * @obj_list: Peer object list
+ * @macaddr: MAC address
+ * @dbg_id: id of the caller
+ *
+ * API to finds peer object pointer of logically deleted peer
+ *
+ * Return: peer pointer
+ *         NULL on FAILURE
+ */
 static struct wlan_objmgr_peer *
 			wlan_obj_psoc_peerlist_get_peer_logically_deleted(
 				qdf_list_t *obj_list, uint8_t *macaddr,
@@ -1644,14 +1702,19 @@ static struct wlan_objmgr_peer
 }
 #endif
 
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
 /**
- * wlan_obj_psoc_peerlist_get_peer_by_mac_n_bssid() - get peer
+ * wlan_obj_psoc_peerlist_get_peer_by_mac_n_bssid_debug() - get peer
  *                                                    from psoc peer
  *                                                    list using mac and vdev
  *                                                    self mac
- * @psoc: PSOC object
+ * @obj_list: Peer object list
  * @macaddr: MAC address
  * @bssid: BSSID address
+ * @pdev_id: Pdev id
+ * @dbg_id: id of the caller
+ * @func: function name
+ * @line: line number
  *
  * API to finds peer object pointer by MAC addr and BSSID from
  * peer hash list, bssid check is done on matching peer
@@ -1659,7 +1722,6 @@ static struct wlan_objmgr_peer
  * Return: peer pointer
  *         NULL on FAILURE
  */
-#ifdef WLAN_OBJMGR_REF_ID_TRACE
 static struct wlan_objmgr_peer
 		*wlan_obj_psoc_peerlist_get_peer_by_mac_n_bssid_debug(
 					qdf_list_t *obj_list, uint8_t *macaddr,
@@ -1701,6 +1763,23 @@ static struct wlan_objmgr_peer
 	return NULL;
 }
 #else
+/**
+ * wlan_obj_psoc_peerlist_get_peer_by_mac_n_bssid() - get peer
+ *                                                    from psoc peer
+ *                                                    list using mac and vdev
+ *                                                    self mac
+ * @obj_list: Peer object list
+ * @macaddr: MAC address
+ * @bssid: BSSID address
+ * @pdev_id: Pdev id
+ * @dbg_id: id of the caller
+ *
+ * API to finds peer object pointer by MAC addr and BSSID from
+ * peer hash list, bssid check is done on matching peer
+ *
+ * Return: peer pointer
+ *         NULL on FAILURE
+ */
 static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_by_mac_n_bssid(
 					qdf_list_t *obj_list, uint8_t *macaddr,
 					uint8_t *bssid, uint8_t pdev_id,
@@ -1796,14 +1875,16 @@ static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_no_state(
 }
 #endif
 
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
 /**
- * wlan_obj_psoc_populate_logically_del_peerlist_by_mac_n_bssid() -
+ * wlan_obj_psoc_populate_logically_del_peerlist_by_mac_n_bssid_debug() -
  *                                           get peer
  *                                           from psoc peer list using
  *                                           mac and vdev self mac
  * @obj_list: peer object list
  * @macaddr: MAC address
  * @bssid: BSSID address
+ * @pdev_id: pdev id
  * @dbg_id: id of the caller
  * @func: function name
  * @line: line number
@@ -1817,7 +1898,6 @@ static struct wlan_objmgr_peer *wlan_obj_psoc_peerlist_get_peer_no_state(
  * Return: list of peer pointers
  *         NULL on FAILURE
  */
-#ifdef WLAN_OBJMGR_REF_ID_TRACE
 static qdf_list_t
 	*wlan_obj_psoc_populate_logically_del_peerlist_by_mac_n_bssid_debug(
 				qdf_list_t *obj_list, uint8_t *macaddr,
@@ -1903,6 +1983,26 @@ static qdf_list_t
 	}
 }
 #else
+/**
+ * wlan_obj_psoc_populate_logically_del_peerlist_by_mac_n_bssid() -
+ *                                           get peer
+ *                                           from psoc peer list using
+ *                                           mac and vdev self mac
+ * @obj_list: peer object list
+ * @macaddr: MAC address
+ * @bssid: BSSID address
+ * @pdev_id: pdev id
+ * @dbg_id: id of the caller
+ *
+ * API to finds peer object pointer by MAC addr and BSSID from
+ * peer hash list for a node which is in logically deleted state,
+ * bssid check is done on matching peer
+ *
+ * Caller to free the list allocated in this function
+ *
+ * Return: list of peer pointers
+ *         NULL on FAILURE
+ */
 static qdf_list_t
 	*wlan_obj_psoc_populate_logically_del_peerlist_by_mac_n_bssid(
 				qdf_list_t *obj_list, uint8_t *macaddr,
@@ -2076,7 +2176,7 @@ QDF_STATUS wlan_objmgr_psoc_peer_detach(struct wlan_objmgr_psoc *psoc,
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
-			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
+			const uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line)
 {
 	struct wlan_objmgr_psoc_objmgr *objmgr;
@@ -2116,7 +2216,7 @@ qdf_export_symbol(wlan_objmgr_get_peer_debug);
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
-			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id)
+			const uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id)
 {
 	struct wlan_objmgr_psoc_objmgr *objmgr;
 	uint8_t hash_index;
@@ -2166,6 +2266,8 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_debug(
 
 	if (!macaddr)
 		return NULL;
+	if (!psoc)
+		return NULL;
 
 	/* psoc lock should be taken before peer list lock */
 	wlan_psoc_obj_lock(psoc);
@@ -2201,6 +2303,8 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac(
 	struct wlan_peer_list *peer_list;
 
 	if (!macaddr)
+		return NULL;
+	if (!psoc)
 		return NULL;
 
 	/* psoc lock should be taken before peer list lock */
@@ -2559,27 +2663,6 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_no_state(
 qdf_export_symbol(wlan_objmgr_get_peer_no_state);
 #endif
 
-/**
- * wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev() -
- *                                                           get peer from psoc
- *                                                           peer list using
- *                                                           mac and vdev
- *                                                           self mac
- * @psoc: PSOC object
- * @pdev_id: Pdev id
- * @macaddr: MAC address
- * @bssid: BSSID address. NULL mac means search all.
- * @dbg_id: id of the caller
- * @func: function name
- * @line: line number
- *
- * API to finds peer object pointer by MAC addr and BSSID from
- * peer hash list, bssid check is done on matching peer
- *
- * Return: list of peer pointer pointers
- *         NULL on FAILURE
- */
-
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
 qdf_list_t *wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
@@ -2768,9 +2851,8 @@ static void wlan_objmgr_psoc_peer_ref_print(struct wlan_objmgr_psoc *psoc,
 	vdev_id = wlan_vdev_get_id(wlan_peer_get_vdev(peer));
 	wlan_peer_obj_unlock(peer);
 
-	obj_mgr_alert("Peer MAC:%02x:%02x:%02x:%02x:%02x:%02x state:%d vdev_id:%d",
-		  macaddr[0], macaddr[1], macaddr[2], macaddr[3],
-		  macaddr[4], macaddr[5], obj_state, vdev_id);
+	obj_mgr_alert("Peer MAC:" QDF_MAC_ADDR_FMT "state:%d vdev_id:%d",
+		      QDF_MAC_ADDR_REF(macaddr), obj_state, vdev_id);
 	wlan_objmgr_print_peer_ref_ids(peer, QDF_TRACE_LEVEL_FATAL);
 }
 
@@ -2987,10 +3069,10 @@ uint32_t wlan_objmgr_psoc_check_for_peer_leaks(struct wlan_objmgr_psoc *psoc)
 	obj_mgr_alert("----------------------------------------------------");
 
 	wlan_objmgr_for_each_psoc_vdev(psoc, vdev_id, vdev) {
-		struct wlan_objmgr_peer *peer;
+		struct wlan_objmgr_peer *peer, *next;
 
 		wlan_vdev_obj_lock(vdev);
-		wlan_objmgr_for_each_vdev_peer(vdev, peer) {
+		wlan_objmgr_for_each_vdev_peer(vdev, peer, next) {
 			wlan_peer_obj_lock(peer);
 			leaks += qdf_atomic_read(&peer->peer_objmgr.ref_cnt);
 			wlan_objmgr_print_peer_ref_leaks(peer, vdev_id);

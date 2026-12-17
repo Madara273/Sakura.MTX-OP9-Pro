@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -15,6 +15,8 @@
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
+
+#if defined(WLAN_SUPPORT_TWT)
 
 /**
  * wlan_twt_is_max_sessions_reached() - Check if the maximum number of
@@ -126,6 +128,17 @@ wlan_twt_nudge_req(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_twt_ac_pdev_param_send(struct wlan_objmgr_psoc *psoc,
 				       enum twt_traffic_ac twt_ac);
 
+/**
+ * wlan_twt_send_unavailability_mode() - Send TWT unavailability mode
+ * @psoc: Pointer to PSOC object
+ * @vdev: Pointer to vdev object
+ * @unavailability_mode: unavailability mode value
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_twt_send_unavailability_mode(struct wlan_objmgr_psoc *psoc,
+					     struct wlan_objmgr_vdev *vdev,
+					     bool unavailability_mode);
 /**
  * wlan_twt_is_setup_in_progress() - Get if TWT setup command is in progress
  * for given dialog id
@@ -278,7 +291,7 @@ wlan_twt_get_session_state(struct wlan_objmgr_psoc *psoc,
  * @peer_mac: Pointer to peer mac address
  * @dialog_id: Dialog id
  * @cmd: TWT command
- * @active_cmd: Fill the active command in this output parameter
+ * @pactive_cmd: Fill the active command in this output parameter
  *
  * Return: True if given command is in progress.
  */
@@ -291,14 +304,18 @@ bool wlan_twt_is_command_in_progress(struct wlan_objmgr_psoc *psoc,
 /**
  * wlan_twt_set_work_params() - Set TWT work params
  * @vdev: vdev pointer
- * @params: TWT add dialog params
+ * @peer_mac: mac address of peer
+ * @dialog_id: dialog_id of TWT session
+ * @is_ps_disabled: Whether power save is disabled or not
  * @twt_next_action: Set next action to do before work scheduled
  *
  * Return: None
  */
 void wlan_twt_set_work_params(
 			struct wlan_objmgr_vdev *vdev,
-			struct twt_add_dialog_complete_event_param *params,
+			struct qdf_mac_addr *peer_mac,
+			uint8_t dialog_id,
+			bool is_ps_disabled,
 			uint32_t twt_next_action);
 
 /**
@@ -312,3 +329,323 @@ void wlan_twt_set_work_params(
 void wlan_twt_get_work_params(struct wlan_objmgr_vdev *vdev,
 			      struct twt_work_params *params,
 			      uint32_t *next_action);
+
+/*
+ * wlan_twt_cfg_get_wake_dur_and_interval() - Get TWT wake duration and wake
+ * interval of peer.
+ * @psoc: Pointer to psoc object
+ * @vdev_id: Vdev Id
+ * @peer_mac: Peer mac address
+ * @dialog_id: Dialog Id
+ * @wake_dur: TWT wake duration
+ * @wake_interval: TWT wake interval
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_twt_cfg_get_wake_dur_and_interval(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id,
+				       struct qdf_mac_addr *peer_mac,
+				       uint32_t *dialog_id,
+				       uint32_t *wake_dur,
+				       uint32_t *wake_interval);
+
+/**
+ * wlan_is_twt_session_present_for_given_peer() - Check whether TWT
+ * session is present for a given peer
+ * @psoc: psoc object
+ * @peer_macaddr: peer macaddr
+ *
+ * Return: boolean value
+ */
+bool
+wlan_is_twt_session_present_for_given_peer(struct wlan_objmgr_psoc *psoc,
+					   uint8_t *peer_macaddr);
+
+/**
+ * wlan_twt_set_requestor_enable_cmd_in_progress - Check and set TWT requestor
+ * enable command in progress
+ * @psoc: Pointer to psoc object
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_twt_set_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_twt_reset_requestor_enable_cmd_in_progress - Reset TWT requestor
+ * enable command in progress
+ * @psoc: Pointer to psoc object
+ *
+ * Return: None
+ */
+void
+wlan_twt_reset_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_twt_tgt_caps_get_wake_dur_and_wake_intvl() - get min_max_wake_dur
+ * and min_max_wake_intvl supported by firmware
+ * @psoc: psoc pointer
+ * @min_wake_dur: min wake_dur supported by firmware
+ * @max_wake_dur: max wake_dur supported by firmware
+ * @min_wake_intvl: min wake_intvl supported by firmware
+ * @max_wake_intvl: max wake_intvl supported by firmware
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_twt_tgt_caps_get_wake_dur_and_wake_intvl(
+				struct wlan_objmgr_psoc *psoc,
+				uint32_t *min_wake_dur,
+				uint32_t *max_wake_dur,
+				uint32_t *min_wake_intvl,
+				uint32_t *max_wake_intvl);
+
+/**
+ * wlan_twt_send_responder_disable_per_vdev - send TWT responder disable command
+ * per VDEV to tFW.
+ * @psoc: Pointer to PSOC object
+ * @vdev_id: VDEV ID
+ *
+ * Return: QDF status
+ */
+QDF_STATUS
+wlan_twt_send_responder_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id);
+#else
+
+static inline bool
+wlan_twt_is_max_sessions_reached(struct wlan_objmgr_psoc *psoc,
+				 struct qdf_mac_addr *peer_mac,
+				 uint8_t dialog_id)
+{
+	return true;
+}
+
+static inline QDF_STATUS
+wlan_twt_set_command_in_progress(struct wlan_objmgr_psoc *psoc,
+				 struct qdf_mac_addr *peer_mac,
+				 uint8_t dialog_id,
+				 enum wlan_twt_commands cmd)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_setup_req(struct wlan_objmgr_psoc *psoc,
+		   struct twt_add_dialog_param *req,
+		   void *context)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_teardown_req(struct wlan_objmgr_psoc *psoc,
+		      struct twt_del_dialog_param *req,
+		      void *context)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_pause_req(struct wlan_objmgr_psoc *psoc,
+		   struct twt_pause_dialog_cmd_param *req,
+		   void *context)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_resume_req(struct wlan_objmgr_psoc *psoc,
+		    struct twt_resume_dialog_cmd_param *req,
+		    void *context)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_nudge_req(struct wlan_objmgr_psoc *psoc,
+		   struct twt_nudge_dialog_cmd_param *req,
+		   void *context)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_ac_pdev_param_send(struct wlan_objmgr_psoc *psoc,
+			    enum twt_traffic_ac twt_ac)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS wlan_twt_send_unavailability_mode(struct wlan_objmgr_psoc *psoc,
+					     struct wlan_objmgr_vdev *vdev,
+					     bool unavailability_mode)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wlan_twt_send_responder_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline bool
+wlan_twt_is_setup_in_progress(struct wlan_objmgr_psoc *psoc,
+			      struct qdf_mac_addr *peer_mac,
+			      uint8_t dialog_id)
+{
+	return true;
+}
+
+static inline QDF_STATUS
+wlan_twt_setup_complete_event_handler(struct wlan_objmgr_psoc *psoc,
+				   struct twt_add_dialog_complete_event *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_ack_event_handler(struct wlan_objmgr_psoc *psoc,
+			   struct twt_ack_complete_event_param *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_teardown_complete_event_handler(struct wlan_objmgr_psoc *psoc,
+			     struct twt_del_dialog_complete_event_param *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_pause_complete_event_handler(struct wlan_objmgr_psoc *psoc,
+			  struct twt_pause_dialog_complete_event_param *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_resume_complete_event_handler(struct wlan_objmgr_psoc *psoc,
+			  struct twt_resume_dialog_complete_event_param *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_nudge_complete_event_handler(struct wlan_objmgr_psoc *psoc,
+			   struct twt_nudge_dialog_complete_event_param *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_notify_event_handler(struct wlan_objmgr_psoc *psoc,
+			      struct twt_notify_event_param *event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_twt_init_context(struct wlan_objmgr_psoc *psoc,
+		      struct qdf_mac_addr *peer_mac,
+		      uint8_t dialog_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS wlan_twt_update_beacon_template(void)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+bool wlan_twt_is_setup_done(struct wlan_objmgr_psoc *psoc,
+			    struct qdf_mac_addr *peer_mac, uint8_t dialog_id)
+{
+	return true;
+}
+
+static inline
+enum wlan_twt_session_state
+wlan_twt_get_session_state(struct wlan_objmgr_psoc *psoc,
+			   struct qdf_mac_addr *peer_mac, uint8_t dialog_id)
+{
+	return WLAN_TWT_SETUP_STATE_NOT_ESTABLISHED;
+}
+
+static inline
+bool wlan_twt_is_command_in_progress(struct wlan_objmgr_psoc *psoc,
+				     struct qdf_mac_addr *peer_mac,
+				     uint8_t dialog_id,
+				     enum wlan_twt_commands cmd,
+				     enum wlan_twt_commands *pactive_cmd)
+{
+	return true;
+}
+
+static inline
+void wlan_twt_set_work_params(
+			struct wlan_objmgr_vdev *vdev,
+			struct twt_add_dialog_complete_event_param *params,
+			uint32_t twt_next_action)
+{
+}
+
+static inline
+void wlan_twt_get_work_params(struct wlan_objmgr_vdev *vdev,
+			      struct twt_work_params *params,
+			      uint32_t *next_action)
+{
+}
+
+QDF_STATUS
+wlan_twt_cfg_get_wake_dur_and_interval(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id,
+				       struct qdf_mac_addr *peer_mac,
+				       uint32_t *dialog_id,
+				       uint32_t *wake_dur,
+				       uint32_t *wake_interval)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+bool
+wlan_is_twt_session_present_for_given_peer(struct wlan_objmgr_psoc *psoc,
+					   uint8_t *peer_macaddr)
+{
+	return 0;
+}
+
+static inline QDF_STATUS
+wlan_twt_set_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void
+wlan_twt_reset_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+}
+
+QDF_STATUS
+wlan_twt_tgt_caps_get_wake_dur_and_wake_intvl(
+				struct wlan_objmgr_psoc *psoc,
+				uint32_t *min_wake_dur,
+				uint32_t *max_wake_dur,
+				uint32_t *min_wake_intvl,
+				uint32_t *max_wake_intvl)
+{
+	*min_wake_dur = 0;
+	*max_wake_dur = 0;
+	*min_wake_intvl = 0;
+	*max_wake_intvl = 0;
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif

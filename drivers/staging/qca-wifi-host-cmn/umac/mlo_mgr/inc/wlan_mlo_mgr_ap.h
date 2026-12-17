@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -23,9 +23,17 @@
 
 #include <wlan_mlo_mgr_cmn.h>
 #include <wlan_mlo_mgr_public_structs.h>
+#include "wlan_mlo_mgr_msgq.h"
 
 #define WLAN_RESV_AID_BITS 0xc000
 #define WLAN_AID(b)    ((b) & ~0xc000)
+
+/**
+ * AP_REMOVAL_TIMER_TBTT_MAX - Maximum value for AP removal timer in TBTT units
+ * This defines the maximum timeout value for MLO SAP link removal operations
+ */
+#define AP_REMOVAL_TIMER_TBTT_MAX 0xFFFF
+
 /**
  * mlo_ap_vdev_attach() - update vdev obj and vdev count to
  *                         wlan_mlo_dev_context
@@ -39,11 +47,94 @@ bool mlo_ap_vdev_attach(struct wlan_objmgr_vdev *vdev,
 			uint8_t link_id,
 			uint16_t vdev_count);
 
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
+/**
+ * mlo_ap_get_bridge_vdev_list() - get mlo bridge vdev list
+ * @vdev: vdev pointer
+ * @vdev_count: vdev count
+ * @wlan_bridge_vdev_list: bridge vdev list
+ *
+ * This API gets all partner bridge vdevs.
+ *
+ * It takes references for all vdev's with bit set in the list. Callers
+ * of this API should properly release references before destroying the
+ * list.
+ *
+ * Return: None
+ */
+void mlo_ap_get_bridge_vdev_list(struct wlan_objmgr_vdev *vdev,
+				 uint16_t *vdev_count,
+				 struct wlan_objmgr_vdev **wlan_bridge_vdev_list);
+
+/**
+ * mlo_ap_get_bridge_vdev_count() - get mlo bridge vdev count
+ * @mld_ctx: mld context
+ * @vdev_count: vdev count
+ *
+ * This API gets count of all partner bridge vdevs
+ *
+ * Return: None
+ */
+QDF_STATUS mlo_ap_get_bridge_vdev_count(struct wlan_mlo_dev_context *mld_ctx,
+					uint16_t *vdev_count);
+
+/**
+ * mlo_ap_get_vdev_list_no_flag() - get mlo vdev list
+ * @vdev: vdev pointer
+ * @vdev_count: vdev count
+ * @wlan_vdev_list: vdev list
+ *
+ * This API gets all partner vdev's without checking for WLAN_VDEV_FEXT2_MLO.
+ *
+ * It takes references for all vdev's with bit set in the list. Callers
+ * of this API should properly release references before destroying the
+ * list.
+ *
+ * Return: None
+ */
+void mlo_ap_get_vdev_list_no_flag(struct wlan_objmgr_vdev *vdev,
+				  uint16_t *vdev_count,
+				  struct wlan_objmgr_vdev **wlan_vdev_list);
+#else
+static inline void
+mlo_ap_get_bridge_vdev_list(struct wlan_objmgr_vdev *vdev,
+			    uint16_t *vdev_count,
+			    struct wlan_objmgr_vdev **wlan_bridge_vdev_list)
+{
+}
+
+static inline QDF_STATUS
+mlo_ap_get_bridge_vdev_count(struct wlan_mlo_dev_context *mld_ctx,
+			     uint16_t *vdev_count)
+{
+	if (!vdev_count)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	*vdev_count = 0;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void
+mlo_ap_get_vdev_list_no_flag(struct wlan_objmgr_vdev *vdev,
+			     uint16_t *vdev_count,
+			     struct wlan_objmgr_vdev **wlan_vdev_list)
+{
+}
+#endif
+
 /**
  * mlo_ap_get_vdev_list() - get mlo vdev list
  * @vdev: vdev pointer
  * @vdev_count: vdev count
  * @wlan_vdev_list: vdev list
+ *
+ * This API gets all partner vdev's which have WLAN_VDEV_FEXT2_MLO bit
+ * set.
+ *
+ * It takes references for all vdev's with bit set in the list. Callers
+ * of this API should properly release references before destroying the
+ * list.
  *
  * Return: None
  */
@@ -52,13 +143,80 @@ void mlo_ap_get_vdev_list(struct wlan_objmgr_vdev *vdev,
 			  struct wlan_objmgr_vdev **wlan_vdev_list);
 
 /**
+ * mlo_get_first_vdev_by_ml_peer() - get first vdev from MLO peer context
+ * @mlo_peer_ctx: MLO peer ctx
+ *
+ * Return: first vdev pointer or NULL
+ */
+struct wlan_objmgr_vdev *mlo_get_first_vdev_by_ml_peer(
+				struct wlan_mlo_peer_context *mlo_peer_ctx);
+/**
+ * mlo_peer_get_vdev_list() - get mlo peer vdev list
+ * @peer: peer pointer
+ * @vdev_count: vdev count
+ * @wlan_vdev_list: vdev list
+ *
+ * This API gets all partner vdev's which have WLAN_VDEV_FEXT2_MLO bit
+ * set.
+ *
+ * It takes references for all vdev's with bit set in the list. Callers
+ * of this API should properly release references before destroying the
+ * list.
+ *
+ * Return: None
+ */
+void mlo_peer_get_vdev_list(struct wlan_objmgr_peer *peer,
+			    uint16_t *vdev_count,
+			    struct wlan_objmgr_vdev **wlan_vdev_list);
+
+/**
+ * mlo_ap_get_active_vdev_list() - get mlo vdev list
+ * @vdev: vdev pointer
+ * @vdev_count: vdev count
+ * @wlan_vdev_list: vdev list
+ *
+ * This API gets all active partner vdev's which have WLAN_VDEV_FEXT2_MLO bit
+ * set.
+ *
+ * It takes references for all vdev's with bit set in the list. Callers
+ * of this API should properly release references before destroying the
+ * list.
+ *
+ * Return: None
+ */
+void mlo_ap_get_active_vdev_list(struct wlan_objmgr_vdev *vdev,
+				 uint16_t *vdev_count,
+				 struct wlan_objmgr_vdev **wlan_vdev_list);
+
+/**
+ * mlo_ap_get_partner_vdev_list_from_mld() - get partner vdev from MLD
+ *                                           vdev_list without checking
+ *                                           WLAN_VDEV_FEXT2_MLO bit
+ * @vdev: vdev pointer
+ * @vdev_count: vdev count
+ * @wlan_vdev_list: vdev list
+ *
+ * This API gets all partner vdev's irrespective of WLAN_VDEV_FEXT2_MLO
+ * bit. Ideally, it copies all partners of the MLD with references.
+ *
+ * It takes references for all vdev's in the list. The callers of this
+ * API should properly release references before destroying the list.
+ *
+ * Return: None
+ */
+void mlo_ap_get_partner_vdev_list_from_mld(
+		struct wlan_objmgr_vdev *vdev,
+		uint16_t *vdev_count,
+		struct wlan_objmgr_vdev **wlan_vdev_list);
+
+/**
  * mlo_ap_link_sync_wait_notify() - notify the mlo manager, once vdev
  *                                  enters WLAN_VDEV_SS_MLO_SYNC_WAIT
  * @vdev: vdev pointer
  *
- * Return: None
+ * Return: true if MLO_SYNC_COMPLETE is posted, else false
  */
-void mlo_ap_link_sync_wait_notify(struct wlan_objmgr_vdev *vdev);
+bool mlo_ap_link_sync_wait_notify(struct wlan_objmgr_vdev *vdev);
 
 /**
  * mlo_ap_link_start_rsp_notify - Notify that the link start is completed
@@ -109,6 +267,69 @@ void wlan_vdev_mlme_aid_mgr_max_aid_set(struct wlan_objmgr_vdev *vdev,
  */
 QDF_STATUS wlan_vdev_mlme_set_start_aid(struct wlan_objmgr_vdev *vdev,
 					uint16_t start_aid);
+
+/**
+ * wlan_vdev_mlme_get_start_aid() - set VDEV start AID
+ * @vdev: vdev pointer
+ *
+ * This function sets start AID for the VDEV
+ *
+ * Return: start AID
+ */
+uint16_t wlan_vdev_mlme_get_start_aid(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_mlo_vdev_init_mbss_aid_mgr() - Assigns tx vdev aid mgr to a VDEV
+ * @ml_dev: MLO DEV context
+ * @vdev: VDEV
+ * @tx_vdev: Transmit VDEV
+ *
+ * This function assigns Tx VDEV's AID mgr to non-Tx VDEV
+ *
+ * Return: SUCCESS if assigned successfully
+ */
+QDF_STATUS wlan_mlo_vdev_init_mbss_aid_mgr(struct wlan_mlo_dev_context *ml_dev,
+					   struct wlan_objmgr_vdev *vdev,
+					   struct wlan_objmgr_vdev *tx_vdev);
+
+/**
+ * wlan_mlo_vdev_deinit_mbss_aid_mgr() - Resets aid mgr to a non-Tx VDEV
+ * @mldev: MLO DEV context
+ * @vdev: VDEV
+ * @tx_vdev: Transmit VDEV
+ *
+ * This function resets AID mgr of non-Tx VDEV
+ *
+ * Return: SUCCESS if reset successfully
+ */
+QDF_STATUS wlan_mlo_vdev_deinit_mbss_aid_mgr(struct wlan_mlo_dev_context *mldev,
+					     struct wlan_objmgr_vdev *vdev,
+					     struct wlan_objmgr_vdev *tx_vdev);
+
+/**
+ * wlan_mlme_vdev_init_mbss_aid_mgr() - Assigns tx vdev aid mgr to a VDEV
+ * @vdev: VDEV
+ * @tx_vdev: Transmit VDEV
+ *
+ * This function assigns Tx VDEV's AID mgr to non-Tx VDEV
+ *
+ * Return: SUCCESS if assigned successfully
+ */
+QDF_STATUS wlan_mlme_vdev_init_mbss_aid_mgr(struct wlan_objmgr_vdev *vdev,
+					    struct wlan_objmgr_vdev *tx_vdev);
+
+/**
+ * wlan_mlme_vdev_deinit_mbss_aid_mgr() - Resets aid mgr to a non-Tx VDEV
+ * @vdev: VDEV
+ * @tx_vdev: Transmit VDEV
+ *
+ * This function resets AID mgr of non-Tx VDEV
+ *
+ * Return: SUCCESS if reset successfully
+ */
+QDF_STATUS wlan_mlme_vdev_deinit_mbss_aid_mgr(struct wlan_objmgr_vdev *vdev,
+					      struct wlan_objmgr_vdev *tx_vdev);
+
 /**
  * wlan_vdev_aid_mgr_init() - VDEV AID mgr init
  * @max_aid: max AID
@@ -319,18 +540,28 @@ QDF_STATUS mlme_set_aid(struct wlan_objmgr_vdev *vdev,
 uint16_t wlan_mlme_get_aid_count(struct wlan_objmgr_vdev *vdev);
 
 /**
+ * mlo_ap_update_max_ml_peer_ids() - public API to update max MLO peer ids
+ * @pdev_id: PDEV id
+ * @max_ml_peer_ids: maximum ml peer ids supported
+ *
+ * This function updated the maximum MLO peer ids supported for the psoc
+ */
+QDF_STATUS mlo_ap_update_max_ml_peer_ids(
+		uint32_t pdev_id, uint32_t max_ml_peer_ids);
+
+/**
  * mlo_ap_ml_peerid_alloc() - public API to allocate MLO peer id
  *
  * This function allocates MLO peer ID
  *
  * Return: mlo_peer_id on success,
-	 MLO_INVALID_PEER_ID on failure
+ *	 MLO_INVALID_PEER_ID on failure
  */
 uint16_t mlo_ap_ml_peerid_alloc(void);
 
 /**
  * mlo_ap_ml_peerid_free() - public API to free MLO peer id
- * @ml_peer_id: ML peer id
+ * @mlo_peer_id: ML peer id
  *
  * This function frees MLO peer ID
  *
@@ -356,7 +587,7 @@ void mlo_peer_assign_primary_umac(
  * mlo_peer_allocate_primary_umac() - Allocate Primary UMAC
  * @ml_dev: MLO DEV context
  * @ml_peer: MLO peer object
- * @link_vdev: link vdev array
+ * @link_vdevs: link vdev array
  *
  * This function allocates primary UMAC for a MLO peer
  *
@@ -404,4 +635,120 @@ void mlo_ap_vdev_quiet_clear(struct wlan_objmgr_vdev *vdev);
  * Return: true, if any index is set, else false
  */
 bool mlo_ap_vdev_quiet_is_any_idx_set(struct wlan_objmgr_vdev *vdev);
+
+#if defined(MESH_MODE_SUPPORT) && defined(WLAN_FEATURE_11BE_MLO)
+/**
+ * mlo_peer_populate_mesh_params() - Populate mesh parameters in ml_peer
+ * @ml_peer: ml_peer to which mesh config parameters need to be populated
+ * @ml_info: ml_info with mesh config associated with this link
+ *
+ * Return: void
+ */
+void mlo_peer_populate_mesh_params(
+		struct wlan_mlo_peer_context *ml_peer,
+		struct mlo_partner_info *ml_info);
+#else
+static inline
+void mlo_peer_populate_mesh_params(
+		struct wlan_mlo_peer_context *ml_peer,
+		struct mlo_partner_info *ml_info)
+{
+}
+#endif
+
+#ifdef UMAC_SUPPORT_MLNAWDS
+/**
+ * mlo_peer_populate_nawds_params() - Populate nawds parameters in ml_peer
+ * @ml_peer: ml_peer to which nawds config parameters need to be populated
+ * @ml_info: ml_info with nawds config associated with this link
+ *
+ * Return: void
+ */
+void mlo_peer_populate_nawds_params(
+		struct wlan_mlo_peer_context *ml_peer,
+		struct mlo_partner_info *ml_info);
+#else
+static inline
+void mlo_peer_populate_nawds_params(
+		struct wlan_mlo_peer_context *ml_peer,
+		struct mlo_partner_info *ml_info)
+{
+}
+#endif
+
+/**
+ * mlo_peer_create_get_frm_buf() - get frm_buf to peer_create
+ * @ml_peer: MLO peer
+ * @peer_create: pointer to peer_create_notif context
+ * @frm_buf: pointer to frame buffer to be cloned to peer_create
+ *
+ * Return: SUCCESS if
+ * - peer_create frame buffer cloned successfully in non NAWDS case Or
+ * - ml_peer is in NAWDS mode.
+ */
+QDF_STATUS mlo_peer_create_get_frm_buf(
+		struct wlan_mlo_peer_context *ml_peer,
+		struct peer_create_notif_s *peer_create,
+		qdf_nbuf_t frm_buf);
+
+/**
+ * wlan_mlo_ap_get_active_links() - Get number of active link VDEVs of MLD
+ * @vdev: vdev pointer
+ *
+ * Return: active vdev count.
+ */
+uint16_t wlan_mlo_ap_get_active_links(struct wlan_objmgr_vdev *vdev);
+
+#ifdef QCA_SUPPORT_PRIMARY_LINK_MIGRATE
+/**
+ * mlo_ap_ml_ptqm_peerid_free() - API to clear ml peer id bmap set for
+ * ptqm migration
+ * @ml_dev: ML dev pointer
+ * @mlo_peer_id: MLO peer id
+ *
+ * Return: none
+ */
+void mlo_ap_ml_ptqm_peerid_free(struct wlan_mlo_dev_context *ml_dev,
+				uint16_t mlo_peer_id);
+#else
+static inline
+void mlo_ap_ml_ptqm_peerid_free(struct wlan_mlo_dev_context *ml_dev,
+				uint16_t mlo_peer_id)
+{ }
+#endif /* QCA_SUPPORT_PRIMARY_LINK_MIGRATE */
+
+/**
+ * mlo_get_first_active_vdev_by_ml_dev_ctx() - API to get the first active
+ * vdev using MLO dev context.
+ * @dev_ctx:  ML dev pointer
+ *
+ * Return: Returns first active vdev from ml dev context.
+ */
+struct wlan_objmgr_vdev *mlo_get_first_active_vdev_by_ml_dev_ctx(
+				struct wlan_mlo_dev_context *dev_ctx);
+
+#ifdef WLAN_FEATURE_MLO_SAP_LINK_REMOVAL
+/**
+ * wlan_mlo_link_removal_cmd() - send link removal cmd to target
+ * @vdev: vdev pointer
+ * @psoc: psoc pointer
+ * @ml_reconfig_ie: mlo link reconfig ie
+ * @elem_len: ML reconfigure element length
+ *
+ * Return: SUCCESS,if it send link removal cmd to target
+ */
+QDF_STATUS
+wlan_mlo_link_removal_cmd(struct wlan_objmgr_vdev *vdev,
+			  struct wlan_objmgr_psoc *psoc,
+			  uint8_t *ml_reconfig_ie,
+			  size_t elem_len);
+
+/**
+ * wlan_mlo_ap_get_link_removal_cap() - Get mlo sap link removal capability
+ * @psoc: psoc pointer
+ *
+ * Return: true if target support link removal, false for unsupported
+ */
+bool wlan_mlo_ap_get_link_removal_cap(struct wlan_objmgr_psoc *psoc);
+#endif
 #endif

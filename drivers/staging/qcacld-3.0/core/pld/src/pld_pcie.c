@@ -34,6 +34,7 @@
 #include "pld_internal.h"
 #include "pld_pcie.h"
 #include "osif_psoc_sync.h"
+#include "cds_api.h"
 
 #ifdef CONFIG_PCI
 
@@ -43,7 +44,8 @@
 #define CE_COUNT_MAX 8
 #endif
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+#if defined(CONFIG_PLD_PCIE_CNSS) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
 #ifndef CHIP_VERSION
 #define CHIP_VERSION CNSS_CHIP_VER_ANY
 #endif
@@ -95,15 +97,20 @@ static void pld_pcie_remove(struct pci_dev *pdev)
 {
 	struct pld_context *pld_context;
 	int errno;
-	struct osif_psoc_sync *psoc_sync;
+	struct osif_psoc_sync *psoc_sync = NULL;
 
-	errno = osif_psoc_sync_trans_start_wait(&pdev->dev, &psoc_sync);
-	if (errno)
-		return;
+	cds_set_driver_loaded(false);
+	cds_set_unload_in_progress(true);
+	if (!cds_is_pcie_link_resume_fail()) {
+		errno = osif_psoc_sync_trans_start_wait(&pdev->dev, &psoc_sync);
+		if (errno)
+			return;
+	}
 
 	osif_psoc_sync_unregister(&pdev->dev);
 
-	osif_psoc_sync_wait_for_ops(psoc_sync);
+	if (psoc_sync)
+		osif_psoc_sync_wait_for_ops(psoc_sync);
 
 	pld_context = pld_get_global_context();
 
@@ -115,8 +122,40 @@ static void pld_pcie_remove(struct pci_dev *pdev)
 	pld_del_dev(pld_context, &pdev->dev);
 
 out:
-	osif_psoc_sync_trans_stop(psoc_sync);
-	osif_psoc_sync_destroy(psoc_sync);
+	if (psoc_sync) {
+		osif_psoc_sync_trans_stop(psoc_sync);
+		osif_psoc_sync_destroy(psoc_sync);
+	}
+}
+
+/**
+ * pld_pcie_set_thermal_state() - Set thermal state for thermal mitigation
+ * @pdev: PCIE device
+ * @thermal_state: Thermal state set by thermal subsystem
+ * @mon_id: Thermal cooling device ID
+ *
+ * This function will be called when thermal subsystem notifies platform
+ * driver about change in thermal state.
+ *
+ * Return: 0 for success
+ * Non zero failure code for errors
+ */
+static int pld_pcie_set_thermal_state(struct pci_dev *pdev,
+				      unsigned long thermal_state,
+				      int mon_id)
+{
+	struct pld_context *pld_context;
+
+	pld_context = pld_get_global_context();
+	if (!pld_context)
+		return -EINVAL;
+
+	if (pld_context->ops->set_curr_therm_cdev_state)
+		return pld_context->ops->set_curr_therm_cdev_state(&pdev->dev,
+								thermal_state,
+								mon_id);
+
+	return -ENOTSUPP;
 }
 
 #ifdef CONFIG_PLD_PCIE_CNSS
@@ -145,7 +184,6 @@ static int pld_pcie_idle_restart_cb(struct pci_dev *pdev,
 /**
  * pld_pcie_idle_shutdown_cb() - Perform idle shutdown
  * @pdev: PCIE device
- * @id: PCIE device ID
  *
  * This function will be called if there is an idle shutdown request
  *
@@ -243,7 +281,7 @@ static void pld_pcie_notify_handler(struct pci_dev *pdev, int state)
 /**
  * pld_pcie_uevent() - update wlan driver status callback function
  * @pdev: PCIE device
- * @status driver uevent status
+ * @status: driver uevent status
  *
  * This function will be called when platform driver wants to update wlan
  * driver's status.
@@ -278,7 +316,29 @@ out:
 	return;
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
+#ifdef WLAN_FEATURE_SSR_DRIVER_DUMP
+static int
+pld_pcie_collect_driver_dump(struct pci_dev *pdev,
+			     struct cnss_ssr_driver_dump_entry *input_array,
+			     size_t *num_entries)
+{
+	struct pld_context *pld_context;
+	struct pld_driver_ops *ops;
+	int ret = -EINVAL;
+
+	pld_context = pld_get_global_context();
+	ops = pld_context->ops;
+	if (ops->collect_driver_dump) {
+		ret =  ops->collect_driver_dump(&pdev->dev,
+						PLD_BUS_TYPE_PCIE,
+						input_array,
+						num_entries);
+	}
+	return ret;
+}
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0))
 /**
  * pld_bus_event_type_convert() - Convert enum cnss_bus_event_type
  *		to enum pld_bus_event
@@ -298,6 +358,9 @@ enum pld_bus_event pld_bus_event_type_convert(enum cnss_bus_event_type etype)
 	case BUS_EVENT_PCI_LINK_DOWN:
 		pld_etype = PLD_BUS_EVENT_PCIE_LINK_DOWN;
 		break;
+	case BUS_EVENT_PCI_LINK_RESUME_FAIL:
+		pld_etype = PLD_BUS_EVENT_PCIE_LINK_RESUME_FAIL;
+		break;
 	default:
 		break;
 	}
@@ -308,7 +371,7 @@ enum pld_bus_event pld_bus_event_type_convert(enum cnss_bus_event_type etype)
 /**
  * pld_pcie_update_event() - update wlan driver status callback function
  * @pdev: PCIE device
- * @cnss_uevent_data: driver uevent data
+ * @uevent_data: driver uevent data
  *
  * This function will be called when platform driver wants to update wlan
  * driver's status.
@@ -641,9 +704,19 @@ static struct pci_device_id pld_pcie_id_table[] = {
 #elif defined(QCA_WIFI_QCA6490)
 	{ 0x17cb, 0x1103, PCI_ANY_ID, PCI_ANY_ID },
 #elif defined(QCA_WIFI_KIWI)
+#if defined(QCA_WIFI_FIG)
+	{ 0x17cb, 0x1111, PCI_ANY_ID, PCI_ANY_ID },
+#elif defined(QCA_WIFI_PEACH)
+	{ 0x17cb, 0x110E, PCI_ANY_ID, PCI_ANY_ID },
+#elif defined(QCA_WIFI_MANGO)
+	{ 0x17cb, 0x110A, PCI_ANY_ID, PCI_ANY_ID },
+#else
 	{ 0x17cb, 0x1107, PCI_ANY_ID, PCI_ANY_ID },
+#endif
 #elif defined(QCN7605_SUPPORT)
 	{ 0x17cb, 0x1102, PCI_ANY_ID, PCI_ANY_ID },
+#elif defined(QCA_WIFI_QCC2072)
+	{ 0x17cb, 0x1112, PCI_ANY_ID, PCI_ANY_ID },
 #else
 	{ 0x168c, 0x003c, PCI_ANY_ID, PCI_ANY_ID },
 	{ 0x168c, 0x0041, PCI_ANY_ID, PCI_ANY_ID },
@@ -667,35 +740,6 @@ struct cnss_wlan_runtime_ops runtime_pm_ops = {
 };
 #endif
 
-#ifdef FEATURE_WLAN_FULL_POWER_DOWN_SUPPORT
-static enum cnss_suspend_mode pld_pcie_suspend_mode = CNSS_SUSPEND_LEGACY;
-
-int pld_pcie_set_suspend_mode(enum pld_suspend_mode mode)
-{
-	struct pld_context *pld_ctx =  pld_get_global_context();
-	enum cnss_suspend_mode suspend_mode;
-
-	if (!pld_ctx)
-		return -ENOMEM;
-
-	switch (pld_ctx->suspend_mode) {
-	case PLD_SUSPEND:
-		suspend_mode = CNSS_SUSPEND_LEGACY;
-		break;
-	case PLD_FULL_POWER_DOWN:
-		suspend_mode = CNSS_SUSPEND_POWER_DOWN;
-		break;
-	default:
-		suspend_mode = CNSS_SUSPEND_LEGACY;
-		break;
-	}
-
-	pld_pcie_suspend_mode = suspend_mode;
-
-	return 0;
-}
-#endif
-
 struct cnss_wlan_driver pld_pcie_ops = {
 	.name       = PLD_PCIE_OPS_NAME,
 	.id_table   = pld_pcie_id_table,
@@ -708,7 +752,10 @@ struct cnss_wlan_driver pld_pcie_ops = {
 	.crash_shutdown = pld_pcie_crash_shutdown,
 	.modem_status   = pld_pcie_notify_handler,
 	.update_status  = pld_pcie_uevent,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
+#ifdef WLAN_FEATURE_SSR_DRIVER_DUMP
+	.collect_driver_dump = pld_pcie_collect_driver_dump,
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0))
 	.update_event = pld_pcie_update_event,
 #endif
 #ifdef CONFIG_PM
@@ -723,29 +770,17 @@ struct cnss_wlan_driver pld_pcie_ops = {
 #ifdef FEATURE_GET_DRIVER_MODE
 	.get_driver_mode  = pld_pcie_get_mode,
 #endif
-#ifdef FEATURE_WLAN_FULL_POWER_DOWN_SUPPORT
-	.suspend_mode = &pld_pcie_suspend_mode,
-#endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
 	.chip_version = CHIP_VERSION,
 #endif
+	.set_therm_cdev_state = pld_pcie_set_thermal_state,
 };
 
-/**
- * pld_pcie_register_driver() - Register PCIE device callback functions
- *
- * Return: int
- */
 int pld_pcie_register_driver(void)
 {
 	return cnss_wlan_register_driver(&pld_pcie_ops);
 }
 
-/**
- * pld_pcie_unregister_driver() - Unregister PCIE device callback functions
- *
- * Return: void
- */
 void pld_pcie_unregister_driver(void)
 {
 	cnss_wlan_unregister_driver(&pld_pcie_ops);
@@ -782,13 +817,6 @@ void pld_pcie_unregister_driver(void)
 }
 #endif
 
-/**
- * pld_pcie_get_ce_id() - Get CE number for the provided IRQ
- * @dev: device
- * @irq: IRQ number
- *
- * Return: CE number
- */
 int pld_pcie_get_ce_id(struct device *dev, int irq)
 {
 	int ce_id = irq - 100;
@@ -800,19 +828,22 @@ int pld_pcie_get_ce_id(struct device *dev, int irq)
 }
 
 #ifdef CONFIG_PLD_PCIE_CNSS
-/**
- * pld_pcie_wlan_enable() - Enable WLAN
- * @dev: device
- * @config: WLAN configuration data
- * @mode: WLAN mode
- * @host_version: host software version
- *
- * This function enables WLAN FW. It passed WLAN configuration data,
- * WLAN mode and host software version to FW.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
+#ifdef CONFIG_SHADOW_V3
+static inline void
+pld_pcie_populate_shadow_v3_cfg(struct cnss_wlan_enable_cfg *cfg,
+				struct pld_wlan_enable_cfg *config)
+{
+	cfg->num_shadow_reg_v3_cfg = config->num_shadow_reg_v3_cfg;
+	cfg->shadow_reg_v3_cfg = (struct cnss_shadow_reg_v3_cfg *)
+				 config->shadow_reg_v3_cfg;
+}
+#else
+static inline void
+pld_pcie_populate_shadow_v3_cfg(struct cnss_wlan_enable_cfg *cfg,
+				struct pld_wlan_enable_cfg *config)
+{
+}
+#endif
 int pld_pcie_wlan_enable(struct device *dev, struct pld_wlan_enable_cfg *config,
 			 enum pld_driver_mode mode, const char *host_version)
 {
@@ -839,6 +870,8 @@ int pld_pcie_wlan_enable(struct device *dev, struct pld_wlan_enable_cfg *config,
 			 config->rri_over_ddr_cfg.base_addr_high;
 	}
 
+	pld_pcie_populate_shadow_v3_cfg(&cfg, config);
+
 	switch (mode) {
 	case PLD_FTM:
 		cnss_mode = CNSS_FTM;
@@ -853,33 +886,11 @@ int pld_pcie_wlan_enable(struct device *dev, struct pld_wlan_enable_cfg *config,
 	return cnss_wlan_enable(dev, &cfg, cnss_mode, host_version);
 }
 
-/**
- * pld_pcie_wlan_disable() - Disable WLAN
- * @dev: device
- * @mode: WLAN mode
- *
- * This function disables WLAN FW. It passes WLAN mode to FW.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 int pld_pcie_wlan_disable(struct device *dev, enum pld_driver_mode mode)
 {
 	return cnss_wlan_disable(dev, CNSS_OFF);
 }
 
-/**
- * pld_pcie_get_fw_files_for_target() - Get FW file names
- * @dev: device
- * @pfw_files: buffer for FW file names
- * @target_type: target type
- * @target_version: target version
- *
- * Return target specific FW file names to the buffer.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 int pld_pcie_get_fw_files_for_target(struct device *dev,
 				     struct pld_fw_files *pfw_files,
 				     u32 target_type, u32 target_version)
@@ -915,16 +926,6 @@ int pld_pcie_get_fw_files_for_target(struct device *dev,
 	return 0;
 }
 
-/**
- * pld_pcie_get_platform_cap() - Get platform capabilities
- * @dev: device
- * @cap: buffer to the capabilities
- *
- * Return capabilities to the buffer.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 int pld_pcie_get_platform_cap(struct device *dev, struct pld_platform_cap *cap)
 {
 	int ret = 0;
@@ -941,16 +942,6 @@ int pld_pcie_get_platform_cap(struct device *dev, struct pld_platform_cap *cap)
 	return 0;
 }
 
-/**
- * pld_pcie_get_soc_info() - Get SOC information
- * @dev: device
- * @info: buffer to SOC information
- *
- * Return SOC info to the buffer.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 int pld_pcie_get_soc_info(struct device *dev, struct pld_soc_info *info)
 {
 	int ret = 0, i;
@@ -990,13 +981,6 @@ int pld_pcie_get_soc_info(struct device *dev, struct pld_soc_info *info)
 	return 0;
 }
 
-/**
- * pld_pcie_schedule_recovery_work() - schedule recovery work
- * @dev: device
- * @reason: recovery reason
- *
- * Return: void
- */
 void pld_pcie_schedule_recovery_work(struct device *dev,
 				     enum pld_recovery_reason reason)
 {
@@ -1006,6 +990,9 @@ void pld_pcie_schedule_recovery_work(struct device *dev,
 	case PLD_REASON_LINK_DOWN:
 		cnss_reason = CNSS_REASON_LINK_DOWN;
 		break;
+	case PLD_REASON_FW_ASSERTION_FAIL:
+		cnss_reason = CNSS_REASON_FW_ASSERTION_FAIL;
+		break;
 	default:
 		cnss_reason = CNSS_REASON_DEFAULT;
 		break;
@@ -1013,13 +1000,6 @@ void pld_pcie_schedule_recovery_work(struct device *dev,
 	cnss_schedule_recovery(dev, cnss_reason);
 }
 
-/**
- * pld_pcie_device_self_recovery() - device self recovery
- * @dev: device
- * @reason: recovery reason
- *
- * Return: void
- */
 void pld_pcie_device_self_recovery(struct device *dev,
 				   enum pld_recovery_reason reason)
 {
@@ -1035,6 +1015,17 @@ void pld_pcie_device_self_recovery(struct device *dev,
 	}
 	cnss_self_recovery(dev, cnss_reason);
 }
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+int pld_pcie_set_host_param(struct device *dev, const char *chip_name)
+{
+	struct cnss_wlan_host_param param;
+
+	param.chip_name = chip_name;
+
+	return cnss_set_host_param(dev, &param);
+}
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
 int pld_pcie_set_wfc_mode(struct device *dev,

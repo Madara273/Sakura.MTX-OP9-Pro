@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -32,18 +32,18 @@
  * @hdd_ctx: Pointer to HDD context
  *
  * This function checks the state of the sar unsolicited timer, if the
- * sar_unsolicited_timer is not runnig, it starts the timer.
+ * sar_unsolicited_timer is not running, it starts the timer.
  *
  * Return: None
  */
 void wlan_hdd_sar_unsolicited_timer_start(struct hdd_context *hdd_ctx);
 
 /**
- * wlan_hdd_sar_safety_timer_reset() - Reset SAR sefety timer
+ * wlan_hdd_sar_timers_reset() - Reset SAR timers
  * @hdd_ctx: Pointer to HDD context
  *
  * This function checks the state of the sar safety timer, if the
- * sar_safety_timer is not runnig, it starts the timer else it stops
+ * sar_safety_timer is not running, it starts the timer else it stops
  * the timer and start the timer again.
  *
  * Return: None
@@ -211,7 +211,8 @@ void hdd_store_sar_config(struct hdd_context *hdd_ctx,
 			  struct sar_limit_cmd_params *sar_limit_cmd);
 
 /**
- * hdd_free_sar_config() - Free the resources allocated while storing SAR config
+ * wlan_hdd_free_sar_config() - Free the resources allocated while storing
+ *                              SAR config
  * @hdd_ctx: HDD context
  *
  * The driver stores the SAR config values in HDD context so that it can be
@@ -236,8 +237,7 @@ wlan_hdd_sar_limits_policy[QCA_WLAN_VENDOR_ATTR_SAR_LIMITS_MAX + 1];
 {                                                                       \
 	.info.vendor_id = QCA_NL80211_VENDOR_ID,                        \
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_SET_SAR_LIMITS,        \
-	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |                           \
-		 WIPHY_VENDOR_CMD_NEED_RUNNING,                         \
+	.flags = WIPHY_VENDOR_CMD_NEED_WDEV,                            \
 	.doit = wlan_hdd_cfg80211_set_sar_power_limits,                 \
 	vendor_command_policy(wlan_hdd_sar_limits_policy,               \
 			      QCA_WLAN_VENDOR_ATTR_SAR_LIMITS_MAX)      \

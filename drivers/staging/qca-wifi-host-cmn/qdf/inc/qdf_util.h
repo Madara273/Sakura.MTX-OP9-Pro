@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,21 +28,24 @@
 #include <i_qdf_util.h>
 
 #ifdef QCA_CONFIG_SMP
-#define QDF_MAX_AVAILABLE_CPU	8
+#define QDF_MAX_AVAILABLE_CPU	NR_CPUS
 #else
 #define QDF_MAX_AVAILABLE_CPU	1
 #endif
 
 typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
+typedef __qdf_siphash_aligned_key_t qdf_siphash_aligned_key_t;
+
+typedef __qdf_page_t qdf_page_t;
 
 /**
- * qdf_unlikely - Compiler-dependent macro denoting code likely to execute
+ * qdf_unlikely - Compiler-dependent macro denoting code unlikely to execute
  * @_expr: expression to be checked
  */
 #define qdf_unlikely(_expr)     __qdf_unlikely(_expr)
 
 /**
- * qdf_likely - Compiler-dependent macro denoting code unlikely to execute
+ * qdf_likely - Compiler-dependent macro denoting code likely to execute
  * @_expr: expression to be checked
  */
 #define qdf_likely(_expr)       __qdf_likely(_expr)
@@ -67,6 +70,7 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
  * @offset: register address
  */
 #define qdf_ioread32(offset)            __qdf_ioread32(offset)
+
 /**
  * qdf_iowrite32 - write a register
  * @offset: register address
@@ -76,6 +80,7 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 
 /**
  * qdf_assert - assert "expr" evaluates to false.
+ * @expr: expression to test
  */
 #ifdef QDF_DEBUG
 #define qdf_assert(expr)         __qdf_assert(expr)
@@ -84,12 +89,22 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 #endif /* QDF_DEBUG */
 
 /**
- * qdf_assert_always - alway assert "expr" evaluates to false.
+ * qdf_assert_always - always assert "expr" evaluates to false.
+ * @expr: expression to test
  */
 #define qdf_assert_always(expr)  __qdf_assert(expr)
 
 /**
- * qdf_target_assert_always - alway target assert "expr" evaluates to false.
+ * qdf_assert_with_debug - invoke function to dump needed info before assert
+ * @expr: expression to test
+ * @debug_fp: function pointer to be invoked for debugging
+ */
+#define qdf_assert_with_debug(expr, debug_fp, ...) \
+	__qdf_assert_with_debug(expr, debug_fp, ...)
+
+/**
+ * qdf_target_assert_always - always target assert "expr" evaluates to false.
+ * @expr: expression to test
  */
 #define qdf_target_assert_always(expr)  __qdf_target_assert(expr)
 
@@ -123,6 +138,19 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 	 (_a)[4] == 0xff &&        \
 	 (_a)[5] == 0xff)
 
+/**
+ * QDF_IS_LAST_3_BYTES_OF_MAC_SAME - check the last 3 bytes
+ * same or not for two mac addresses
+ * @mac1: mac address 1
+ * @mac2: mac address 2
+ */
+#define QDF_IS_LAST_3_BYTES_OF_MAC_SAME(mac1, mac2) \
+	((mac1)->bytes[3] == (mac2)->bytes[3] && \
+	 (mac1)->bytes[4] == (mac2)->bytes[4] && \
+	 (mac1)->bytes[5] == (mac2)->bytes[5])
+
+#define BITS_IN_A_BYTE 8
+
 /* Get number of bits from the index bit */
 #define QDF_GET_BITS(_val, _index, _num_bits) \
 		(((_val) >> (_index)) & ((1 << (_num_bits)) - 1))
@@ -131,6 +159,14 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 #define QDF_SET_BITS(_var, _index, _num_bits, _val) do { \
 		(_var) &= ~(((1 << (_num_bits)) - 1) << (_index)); \
 		(_var) |= (((_val) & ((1 << (_num_bits)) - 1)) << (_index)); \
+		} while (0)
+
+#define QDF_SET_BITS64(_var, _tmp, _index, _num_bits, _val) do { \
+		(_var) = (((_var) & 0xffffffff00000000) >> 32); \
+		(_var) &= ~(((1 << (_num_bits)) - 1) << ((_index) - 32)); \
+		(_var) |= (((_val) & ((1 << (_num_bits)) - 1)) << ((_index) - 32)); \
+		(_var) = (((_var) & 0x00000000ffffffff) << 32); \
+		(_var) |= ((_tmp) & 0x00000000ffffffff); \
 		} while (0)
 
 /* Get number of bits from the index bit supporting 64 bits */
@@ -262,7 +298,7 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 
 /**
  * qdf_wake_up() - wakes up sleeping waitqueue
- * @wait_queue: wait queue, which needs wake up
+ * @_q: wait queue, which needs wake up
  *
  * Return: none
  */
@@ -271,7 +307,7 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 #define qdf_wake_up_completion(_q) __qdf_wake_up_completion(_q)
 
 /**
- * qdf_container_of - cast a member of a structure out to the containing
+ * qdf_container_of() - cast a member of a structure out to the containing
  * structure
  * @ptr: the pointer to the member.
  * @type: the type of the container struct this is embedded in.
@@ -281,7 +317,7 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
 	 __qdf_container_of(ptr, type, member)
 
 /**
- * qdf_is_pwr2 - test input value is power of 2 integer
+ * QDF_IS_PWR2() - test input value is power of 2 integer
  * @value: input integer
  */
 #define QDF_IS_PWR2(value) (((value) ^ ((value)-1)) == ((value) << 1) - 1)
@@ -320,8 +356,8 @@ typedef __qdf_wait_queue_head_t qdf_wait_queue_head_t;
  * Return: true if the MacAddress's are equal
  * not true if the MacAddress's are not equal
  */
-static inline bool qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
-					struct qdf_mac_addr *mac_addr2)
+static inline bool qdf_is_macaddr_equal(const struct qdf_mac_addr *mac_addr1,
+					const struct qdf_mac_addr *mac_addr2)
 {
 	return __qdf_is_macaddr_equal(mac_addr1, mac_addr2);
 }
@@ -337,7 +373,7 @@ static inline bool qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
  * Return: true if the MacAddress is all Zeros
  * false if the MacAddress is not all Zeros.
  */
-static inline bool qdf_is_macaddr_zero(struct qdf_mac_addr *mac_addr)
+static inline bool qdf_is_macaddr_zero(const struct qdf_mac_addr *mac_addr)
 {
 	struct qdf_mac_addr zero_mac_addr = QDF_MAC_ADDR_ZERO_INIT;
 
@@ -360,7 +396,7 @@ static inline void qdf_zero_macaddr(struct qdf_mac_addr *mac_addr)
 
 /**
  * qdf_is_macaddr_group() - check for a MacAddress is a 'group' address
- * @mac_addr1: pointer to the qdf MacAddress to check
+ * @mac_addr: pointer to the qdf MacAddress to check
  *
  * This function returns a bool that tells if a the input QDF MacAddress
  * is a "group" address. Group addresses have the 'group address bit' turned
@@ -386,7 +422,7 @@ static inline bool qdf_is_macaddr_group(struct qdf_mac_addr *mac_addr)
  * Return: true if the input MacAddress is a broadcast address
  * flase if the input MacAddress is not a broadcast address
  */
-static inline bool qdf_is_macaddr_broadcast(struct qdf_mac_addr *mac_addr)
+static inline bool qdf_is_macaddr_broadcast(const struct qdf_mac_addr *mac_addr)
 {
 	struct qdf_mac_addr broadcast_mac_addr = QDF_MAC_ADDR_BCAST_INIT;
 	return qdf_is_macaddr_equal(mac_addr, &broadcast_mac_addr);
@@ -402,7 +438,7 @@ static inline bool qdf_is_macaddr_broadcast(struct qdf_mac_addr *mac_addr)
  * Return: none
  */
 static inline void qdf_copy_macaddr(struct qdf_mac_addr *dst_addr,
-				    struct qdf_mac_addr *src_addr)
+				    const struct qdf_mac_addr *src_addr)
 {
 	*dst_addr = *src_addr;
 }
@@ -427,7 +463,7 @@ static inline void qdf_set_macaddr_broadcast(struct qdf_mac_addr *mac_addr)
  * @ptr: Starting address of a byte array
  * @value: The value to assign to the byte array
  *
- * Caller must validate the byte array has enough space to hold the vlaue
+ * Caller must validate the byte array has enough space to hold the value
  *
  * Return: The address to the byte after the assignment. This may or may not
  * be valid. Caller to verify.
@@ -451,7 +487,7 @@ static inline uint8_t *qdf_set_u16(uint8_t *ptr, uint16_t value)
  * @value: Pointer to a caller allocated buffer for 16 bit value. Value is to
  * assign to this location.
  *
- * Caller must validate the byte array has enough space to hold the vlaue
+ * Caller must validate the byte array has enough space to hold the value
  *
  * Return: The address to the byte after the assignment. This may or may not
  * be valid. Caller to verify.
@@ -473,7 +509,7 @@ static inline uint8_t *qdf_get_u16(uint8_t *ptr, uint16_t *value)
  * @value: Pointer to a caller allocated buffer for 32 bit value. Value is to
  * assign to this location.
  *
- * Caller must validate the byte array has enough space to hold the vlaue
+ * Caller must validate the byte array has enough space to hold the value
  *
  * Return: The address to the byte after the assignment. This may or may not
  * be valid. Caller to verify.
@@ -493,27 +529,37 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 }
 
 /**
- * qdf_ntohs - Convert a 16-bit value from network byte order to host byte order
+ * qdf_abs() - Get absolute value
+ * @x: value to be converted
+ */
+#define qdf_abs(x)                           __qdf_abs(x)
+
+/**
+ * qdf_ntohs() - Convert a 16-bit value from network byte order to host byte order
+ * @x: value to be converted
  */
 #define qdf_ntohs(x)                         __qdf_ntohs(x)
 
 /**
- * qdf_ntohl - Convert a 32-bit value from network byte order to host byte order
+ * qdf_ntohl() - Convert a 32-bit value from network byte order to host byte order
+ * @x: value to be converted
  */
 #define qdf_ntohl(x)                         __qdf_ntohl(x)
 
 /**
- * qdf_htons - Convert a 16-bit value from host byte order to network byte order
+ * qdf_htons() - Convert a 16-bit value from host byte order to network byte order
+ * @x: value to be converted
  */
 #define qdf_htons(x)                         __qdf_htons(x)
 
 /**
- * qdf_htonl - Convert a 32-bit value from host byte order to network byte order
+ * qdf_htonl() - Convert a 32-bit value from host byte order to network byte order
+ * @x: value to be converted
  */
 #define qdf_htonl(x)                         __qdf_htonl(x)
 
 /**
- * qdf_cpu_to_le16 - Convert a 16-bit value from CPU byte order to
+ * qdf_cpu_to_le16() - Convert a 16-bit value from CPU byte order to
  * little-endian byte order
  *
  * @x: value to be converted
@@ -521,7 +567,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_cpu_to_le16(x)                   __qdf_cpu_to_le16(x)
 
 /**
- * qdf_cpu_to_le32 - Convert a 32-bit value from CPU byte order to
+ * qdf_cpu_to_le32() - Convert a 32-bit value from CPU byte order to
  * little-endian byte order
  *
  * @x: value to be converted
@@ -529,7 +575,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_cpu_to_le32(x)                   __qdf_cpu_to_le32(x)
 
 /**
- * qdf_cpu_to_le64 - Convert a 64-bit value from CPU byte order to
+ * qdf_cpu_to_le64() - Convert a 64-bit value from CPU byte order to
  * little-endian byte order
  *
  * @x: value to be converted
@@ -537,7 +583,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_cpu_to_le64(x)                   __qdf_cpu_to_le64(x)
 
 /**
- * qdf_le16_to_cpu - Convert a 16-bit value from little-endian byte order
+ * qdf_le16_to_cpu() - Convert a 16-bit value from little-endian byte order
  * to CPU byte order
  *
  * @x: value to be converted
@@ -545,7 +591,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_le16_to_cpu(x)                   __qdf_le16_to_cpu(x)
 
 /**
- * qdf_le32_to_cpu - Convert a 32-bit value from little-endian byte
+ * qdf_le32_to_cpu() - Convert a 32-bit value from little-endian byte
  * order to CPU byte order
  *
  * @x: value to be converted
@@ -553,7 +599,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_le32_to_cpu(x)                   __qdf_le32_to_cpu(x)
 
 /**
- * qdf_le64_to_cpu - Convert a 64-bit value from little-endian byte
+ * qdf_le64_to_cpu() - Convert a 64-bit value from little-endian byte
  * order to CPU byte order
  *
  * @x: value to be converted
@@ -561,7 +607,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_le64_to_cpu(x)                   __qdf_le64_to_cpu(x)
 
 /**
- * qdf_cpu_to_be16 - Convert a 16-bit value from CPU byte order to
+ * qdf_cpu_to_be16() - Convert a 16-bit value from CPU byte order to
  * big-endian byte order
  *
  * @x: value to be converted
@@ -569,7 +615,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_cpu_to_be16(x)                   __qdf_cpu_to_be16(x)
 
 /**
- * qdf_cpu_to_be32 - Convert a 32-bit value from CPU byte order to
+ * qdf_cpu_to_be32() - Convert a 32-bit value from CPU byte order to
  * big-endian byte order
  *
  * @x: value to be converted
@@ -577,7 +623,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_cpu_to_be32(x)                   __qdf_cpu_to_be32(x)
 
 /**
- * qdf_cpu_to_be64 - Convert a 64-bit value from CPU byte order to
+ * qdf_cpu_to_be64() - Convert a 64-bit value from CPU byte order to
  * big-endian byte order
  *
  * @x: value to be converted
@@ -586,7 +632,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 
 
 /**
- * qdf_be16_to_cpu - Convert a 16-bit value from big-endian byte order
+ * qdf_be16_to_cpu() - Convert a 16-bit value from big-endian byte order
  * to CPU byte order
  *
  * @x: value to be converted
@@ -594,7 +640,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_be16_to_cpu(x)                   __qdf_be16_to_cpu(x)
 
 /**
- * qdf_be32_to_cpu - Convert a 32-bit value from big-endian byte order
+ * qdf_be32_to_cpu() - Convert a 32-bit value from big-endian byte order
  * to CPU byte order
  *
  * @x: value to be converted
@@ -602,7 +648,7 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_be32_to_cpu(x)                   __qdf_be32_to_cpu(x)
 
 /**
- * qdf_be64_to_cpu - Convert a 64-bit value from big-endian byte order
+ * qdf_be64_to_cpu() - Convert a 64-bit value from big-endian byte order
  * to CPU byte order
  *
  * @x: value to be converted
@@ -615,7 +661,9 @@ static inline uint8_t *qdf_get_u32(uint8_t *ptr, uint32_t *value)
 #define qdf_function             __qdf_function
 
 /**
- * qdf_min - minimum of two numbers
+ * qdf_min() - minimum of two numbers
+ * @a: first number
+ * @b: second number
  */
 #define qdf_min(a, b)   __qdf_min(a, b)
 
@@ -657,6 +705,23 @@ static inline int qdf_get_pwr2(int value)
 	return 1 << log2;
 }
 
+/**
+ * qdf_get_power2_of_n() - get power 2 value of input n.
+ * @n: value of n in 2^n. Max value allowed is 31.
+ * @power: pointer to store the computed value
+ *
+ * Return: status of calculating 2^n
+ */
+static inline QDF_STATUS qdf_get_power2_of_n(uint8_t n, uint32_t *power)
+{
+	if ((n > 31) || !power)
+		return QDF_STATUS_E_INVAL;
+
+	*power = 1 << n;
+
+	return QDF_STATUS_SUCCESS;
+}
+
 static inline
 int qdf_get_cpu(void)
 {
@@ -665,7 +730,7 @@ int qdf_get_cpu(void)
 
 /**
  * qdf_get_hweight8() - count num of 1's in 8-bit bitmap
- * @value: input bitmap
+ * @w: input bitmap
  *
  * Count num of 1's set in the 8-bit bitmap
  *
@@ -681,7 +746,7 @@ unsigned int qdf_get_hweight8(unsigned int w)
 
 /**
  * qdf_get_hweight16() - count num of 1's in 16-bit bitmap
- * @value: input bitmap
+ * @w: input bitmap
  *
  * Count num of 1's set in the 16-bit bitmap
  *
@@ -699,7 +764,7 @@ unsigned int qdf_get_hweight16(unsigned int w)
 
 /**
  * qdf_get_hweight32() - count num of 1's in 32-bit bitmap
- * @value: input bitmap
+ * @w: input bitmap
  *
  * Count num of 1's set in the 32-bit bitmap
  *
@@ -719,7 +784,7 @@ unsigned int qdf_get_hweight32(unsigned int w)
 /**
  * qdf_device_init_wakeup() - allow a device to wake up the aps system
  * @qdf_dev: the qdf device context
- * @enable: enable/disable the device as a wakup source
+ * @enable: enable/disable the device as a wakeup source
  *
  * Return: 0 or errno
  */
@@ -819,8 +884,9 @@ uint64_t qdf_do_div_rem(uint64_t dividend, uint32_t divisor)
 }
 
 /**
- * qdf_get_random_bytes() - returns nbytes bytes of random
- * data
+ * qdf_get_random_bytes() - returns nbytes bytes of random data
+ * @buf: buffer to fill
+ * @nbytes: number of bytes to fill
  *
  * Return: random bytes of data
  */
@@ -887,6 +953,32 @@ int qdf_fls(uint32_t x)
 	return __qdf_fls(x);
 }
 
+
+/**
+ * qdf_ffs() - find first set bit in a given 32 bit input
+ * @x: 32 bit mask
+ *
+ * Return: zero if the input is zero, otherwise returns the bit
+ * position of the first set bit, where the LSB is 1 and MSB is 32.
+ */
+static inline
+int qdf_ffs(uint32_t x)
+{
+	return __qdf_ffs(x);
+}
+
+/**
+ * qdf_ffs64() - find first set bit in a given 64 bit input
+ * @x: 64 bit mask
+ *
+ * Return: zero if the input is zero, otherwise returns the bit
+ * position of the first set bit, where the LSB is 1 and MSB is 64.
+ */
+static inline int qdf_ffs64(uint64_t x)
+{
+	return __qdf_ffs64(x);
+}
+
 /**
  * qdf_get_smp_processor_id() - Get the current CPU id
  *
@@ -895,5 +987,55 @@ int qdf_fls(uint32_t x)
 static inline int qdf_get_smp_processor_id(void)
 {
 	return __qdf_get_smp_processor_id();
+}
+
+/**
+ * qdf_get_raw_smp_processor_id() - Get the current CPU id
+ *
+ * This API should be called with pre-emption disabled,
+ * otherwise the value will be stale at use.
+ *
+ * Return: current CPU id
+ */
+static inline int qdf_get_raw_smp_processor_id(void)
+{
+	return __qdf_get_raw_smp_processor_id();
+}
+
+/**
+ * qdf_in_atomic: Check whether current thread running in atomic context
+ *
+ * Return: true if current thread is running in the atomic context
+ *	   else it will be return false.
+ */
+static inline bool qdf_in_atomic(void)
+{
+	return __qdf_in_atomic();
+}
+
+/**
+ * qdf_siphash() - Return siphash
+ * @data: pointer to the data for which siphash has to be generated
+ * @len: length of data in the buffer for which siphash has to be generated
+ * @key: key to be used for generating siphash
+ *
+ * Return: 64-bit hash
+ */
+static inline uint64_t qdf_siphash(const void *data, size_t len,
+				   const qdf_siphash_aligned_key_t *key)
+{
+	return __qdf_siphash(data, len, key);
+}
+
+/**
+ * qdf_virt_to_head_page: Get head page reference for the address
+ *
+ * @addr: virtual address
+ *
+ * Return: Page reference
+ */
+static inline qdf_page_t qdf_virt_to_head_page(void *addr)
+{
+	return __qdf_virt_to_head_page(addr);
 }
 #endif /*_QDF_UTIL_H*/

@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2015-2017, 2019, 2021 The Linux Foundation.
  * All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -147,25 +147,6 @@ int hdd_soc_idle_restart_lock(struct device *dev);
  */
 void hdd_soc_idle_restart_unlock(void);
 
-#ifdef FORCE_WAKE
-/**
- * hdd_set_hif_init_phase() - Enable/disable the
- * init_phase flag
- * @hif_ctx: hif opaque handle
- * @hal_init_phase: init phase flag
- *
- * Return: None
- */
-void hdd_set_hif_init_phase(struct hif_opaque_softc *hif_ctx,
-			    bool init_phase);
-#else
-static inline
-void hdd_set_hif_init_phase(struct hif_opaque_softc *hif_ctx,
-			    bool init_phase)
-{
-}
-#endif /* FORCE_WAKE */
-
 #ifdef HIF_DETECTION_LATENCY_ENABLE
 /**
  * hdd_hif_set_enable_detection() - enable detection
@@ -181,4 +162,12 @@ void hdd_hif_set_enable_detection(struct hif_opaque_softc *hif_ctx, bool value)
 {
 }
 #endif /* HIF_DETECTION_LATENCY_ENABLE */
+
+/**
+ * hdd_deinit_qdf_ctx() - API to Deinitialize global QDF Device structure
+ * @domain: Debug domain
+ *
+ * Return: 0 - success, < 0 - failure
+ */
+int hdd_deinit_qdf_ctx(uint8_t domain);
 #endif /* __WLAN_HDD_DRIVER_OPS_H__ */

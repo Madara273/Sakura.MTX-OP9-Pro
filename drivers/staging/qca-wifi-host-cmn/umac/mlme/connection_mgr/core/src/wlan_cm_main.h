@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2015, 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -29,7 +29,7 @@
 #include <wlan_cm_public_struct.h>
 
 /* Max candidate/attempts to be tried to connect */
-#define CM_MAX_CONNECT_ATTEMPTS 5
+#define CM_MAX_CONNECT_ATTEMPTS 10
 /*
  * Default connect timeout to consider 3 sec join timeout + 5 sec auth timeout +
  * 2 sec assoc timeout + 5 sec buffer for vdev related timeouts.
@@ -58,11 +58,13 @@
  * @WLAN_CM_SS_IDLE:                    Idle state (no substate)
  * @WLAN_CM_SS_JOIN_PENDING:            Connect request not serialized
  * @WLAN_CM_SS_SCAN:                    Scan for SSID state
- * @WLAN_CM_SS_JOIN_ACTIVE:             Conenct request activated
+ * @WLAN_CM_SS_JOIN_ACTIVE:             Connect request activated
  * @WLAN_CM_SS_PREAUTH:                 Roam substate of preauth stage
  * @WLAN_CM_SS_REASSOC:                 Roam substate for reassoc state
  * @WLAN_CM_SS_ROAM_STARTED:            Roaming in progress (LFR 3.0)
  * @WLAN_CM_SS_ROAM_SYNC:               Roam sync indication from FW
+ * @WLAN_CM_SS_IDLE_DUE_TO_LINK_SWITCH: Substate when VDEV moves to INIT state
+ *                                      due to link switch.
  * @WLAN_CM_SS_MAX:                     Max Substate
  */
 enum wlan_cm_sm_state {
@@ -80,7 +82,8 @@ enum wlan_cm_sm_state {
 	WLAN_CM_SS_REASSOC = 11,
 	WLAN_CM_SS_ROAM_STARTED = 12,
 	WLAN_CM_SS_ROAM_SYNC = 13,
-	WLAN_CM_SS_MAX = 14,
+	WLAN_CM_SS_IDLE_DUE_TO_LINK_SWITCH = 14,
+	WLAN_CM_SS_MAX = 15,
 };
 
 /**
@@ -102,25 +105,58 @@ struct cm_state_sm {
 };
 
 /**
+ * struct cm_nontx_mbssid_scan_params - Data structure to save non-Tx MBSSID
+ * scan params
+ * @is_scan_params_valid: Set to true if there are any valid scan params
+ * @chan_list: List of channels to scan
+ * @num_bssid: Number of BSSID to scan
+ * @num_hint_s_ssid: Num of 6 GHz SSID hints
+ * @num_hint_bssid: Num of 6 GHz BSSID hints
+ * @bssid_list: List of BSSIDs to scan.
+ * @hint_s_ssid: List of 6 GHz short SSIDs
+ * @hint_bssid: List of 6 GHz BSSIDs
+ */
+struct cm_nontx_mbssid_scan_params {
+	bool is_scan_params_valid;
+	struct chan_list chan_list;
+	uint32_t num_bssid;
+	uint32_t num_hint_s_ssid;
+	uint32_t num_hint_bssid;
+	struct qdf_mac_addr bssid_list[WLAN_SCAN_MAX_NUM_BSSID];
+	struct hint_short_ssid hint_s_ssid[WLAN_SCAN_MAX_HINT_S_SSID];
+	struct hint_bssid hint_bssid[WLAN_SCAN_MAX_HINT_BSSID];
+};
+
+/**
  * struct cm_connect_req - connect req stored in connect manager
  * @cm_id: Connect manager id
  * @scan_id: scan id for scan for ssid
  * @req: connect req from osif
  * @candidate_list: candidate list
+ * @num_bss: bss number in original candidate list
  * @cur_candidate: current candidate
  * @cur_candidate_retries: attempts for current candidate
+ * @inval_pmkid_retry_cnt: retries due to invalid pmkid
  * @connect_attempts: number of connect attempts tried
  * @connect_active_time: timestamp when connect became active
+ * @first_candidate_rsp: connect response for first candidate
+ * @nontx_scan_req: Scan request params for non-Tx MBSSID links.
  */
 struct cm_connect_req {
 	wlan_cm_id cm_id;
 	wlan_scan_id scan_id;
 	struct wlan_cm_connect_req req;
 	qdf_list_t *candidate_list;
+	uint32_t num_bss;
 	struct scan_cache_node *cur_candidate;
 	uint8_t cur_candidate_retries;
+	uint8_t inval_pmkid_retry_cnt;
 	uint8_t connect_attempts;
 	qdf_time_t connect_active_time;
+	struct wlan_cm_connect_resp *first_candidate_rsp;
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct cm_nontx_mbssid_scan_params nontx_scan_req;
+#endif
 };
 
 /**
@@ -179,6 +215,7 @@ struct cm_req {
  * @CM_REQ_DEL_ACTIVE: Remove request from active queue
  * @CM_REQ_DEL_PENDING: Remove request from pending queue
  * @CM_REQ_DEL_FLUSH: Request removed due to request list flush
+ * @CM_REQ_DEL_MAX: Maximum enumeration
  */
 enum cm_req_del_type {
 	CM_REQ_DEL_ACTIVE,
@@ -232,7 +269,7 @@ struct cm_req_history {
  * this is used to get which command to flush from serialization during
  * host roaming.
  * @req_list: connect/disconnect req list
- * @cm_req_lock: lock to manupulate/read the cm req list
+ * @cm_req_lock: lock to manipulate/read the cm req list
  * @disconnect_count: disconnect count
  * @connect_count: connect count
  * @force_rsne_override: if QCA_WLAN_VENDOR_ATTR_CONFIG_RSN_IE is set by
@@ -243,7 +280,9 @@ struct cm_req_history {
  * @scan_requester_id: scan requester id.
  * @disconnect_complete: disconnect completion wait event
  * @ext_cm_ptr: connection manager ext pointer
- * @history: Holds the connection manager history
+ * @req_history: Holds the connection manager history
+ * @cm_candidate_advance_filter:
+ * @cm_candidate_list_custom_sort:
  */
 struct cnx_mgr {
 	struct wlan_objmgr_vdev *vdev;
@@ -268,12 +307,6 @@ struct cnx_mgr {
 #ifdef SM_ENG_HIST_ENABLE
 	struct cm_req_history req_history;
 #endif
-#ifndef CONN_MGR_ADV_FEATURE
-	void (*cm_candidate_advance_filter)(struct wlan_objmgr_vdev *vdev,
-					    struct scan_filter *filter);
-	void (*cm_candidate_list_custom_sort)(struct wlan_objmgr_vdev *vdev,
-					      qdf_list_t *list);
-#endif
 };
 
 /**
@@ -290,7 +323,7 @@ struct vdev_op_search_arg {
 
 /**
  * wlan_cm_init() - Invoke connection manager init
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * API allocates CM and init
  *
@@ -301,7 +334,7 @@ QDF_STATUS wlan_cm_init(struct vdev_mlme_obj *vdev_mlme);
 
 /**
  * wlan_cm_deinit() - Invoke connection manager deinit
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * API destroys CM
  *

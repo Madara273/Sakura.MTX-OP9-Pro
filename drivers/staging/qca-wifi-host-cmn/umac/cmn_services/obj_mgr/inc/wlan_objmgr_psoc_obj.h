@@ -1,7 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
- *
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
  * above copyright notice and this permission notice appear in all
@@ -188,7 +187,7 @@
 #define WLAN_SOC_F_UAPSD               0x00000400
 	/* STATUS: sleeping */
 #define WLAN_SOC_F_SLEEP               0x00000800
-	/* Enable marking of dfs interfernce */
+	/* Enable marking of dfs interference */
 #define WLAN_SOC_F_MARKDFS             0x00001000
 	/* enable or disable s/w ccmp encrypt decrypt support */
 #define WLAN_SOC_F_CCMPSW_ENCDEC       0x00002000
@@ -196,7 +195,7 @@
 #define WLAN_SOC_F_HIBERNATION         0x00004000
 	/* CONF: desired country has been set */
 #define WLAN_SOC_F_DESCOUNTRY          0x00008000
-	/* CONF: enable power capability or contraint IE */
+	/* CONF: enable power capability or constraint IE */
 #define WLAN_SOC_F_PWRCNSTRIE          0x00010000
 	/* STATUS: 11D in used */
 #define WLAN_SOC_F_DOT11D              0x00020000
@@ -212,7 +211,7 @@
 #define WLAN_SOC_F_SPECTRAL_INI_DISABLE    0x00800000
 	/* FTM testmode enable */
 #define WLAN_SOC_F_TESTMODE_ENABLE     0x01000000
-	/* Dynamic HW mode swithch enable */
+	/* Dynamic HW mode switchh enable */
 #define WLAN_SOC_F_DYNAMIC_HW_MODE     0x02000000
 	/* Broadcast TWT support enable */
 #define WLAN_SOC_F_BCAST_TWT           0x04000000
@@ -233,6 +232,7 @@
  * Feature flags are exhausted. Add EXT feature caps below to extend
  * the feature flags
  */
+
 /* 11AZ Trigger based ranging support */
 #define WLAN_RTT_11AZ_TB_SUPPORT  0x00000001
 /* 11AZ Secure ranging PASN Support */
@@ -244,6 +244,28 @@
 #define WLAN_ROAM_STATS_FRAME_INFO_PER_CANDIDATE  0x00000008
 /* multi client feature flags support */
 #define WLAN_SOC_WLM_MULTI_CLIENT_LL_SUPPORT      0x00000010
+/* vendor handoff control feature support */
+#define WLAN_SOC_VENDOR_HANDOFF_CONTROL           0x00000020
+
+/* Delete all vdev peer support */
+#define WLAN_VDEV_DELETE_ALL_PEER_SUPPORT         0x00000040
+
+/* Restricted TWT */
+#define WLAN_SOC_F_RESTRICTED_TWT           0x00000080
+
+/* Support for TDLS Concurrencies for Legacy STA & ML STA*/
+#define WLAN_TDLS_CONCURRENCIES_SUPPORT           0x0000100
+
+/* 11AZ Trigger based ranging Responder support */
+#define WLAN_RTT_11AZ_TB_RSTA_SUPPORT 0x00000200
+
+/* CCA busy info for each 20Mhz subband of wideband scan channel support */
+#define WLAN_CCA_BUSY_INFO_FOREACH_20MHZ               0x00000400
+/* ch width notify support */
+#define WLAN_VDEV_PARAM_CHWIDTH_WITH_NOTIFY_SUPPORT    0x00000800
+
+/* Firmware capability to use STA vdev for P2P device */
+#define WLAN_SOC_USE_STA_VDEV_FOR_P2P_DEVICE   0x00001000
 
 /* PSOC op flags */
 
@@ -307,7 +329,7 @@ struct wlan_objmgr_psoc_user_config {
  * @soc_fw_ext2_caps: FW ext2 capabilities
  * @soc_feature_caps:Feature capabilities
  * @soc_op_flags:    Flags to set/reset during operation
- * @soc_hw_macaddr[]:HW MAC address
+ * @soc_hw_macaddr:  HW MAC address
  * @user_config:     user config from OS layer
  */
 struct wlan_objmgr_psoc_nif {
@@ -333,9 +355,9 @@ struct wlan_objmgr_psoc_nif {
  * @wlan_peer_count:      PEER count
  * @max_peer_count:       Max no. of peers supported by this PSOC
  * @temp_peer_count:      Temporary peer count
- * @wlan_pdev_list[]:     PDEV list
- * @wlan_vdev_list[]:     VDEV list
- * @wlan_vdev_id_map[]:   VDEV id map, to allocate free ids
+ * @wlan_pdev_list:       PDEV list
+ * @wlan_vdev_list:       VDEV list
+ * @wlan_vdev_id_map:     VDEV id map, to allocate free ids
  * @peer_list:            Peer list
  * @ref_cnt:              Ref count
  * @ref_id_dbg:           Array to track Ref count
@@ -345,8 +367,8 @@ struct wlan_objmgr_psoc_objmgr {
 	uint8_t psoc_id;
 	uint8_t wlan_pdev_count;
 	uint8_t wlan_pdev_id_map;
-	uint8_t wlan_vdev_count;
-	uint8_t max_vdev_count;
+	uint16_t wlan_vdev_count;
+	uint16_t max_vdev_count;
 	uint8_t print_cnt;
 	uint16_t wlan_peer_count;
 	uint16_t max_peer_count;
@@ -387,17 +409,22 @@ struct wlan_soc_timer {
 /**
  * struct wlan_objmgr_psoc - PSOC common object
  * @soc_reg:               regulatory sub structure
- * @soc_nif:               nif sub strucutre
+ * @soc_nif:               nif sub structure
  * @soc_objmgr:            object manager sub structure
  * @soc_cb:                south bound callbacks
  * @soc_timer:             soc timer for inactivity
  * @soc_concurrency:       concurrency info
- * @soc_comp_priv_obj[]:   component private object pointers
- * @obj_status[]:          component object status
+ * @soc_comp_priv_obj:     component private object pointers
+ * @obj_status:            component object status
  * @obj_state:             object state
  * @tgt_if_handle:         target interface handle
  * @dp_handle:             DP module handle
  * @psoc_lock:             psoc lock
+ * @skip_mlo_pumac:        skip this psoc as MLO primary umac
+ * @wsi_remap_add:    WSI remap add is performed
+ * @wsi_remap_remove: WSI remap remove is performed
+ * @wsi_remap_fw_up_in_progress: Remap FW UP in progress
+ * @wsi_remap_recovery_in_progress: Recovery post wsi remap
  */
 struct wlan_objmgr_psoc {
 	struct wlan_objmgr_psoc_regulatory soc_reg;
@@ -412,6 +439,11 @@ struct wlan_objmgr_psoc {
 	struct target_psoc_info *tgt_if_handle;
 	void *dp_handle;
 	qdf_spinlock_t psoc_lock;
+	bool skip_mlo_pumac;
+	bool wsi_remap_add;
+	bool wsi_remap_remove;
+	bool wsi_remap_fw_up_in_progress;
+	bool wsi_remap_recovery_in_progress;
 };
 
 /**
@@ -423,10 +455,10 @@ struct wlan_objmgr_psoc {
  * @regcap1: CAP1 capabilities bit map, see REGDMN_CAP1_ defines
  * @regcap2: REGDMN EEPROM CAP, see REGDMN_EEPROM_EEREGCAP_ defines
  * @wireless_modes: REGDMN MODE, see REGDMN_MODE_ enum
- * @low_2ghz_chan: 2G channel low
- * @high_2ghz_chan: 2G channel High
- * @low_5ghz_chan: 5G channel low
- * @high_5ghz_chan: 5G channel High
+ * @low_2ghz_chan: 2 GHz channel low
+ * @high_2ghz_chan: 2 GHz channel High
+ * @low_5ghz_chan: 5 GHz channel low
+ * @high_5ghz_chan: 5 GHz channel High
  */
 struct wlan_psoc_host_hal_reg_capabilities_ext {
 	uint32_t phy_id;
@@ -446,21 +478,29 @@ struct wlan_psoc_host_hal_reg_capabilities_ext {
  * from service ready ext2 event.
  * @phy_id: phy id starts with 0
  * @wireless_modes_ext: REGDMN MODE, see REGDMN_MODE_ enum
+ * @low_2ghz_chan_ext: 2 GHz channel low
+ * @high_2ghz_chan_ext: 2 GHz channel High
+ * @low_5ghz_chan_ext: 5 GHz channel low
+ * @high_5ghz_chan_ext: 5 GHz channel High
  */
 struct wlan_psoc_host_hal_reg_capabilities_ext2 {
 	uint32_t phy_id;
 	uint64_t wireless_modes_ext;
+	uint32_t low_2ghz_chan_ext;
+	uint32_t high_2ghz_chan_ext;
+	uint32_t low_5ghz_chan_ext;
+	uint32_t high_5ghz_chan_ext;
 };
 
-/**
- ** APIs to Create/Delete Global object APIs
+/*
+ * APIs to Create/Delete Global object APIs
  */
 /**
  * wlan_objmgr_psoc_obj_create() - psoc object create
  * @phy_version: device id (from probe)
  * @dev_type: Offload/DA
  *
- * Creates PSOC object, intializes with default values
+ * Creates PSOC object, initializes with default values
  * Invokes the registered notifiers to create component object
  *
  * Return: Handle to struct wlan_objmgr_psoc on successful creation,
@@ -482,8 +522,8 @@ struct wlan_objmgr_psoc *wlan_objmgr_psoc_obj_create(uint32_t phy_version,
  */
 QDF_STATUS wlan_objmgr_psoc_obj_delete(struct wlan_objmgr_psoc *psoc);
 
-/**
- ** APIs to attach/detach component objects
+/*
+ * APIs to attach/detach component objects
  */
 
 /**
@@ -521,8 +561,8 @@ QDF_STATUS wlan_objmgr_psoc_component_obj_detach(
 		enum wlan_umac_comp_id id,
 		void *comp_priv_obj);
 
-/**
- ** APIs to operations on psoc objects
+/*
+ * APIs to operations on psoc objects
  */
 typedef void (*wlan_objmgr_op_handler)(struct wlan_objmgr_psoc *psoc,
 					void *object,
@@ -535,7 +575,7 @@ typedef void (*wlan_objmgr_op_handler)(struct wlan_objmgr_psoc *psoc,
  * @obj_type: PDEV_OP/VDEV_OP/PEER_OP
  * @handler: the handler will be called for each object of requested type
  *            the handler should be implemented to perform required operation
- * @arg:     agruments passed by caller
+ * @arg:     arguments passed by caller
  * @lock_free_op: its obsolete
  * @dbg_id: id of the caller
  *
@@ -557,7 +597,7 @@ QDF_STATUS wlan_objmgr_iterate_obj_list(
  * @obj_type: PDEV_OP/VDEV_OP/PEER_OP
  * @handler: the handler will be called for each object of requested type
  *            the handler should be implemented to perform required operation
- * @arg:     agruments passed by caller
+ * @arg:     arguments passed by caller
  * @lock_free_op: its obsolete
  * @dbg_id: id of the caller
  *
@@ -632,13 +672,13 @@ QDF_STATUS wlan_objmgr_trigger_psoc_comp_priv_object_deletion(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer_by_mac(psoc, macaddr, dbg_id) \
+		wlan_objmgr_get_peer_by_mac_debug(psoc, macaddr, dbg_id, \
+		__func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_debug(
 		struct wlan_objmgr_psoc *psoc, uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id, const char *func, int line);
-
-#define wlan_objmgr_get_peer_by_mac(psoc, macaddr, dbgid) \
-		wlan_objmgr_get_peer_by_mac_debug(psoc, macaddr, dbgid, \
-		__func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac(
 		struct wlan_objmgr_psoc *psoc, uint8_t *macaddr,
@@ -662,18 +702,18 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer(psoc, pdev_id, macaddr, dbg_id) \
+		wlan_objmgr_get_peer_debug(psoc, pdev_id, macaddr, dbg_id, \
+		__func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
-			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
+			const uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_peer(psoc, pdev_id, macaddr, dbgid) \
-		wlan_objmgr_get_peer_debug(psoc, pdev_id, macaddr, dbgid, \
-		__func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
-			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id);
+			const uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id);
 #endif
 
 /**
@@ -693,14 +733,14 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer_nolock(psoc, pdev_id, macaddr, dbg_id) \
+		wlan_objmgr_get_peer_nolock_debug(psoc, pdev_id, macaddr, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_nolock_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_peer_nolock(psoc, pdev_id, macaddr, dbgid) \
-		wlan_objmgr_get_peer_nolock_debug(psoc, pdev_id, macaddr, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_nolock(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
@@ -724,14 +764,14 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_nolock(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer_logically_deleted(psoc, macaddr, dbg_id) \
+		wlan_objmgr_get_peer_logically_deleted_debug(psoc, macaddr, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_logically_deleted_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t *macaddr,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_peer_logically_deleted(psoc, macaddr, dbgid) \
-		wlan_objmgr_get_peer_logically_deleted_debug(psoc, macaddr, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_logically_deleted(
 			struct wlan_objmgr_psoc *psoc, uint8_t *macaddr,
@@ -756,20 +796,52 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_logically_deleted(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer_no_state(psoc, pdev_id, macaddr, dbg_id) \
+		wlan_objmgr_get_peer_no_state_debug(psoc, pdev_id, macaddr, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_no_state_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_peer_no_state(psoc, pdev_id, macaddr, dbgid) \
-		wlan_objmgr_get_peer_no_state_debug(psoc, pdev_id, macaddr, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_no_state(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 			uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id);
 #endif
 
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
+/**
+ * wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev_debug() -
+ *                                                           get peer from psoc
+ *                                                           peer list using
+ *                                                           mac and vdev
+ *                                                           self mac
+ * @psoc: PSOC object
+ * @pdev_id: Pdev id
+ * @macaddr: MAC address
+ * @bssid: BSSID address. NULL mac means search all.
+ * @dbg_id: id of the caller
+ * @func: function name
+ * @line: line number
+ *
+ * API to finds peer object pointer by MAC addr and BSSID from
+ * peer hash list, bssid check is done on matching peer
+ *
+ * Return: list of peer pointer pointers
+ *         NULL on FAILURE
+ */
+qdf_list_t *wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev_debug(
+			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
+			uint8_t *bssid, uint8_t *macaddr,
+			wlan_objmgr_ref_dbgid dbg_id,
+			const char *func, int line);
+
+#define wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev( \
+	psoc, pdev_id, bssid, macaddr, dbgid) \
+		wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev_debug( \
+		psoc, pdev_id, bssid, macaddr, dbgid, __func__, __LINE__)
+#else
 /**
  * wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev() - get peer from
  *                                                psoc peer list using
@@ -791,18 +863,6 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_no_state(
  * Return: List of peer pointers
  *         NULL on FAILURE
  */
-#ifdef WLAN_OBJMGR_REF_ID_TRACE
-qdf_list_t *wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev_debug(
-			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
-			uint8_t *bssid, uint8_t *macaddr,
-			wlan_objmgr_ref_dbgid dbg_id,
-			const char *func, int line);
-
-#define wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev( \
-	psoc, pdev_id, bssid, macaddr, dbgid) \
-		wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev_debug( \
-		psoc, pdev_id, bssid, macaddr, dbgid, __func__, __LINE__)
-#else
 qdf_list_t *wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 			uint8_t *bssid, uint8_t *macaddr,
@@ -829,16 +889,16 @@ qdf_list_t *wlan_objmgr_populate_logically_deleted_peerlist_by_mac_n_vdev(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer_by_mac_n_vdev(psoc, pdev_id, bssid, macaddr, \
+	dbg_id) \
+		wlan_objmgr_get_peer_by_mac_n_vdev_debug(psoc, pdev_id, \
+		bssid, macaddr, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_n_vdev_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 			uint8_t *bssid, uint8_t *macaddr,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_peer_by_mac_n_vdev(psoc, pdevid, bssid, macaddr, \
-	dbgid) \
-		wlan_objmgr_get_peer_by_mac_n_vdev_debug(psoc, pdevid, \
-		bssid, macaddr, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_n_vdev(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
@@ -866,16 +926,16 @@ struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_n_vdev(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_peer_by_mac_n_vdev_no_state(psoc, pdev_id, bssid, \
+	macaddr, dbg_id) \
+		wlan_objmgr_get_peer_by_mac_n_vdev_no_state_debug(psoc, \
+		pdev_id, bssid, macaddr, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_n_vdev_no_state_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 			uint8_t *bssid,  uint8_t *macaddr,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_peer_by_mac_n_vdev_no_state(psoc, pdevid, bssid, \
-	macaddr, dbgid) \
-		wlan_objmgr_get_peer_by_mac_n_vdev_no_state_debug(psoc, \
-		pdevid, bssid, macaddr, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_peer *wlan_objmgr_get_peer_by_mac_n_vdev_no_state(
 			struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
@@ -975,15 +1035,15 @@ struct wlan_objmgr_pdev *wlan_objmgr_get_pdev_by_macaddr_no_state(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_opmode_from_psoc(psoc, opmode, dbg_id) \
+		wlan_objmgr_get_vdev_by_opmode_from_psoc_debug(psoc, opmode, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_opmode_from_psoc_debug(
 			struct wlan_objmgr_psoc *psoc,
 			enum QDF_OPMODE opmode,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_opmode_from_psoc(psoc, opmode, dbgid) \
-		wlan_objmgr_get_vdev_by_opmode_from_psoc_debug(psoc, opmode, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_opmode_from_psoc(
 			struct wlan_objmgr_psoc *psoc,
@@ -994,7 +1054,7 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_opmode_from_psoc(
 /**
  * wlan_objmgr_get_vdev_by_id_from_psoc() - retrieve vdev by id
  * @psoc: PSOC object
- * @id: vdev id
+ * @vdev_id: vdev id
  * @dbg_id: id of the caller
  *
  * API to find vdev object pointer by vdev id from psoc
@@ -1007,14 +1067,14 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_opmode_from_psoc(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id, dbg_id) \
+		wlan_objmgr_get_vdev_by_id_from_psoc_debug(psoc, vdev_id, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id, dbgid) \
-		wlan_objmgr_get_vdev_by_id_from_psoc_debug(psoc, vdev_id, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc(
 			struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
@@ -1024,7 +1084,7 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc(
 /**
  * wlan_objmgr_get_vdev_by_id_from_psoc_no_state() - retrieve vdev by id
  * @psoc: PSOC object
- * @id: vdev id
+ * @vdev_id: vdev id
  * @dbg_id: id of the caller
  *
  * API to find vdev object pointer by vdev id from psoc, ignores the
@@ -1038,14 +1098,14 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_id_from_psoc_no_state(psoc, vdev_id, dbg_id) \
+		wlan_objmgr_get_vdev_by_id_from_psoc_no_state_debug(psoc, \
+		vdev_id, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_no_state_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_id_from_psoc_no_state(psoc, vdev_id, dbgid) \
-		wlan_objmgr_get_vdev_by_id_from_psoc_no_state_debug(psoc, \
-		vdev_id, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_no_state(
 			struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
@@ -1055,7 +1115,7 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_no_state(
 /**
  * wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del() - retrieve vdev by id
  * @psoc: PSOC object
- * @id: vdev id
+ * @vdev_id: vdev id
  * @dbg_id: id of the caller
  *
  * API to find vdev object pointer by vdev id from psoc, ignores the
@@ -1069,14 +1129,14 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_no_state(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del(psoc, vdev_id, dbg_id) \
+		wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del_debug(psoc, \
+		vdev_id, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del_debug(
 			struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del(psoc, vdev_id, dbgid) \
-		wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del_debug(psoc, \
-		vdev_id, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del(
 			struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
@@ -1100,15 +1160,15 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_psoc_not_log_del(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_macaddr_from_psoc(psoc, pdev_id, macaddr, \
+	dbg_id) \
+		wlan_objmgr_get_vdev_by_macaddr_from_psoc_debug(psoc, pdev_id, \
+		macaddr, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_psoc_debug(
 		struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 		const uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
 		const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_macaddr_from_psoc(psoc, pdev_id, macaddr, \
-	dbgid) \
-		wlan_objmgr_get_vdev_by_macaddr_from_psoc_debug(psoc, pdev_id, \
-		macaddr, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_psoc(
 		struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
@@ -1134,16 +1194,16 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_psoc(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_macaddr_from_psoc_no_state(psoc, pdev_id, \
+	macaddr, dbg_id) \
+		wlan_objmgr_get_vdev_by_macaddr_from_psoc_no_state_debug(psoc, \
+		pdev_id, macaddr, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev
 	*wlan_objmgr_get_vdev_by_macaddr_from_psoc_no_state_debug(
 		struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 		const uint8_t *macaddr, wlan_objmgr_ref_dbgid dbg_id,
 		const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_macaddr_from_psoc_no_state(psoc, pdev_id, \
-	macaddr, dbgid) \
-		wlan_objmgr_get_vdev_by_macaddr_from_psoc_no_state_debug(psoc, \
-		pdev_id, macaddr, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_psoc_no_state(
 		struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
@@ -1382,7 +1442,7 @@ wlan_psoc_nif_fw_ext2_cap_get(struct wlan_objmgr_psoc *psoc, uint32_t ext2_cap)
 /**
  * wlan_psoc_nif_feat_cap_set() - set feature caps
  * @psoc: PSOC object
- * @cap: feature flag to be set
+ * @feat_cap: feature flag to be set
  *
  * API to set feature caps in psoc
  *
@@ -1397,7 +1457,7 @@ static inline void wlan_psoc_nif_feat_cap_set(struct wlan_objmgr_psoc *psoc,
 /**
  * wlan_psoc_nif_feat_cap_clear() - clear feature caps
  * @psoc: PSOC object
- * @cap: feature flag to be cleared
+ * @feat_cap: feature flag to be cleared
  *
  * API to clear feature caps in psoc
  *
@@ -1412,7 +1472,7 @@ static inline void wlan_psoc_nif_feat_cap_clear(struct wlan_objmgr_psoc *psoc,
 /**
  * wlan_psoc_nif_feat_cap_get() - get feature caps
  * @psoc: PSOC object
- * @cap: feature flag to be checked
+ * @feat_cap: feature flag to be checked
  *
  * API to know, whether particular feature cap flag is set in psoc
  *
@@ -1571,15 +1631,15 @@ struct wlan_lmac_if_tx_ops *wlan_psoc_get_lmac_if_txops(struct wlan_objmgr_psoc 
 /**
  * wlan_psoc_set_lmac_if_rxops() - API to set rx ops handle in psoc object
  * @psoc: Psoc pointer
- * @tgt_if_handle: rx callbacks handle
+ * @rx_ops: rx callbacks handle
  *
  * API to set rx callbacks handle in psoc object
  *
  * Return: None
  */
 static inline
-void wlan_psoc_set_lmac_if_rxops(struct wlan_objmgr_psoc *psoc, struct
-		wlan_lmac_if_rx_ops *rx_ops)
+void wlan_psoc_set_lmac_if_rxops(struct wlan_objmgr_psoc *psoc,
+				 struct	wlan_lmac_if_rx_ops *rx_ops)
 {
 	if (!psoc)
 		return;
@@ -1661,7 +1721,7 @@ static inline qdf_device_t wlan_psoc_get_qdf_dev(
 /**
  * wlan_psoc_set_qdf_dev() - API to get qdf device
  * @psoc: Psoc pointer
- * dev: qdf device
+ * @dev: qdf device
  *
  * API to set qdf device from psoc object
  *
@@ -1680,14 +1740,14 @@ static inline void wlan_psoc_set_qdf_dev(
 /**
  * wlan_psoc_set_max_vdev_count() - set psoc max vdev count
  * @psoc: PSOC object
- * @vdev count: Max vdev count
+ * @max_vdev_count: Max vdev count
  *
  * API to set Max vdev count
  *
  * Return: void
  */
 static inline void wlan_psoc_set_max_vdev_count(struct wlan_objmgr_psoc *psoc,
-						uint8_t max_vdev_count)
+						uint16_t max_vdev_count)
 {
 	if (max_vdev_count > WLAN_UMAC_PSOC_MAX_VDEVS)
 		QDF_BUG(0);
@@ -1703,7 +1763,7 @@ static inline void wlan_psoc_set_max_vdev_count(struct wlan_objmgr_psoc *psoc,
  *
  * Return: @vdev count: Max vdev count
  */
-static inline uint8_t wlan_psoc_get_max_vdev_count(
+static inline uint16_t wlan_psoc_get_max_vdev_count(
 					struct wlan_objmgr_psoc *psoc)
 {
 	return psoc->soc_objmgr.max_vdev_count;
@@ -1712,7 +1772,7 @@ static inline uint8_t wlan_psoc_get_max_vdev_count(
 /**
  * wlan_psoc_set_max_peer_count() - set psoc max peer count
  * @psoc: PSOC object
- * @peer count: Max peer count
+ * @max_peer_count: Max peer count
  *
  * API to set Max peer count
  *
@@ -1920,6 +1980,41 @@ static inline void *wlan_psoc_get_dp_handle(struct wlan_objmgr_psoc *psoc)
 	}
 
 	return psoc->dp_handle;
+}
+
+/**
+ * wlan_psoc_set_pumac_skip - set mlo primary umac skip setting
+ * @psoc: psoc object pointer
+ * @val: indicate support for MLO PUMAC feature on psoc
+ *
+ * Return: void
+ */
+static inline void wlan_psoc_set_pumac_skip(
+			struct wlan_objmgr_psoc *psoc,
+			bool val)
+{
+	if (qdf_unlikely(!psoc)) {
+		QDF_BUG(0);
+		return;
+	}
+
+	psoc->skip_mlo_pumac = val;
+}
+
+/**
+ * wlan_psoc_get_pumac_skip - get mlo primary umac skip setting
+ * @psoc: psoc object pointer
+ *
+ * Return: bool (primary umac support)
+ */
+static inline bool wlan_psoc_get_pumac_skip(struct wlan_objmgr_psoc *psoc)
+{
+	if (qdf_unlikely(!psoc)) {
+		QDF_BUG(0);
+		return false;
+	}
+
+	return psoc->skip_mlo_pumac;
 }
 
 struct wlan_logically_del_peer {

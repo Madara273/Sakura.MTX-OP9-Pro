@@ -43,11 +43,15 @@
 #include "wlan_mlme_public_struct.h"
 #include "../../core/src/vdev_mgr_ops.h"
 #include "wlan_pmo_ucfg_api.h"
+#include "wlan_cp_stats_utils_api.h"
 #include "wlan_objmgr_vdev_obj.h"
 #include <wlan_cm_api.h>
 #include <lim_mlo.h>
 #include "wlan_mlo_mgr_peer.h"
 #include <son_api.h>
+#include "wifi_pos_pasn_api.h"
+#include "rrm_api.h"
+#include "../../core/src/wlan_cp_stats_obj_mgr_handler.h"
 
 static void lim_process_mlm_auth_req(struct mac_context *, uint32_t *);
 static void lim_process_mlm_assoc_req(struct mac_context *, uint32_t *);
@@ -95,6 +99,75 @@ static void lim_fill_status_code(uint8_t frame_type,
 	}
 }
 
+void lim_process_rrm_sta_stats_rsp_timeout(struct mac_context *mac)
+{
+	struct pe_session *session;
+	tSirMacRadioMeasureReport rrm_report;
+	QDF_STATUS status;
+	uint8_t index;
+	tpRRMReq pcurrent_req = NULL;
+	tRrmRetStatus rrm_status;
+
+	session = pe_find_session_by_session_id(mac,
+		mac->lim.lim_timers.rrm_sta_stats_resp_timer.sessionId);
+	if (!session) {
+		pe_err("Session does not exist for given session id %d",
+		       mac->lim.lim_timers.rrm_sta_stats_resp_timer.sessionId);
+		rrm_cleanup(mac, mac->rrm.rrmPEContext.rrm_sta_stats.index);
+		return;
+	}
+
+	pe_warn("STA STATS RSP timeout vdev_id %d", session->vdev_id);
+	index = mac->rrm.rrmPEContext.rrm_sta_stats.index;
+	pcurrent_req = mac->rrm.rrmPEContext.pCurrentReq[index];
+	if (!pcurrent_req) {
+		pe_err("Current request is NULL for index %d", index);
+		qdf_mem_zero(&mac->rrm.rrmPEContext.rrm_sta_stats,
+			     sizeof(mac->rrm.rrmPEContext.rrm_sta_stats));
+		return;
+	}
+
+	if (!mac->rrm.rrmPEContext.rrm_sta_stats.rrm_sta_stats_res_count) {
+		pe_err("response not received for previous req");
+		rrm_status = eRRM_INCAPABLE;
+		goto err;
+	}
+
+	rrm_report = mac->rrm.rrmPEContext.rrm_sta_stats.rrm_report;
+	switch (rrm_report.report.statistics_report.group_id) {
+	/*
+	 * For Counter stats and Mac stats some stats will be received
+	 * via FW and some via DP. So, same handling is required for both
+	 * cases.
+	 */
+	case STA_STAT_GROUP_ID_COUNTER_STATS:
+	case STA_STAT_GROUP_ID_MAC_STATS:
+		status = wlan_cp_stats_infra_cp_deregister_resp_cb(mac->psoc);
+		if (QDF_IS_STATUS_ERROR(status))
+			pe_err("failed to deregister callback %d", status);
+
+		status =
+			rrm_send_sta_stats_req(
+				mac, session,
+				mac->rrm.rrmPEContext.rrm_sta_stats.peer);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			pe_err("fail to send stats req");
+			rrm_status = eRRM_FAILURE;
+			goto err;
+		}
+		break;
+	case STA_STAT_GROUP_ID_DELAY_STATS:
+		/* TOdo: fetch from scan ie */
+		break;
+	}
+	return;
+err:
+	rrm_process_rrm_sta_stats_request_failure(
+		mac, session, mac->rrm.rrmPEContext.rrm_sta_stats.peer,
+		rrm_status, mac->rrm.rrmPEContext.rrm_sta_stats.index);
+	rrm_cleanup(mac, mac->rrm.rrmPEContext.rrm_sta_stats.index);
+}
+
 void lim_process_sae_auth_timeout(struct mac_context *mac_ctx)
 {
 	struct pe_session *session;
@@ -133,6 +206,24 @@ void lim_process_sae_auth_timeout(struct mac_context *mac_ctx)
 		lim_print_mlm_state(mac_ctx, LOGE, session->limMlmState);
 		break;
 	}
+}
+
+void lim_process_channel_vacate_timeout(struct mac_context *mac_ctx)
+{
+	struct pe_session *session;
+	TX_TIMER *channel_vacate_timer =
+		&mac_ctx->lim.lim_timers.channel_vacate_timer;
+	uint16_t session_id = channel_vacate_timer->sessionId;
+
+	session = pe_find_session_by_session_id(mac_ctx, session_id);
+	if (!session) {
+		pe_err("Session does not exist for given session id %d",
+		       session_id);
+		return;
+	}
+
+	if (session->opmode == QDF_P2P_CLIENT_MODE)
+		lim_handle_heart_beat_failure(mac_ctx, session);
 }
 
 /**
@@ -181,20 +272,26 @@ void lim_process_mlm_req_messages(struct mac_context *mac_ctx,
 	case SIR_LIM_ASSOC_FAIL_TIMEOUT:
 		lim_process_assoc_failure_timeout(mac_ctx, msg->bodyval);
 		break;
+	case SIR_LIM_DEAUTH_ACK_TIMEOUT:
+		lim_send_deauth_cnf(mac_ctx, msg->bodyval);
+		break;
 	case SIR_LIM_FT_PREAUTH_RSP_TIMEOUT:
 		lim_process_ft_preauth_rsp_timeout(mac_ctx);
 		break;
 	case SIR_LIM_DISASSOC_ACK_TIMEOUT:
 		lim_process_disassoc_ack_timeout(mac_ctx);
 		break;
-	case SIR_LIM_DEAUTH_ACK_TIMEOUT:
-		lim_process_deauth_ack_timeout(mac_ctx);
-		break;
 	case SIR_LIM_AUTH_RETRY_TIMEOUT:
 		lim_process_auth_retry_timer(mac_ctx);
 		break;
 	case SIR_LIM_AUTH_SAE_TIMEOUT:
 		lim_process_sae_auth_timeout(mac_ctx);
+		break;
+	case SIR_LIM_RRM_STA_STATS_RSP_TIMEOUT:
+		lim_process_rrm_sta_stats_rsp_timeout(mac_ctx);
+		break;
+	case SIR_LIM_CHANNEL_VACATE_TIMEOUT:
+		lim_process_channel_vacate_timeout(mac_ctx);
 		break;
 	case LIM_MLM_TSPEC_REQ:
 	default:
@@ -205,7 +302,12 @@ void lim_process_mlm_req_messages(struct mac_context *mac_ctx,
 static void update_rmfEnabled(struct bss_params *addbss_param,
 			      struct pe_session *session)
 {
-	addbss_param->rmfEnabled = session->limRmfEnabled;
+	if (wlan_crypto_vdev_is_pmf_enabled(session->vdev, 0) ||
+	    wlan_crypto_vdev_is_pmf_enabled(session->vdev, RSNO_GEN_WIFI6) ||
+	    wlan_crypto_vdev_is_pmf_enabled(session->vdev, RSNO_GEN_WIFI7)) {
+		pe_debug("Enable rmf");
+		addbss_param->rmfEnabled = true;
+	}
 }
 
 /**
@@ -238,7 +340,7 @@ lim_mlm_add_bss(struct mac_context *mac_ctx,
 		return eSIR_SME_INVALID_PARAMETERS;
 	}
 
-	qdf_mem_copy(mlme_obj->mgmt.generic.bssid, mlm_start_req->bssId,
+	qdf_mem_copy(mlme_obj->mgmt.generic.bssid, session->bssId,
 		     QDF_MAC_ADDR_SIZE);
 	if (lim_is_session_he_capable(session)) {
 		lim_decide_he_op(mac_ctx, &mlme_obj->proto.he_ops_info.he_ops,
@@ -264,12 +366,12 @@ lim_mlm_add_bss(struct mac_context *mac_ctx,
 	if (QDF_IS_STATUS_ERROR(status))
 		goto send_fail_resp;
 
-	 addbss_param = qdf_mem_malloc(sizeof(struct bss_params));
+	addbss_param = qdf_mem_malloc(sizeof(struct bss_params));
 	if (!addbss_param)
 		goto send_fail_resp;
 
-	addbss_param->vhtCapable = mlm_start_req->htCapable;
-	addbss_param->htCapable = session->vhtCapability;
+	addbss_param->vhtCapable = session->vhtCapability;
+	addbss_param->htCapable = session->htCapability;
 	addbss_param->ch_width = session->ch_width;
 	update_rmfEnabled(addbss_param, session);
 	addbss_param->staContext.fShortGI20Mhz =
@@ -314,7 +416,7 @@ void lim_process_mlm_start_req(struct mac_context *mac_ctx,
 	}
 
 	session = pe_find_session_by_session_id(mac_ctx,
-				mlm_start_req->sessionId);
+				mlm_start_req->pe_session_id);
 	if (!session) {
 		pe_err("Session Does not exist for given sessionID");
 		mlm_start_cnf.resultCode = eSIR_SME_REFUSED;
@@ -339,7 +441,7 @@ void lim_process_mlm_start_req(struct mac_context *mac_ctx,
 
 end:
 	/* Update PE session Id */
-	mlm_start_cnf.sessionId = mlm_start_req->sessionId;
+	mlm_start_cnf.sessionId = mlm_start_req->pe_session_id;
 
 	/*
 	 * Respond immediately to LIM, only if MLME has not been
@@ -351,15 +453,59 @@ end:
 		lim_send_start_bss_confirm(mac_ctx, &mlm_start_cnf);
 }
 
+QDF_STATUS
+lim_continue_bss_peer_create(struct cm_peer_create_req *req)
+{
+	uint8_t *peer_mld_addr = NULL;
+	bool is_assoc_peer = false;
+	QDF_STATUS status;
+
+	if (!req)
+		return QDF_STATUS_E_INVAL;
+
+	lim_get_mld_info_sta(req, &peer_mld_addr, &is_assoc_peer);
+	status = wma_add_bss_peer_sta(req->vdev_id, req->peer_mac.bytes, true,
+				      peer_mld_addr, is_assoc_peer);
+	/*
+	 * Deletion of randing peer is successful, so free the request
+	 * here
+	 */
+	qdf_mem_free(req);
+
+	return status;
+}
+
+#if defined(WIFI_POS_CONVERGED) && defined(WLAN_FEATURE_RTT_11AZ_SUPPORT)
+void
+lim_pasn_peer_del_all_resp_vdev_delete_resume(struct mac_context *mac,
+					      struct wlan_objmgr_vdev *vdev)
+{
+	if (!mac) {
+		pe_err("Mac ctx is NULL");
+		return;
+	}
+
+	/*
+	 * If PASN peer delete all command to firmware timedout, then
+	 * the PASN peers will not be cleaned up. So cleanup the
+	 * objmgr peers from here and reset the peer delete all in
+	 * progress flag.
+	 */
+	if (wifi_pos_get_pasn_peer_count(vdev))
+		wifi_pos_cleanup_pasn_peers(mac->psoc, vdev);
+
+	wifi_pos_set_delete_all_peer_in_progress(vdev, false);
+
+	pe_debug("Resume vdev delete");
+	if (mac->sme.sme_vdev_del_cb)
+		mac->sme.sme_vdev_del_cb(MAC_HANDLE(mac), vdev);
+}
+#endif
+
 void lim_send_peer_create_resp(struct mac_context *mac, uint8_t vdev_id,
 			       QDF_STATUS qdf_status, uint8_t *peer_mac)
 {
 	struct wlan_objmgr_vdev *vdev;
-#ifdef WLAN_FEATURE_11BE_MLO
-	struct wlan_objmgr_peer *link_peer = NULL;
-	uint8_t link_id;
-	struct mlo_partner_info partner_info;
-#endif
 	QDF_STATUS status;
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac->psoc,
@@ -370,39 +516,6 @@ void lim_send_peer_create_resp(struct mac_context *mac, uint8_t vdev_id,
 	status = wlan_cm_bss_peer_create_rsp(vdev, qdf_status,
 					     (struct qdf_mac_addr *)peer_mac);
 
-#ifdef WLAN_FEATURE_11BE_MLO
-	if (!wlan_vdev_mlme_is_mlo_vdev(vdev))
-		goto end;
-
-	link_id = vdev->vdev_mlme.mlo_link_id;
-	/* currently only 2 link MLO supported */
-	partner_info.num_partner_links = 1;
-	qdf_mem_copy(partner_info.partner_link_info[0].link_addr.bytes,
-		     vdev->vdev_mlme.macaddr, QDF_MAC_ADDR_SIZE);
-	partner_info.partner_link_info[0].link_id = link_id;
-	pe_debug("link_addr " QDF_MAC_ADDR_FMT,
-		 QDF_MAC_ADDR_REF(
-			partner_info.partner_link_info[0].link_addr.bytes));
-
-	if (QDF_IS_STATUS_SUCCESS(status)) {
-		/* Get the bss peer obj */
-		link_peer = wlan_objmgr_get_peer_by_mac(mac->psoc, peer_mac,
-							WLAN_LEGACY_MAC_ID);
-		if (!link_peer) {
-			pe_err("Link peer is NULL");
-			goto end;
-		}
-
-		status = wlan_mlo_peer_create(vdev, link_peer,
-					      &partner_info, NULL, 0);
-
-		if (QDF_IS_STATUS_ERROR(status))
-			pe_err("Peer creation failed");
-
-		wlan_objmgr_peer_release_ref(link_peer, WLAN_LEGACY_MAC_ID);
-	}
-end:
-#endif
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 }
 
@@ -506,8 +619,7 @@ static bool lim_is_auth_req_expected(struct mac_context *mac_ctx,
 }
 
 /**
- * lim_is_preauth_ctx_exisits() - check if preauth context exists
- *
+ * lim_is_preauth_ctx_exists() - check if preauth context exists
  * @mac_ctx:          global MAC context
  * @session:          PE session entry
  * @preauth_node_ptr: pointer to preauth node pointer
@@ -548,22 +660,31 @@ static bool lim_is_preauth_ctx_exists(struct mac_context *mac_ctx,
 }
 
 #ifdef WLAN_FEATURE_SAE
-/**
- * lim_process_mlm_auth_req_sae() - Handle SAE authentication
- * @mac_ctx: global MAC context
- * @session: PE session entry
- *
- * This function is called by lim_process_mlm_auth_req to handle SAE
- * authentication.
- *
- * Return: QDF_STATUS
- */
-static QDF_STATUS lim_process_mlm_auth_req_sae(struct mac_context *mac_ctx,
-		struct pe_session *session)
+static inline
+uint32_t lim_get_sae_keymgmt_suite(uint32_t keymgmt)
+{
+	/* Select the best SAE AKM suite supported */
+	if (QDF_HAS_PARAM(keymgmt, WLAN_CRYPTO_KEY_MGMT_FT_SAE_EXT_KEY))
+		return WLAN_AKM_FT_SAE_EXT_KEY;
+	else if (QDF_HAS_PARAM(keymgmt, WLAN_CRYPTO_KEY_MGMT_SAE_EXT_KEY))
+		return WLAN_AKM_SAE_EXT_KEY;
+	else if (QDF_HAS_PARAM(keymgmt, WLAN_CRYPTO_KEY_MGMT_FT_SAE))
+		return WLAN_AKM_FT_SAE;
+	else if (QDF_HAS_PARAM(keymgmt, WLAN_CRYPTO_KEY_MGMT_SAE))
+		return WLAN_AKM_SAE;
+
+	pe_err("Invalid SAE Keymgmt suite %d", keymgmt);
+	return WLAN_AKM_SAE;
+}
+
+QDF_STATUS lim_trigger_auth_req_sae(struct mac_context *mac_ctx,
+				    struct pe_session *session,
+				    struct qdf_mac_addr *peer_bssid)
 {
 	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
 	struct sir_sae_info *sae_info;
 	struct scheduler_msg msg = {0};
+	uint32_t keymgmt;
 
 	sae_info = qdf_mem_malloc(sizeof(*sae_info));
 	if (!sae_info)
@@ -573,20 +694,21 @@ static QDF_STATUS lim_process_mlm_auth_req_sae(struct mac_context *mac_ctx,
 	sae_info->msg_len = sizeof(*sae_info);
 	sae_info->vdev_id = session->smeSessionId;
 
-	qdf_mem_copy(sae_info->peer_mac_addr.bytes,
-		session->bssId,
-		QDF_MAC_ADDR_SIZE);
+	qdf_copy_macaddr(&sae_info->peer_mac_addr, peer_bssid);
+	keymgmt = wlan_crypto_get_param(session->vdev,
+					WLAN_CRYPTO_PARAM_KEY_MGMT);
+	sae_info->akm = lim_get_sae_keymgmt_suite(keymgmt);
 
 	sae_info->ssid.length = session->ssId.length;
 	qdf_mem_copy(sae_info->ssid.ssId,
 		session->ssId.ssId,
 		session->ssId.length);
 
-	pe_debug("vdev_id %d ssid %.*s "QDF_MAC_ADDR_FMT,
-		sae_info->vdev_id,
-		sae_info->ssid.length,
-		sae_info->ssid.ssId,
-		QDF_MAC_ADDR_REF(sae_info->peer_mac_addr.bytes));
+	pe_debug("vdev_id %d ssid " QDF_SSID_FMT " " QDF_MAC_ADDR_FMT "akm %d",
+		 sae_info->vdev_id,
+		 QDF_SSID_REF(sae_info->ssid.length, sae_info->ssid.ssId),
+		 QDF_MAC_ADDR_REF(sae_info->peer_mac_addr.bytes),
+		 sae_info->akm);
 
 	msg.type = eWNI_SME_TRIGGER_SAE;
 	msg.bodyptr = sae_info;
@@ -598,6 +720,31 @@ static QDF_STATUS lim_process_mlm_auth_req_sae(struct mac_context *mac_ctx,
 		qdf_mem_free(sae_info);
 		return qdf_status;
 	}
+
+	return qdf_status;
+}
+
+/**
+ * lim_process_mlm_auth_req_sae() - Handle SAE authentication
+ * @mac_ctx: global MAC context
+ * @session: PE session entry
+ *
+ * This function is called by lim_process_mlm_auth_req to handle SAE
+ * authentication.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS lim_process_mlm_auth_req_sae(struct mac_context *mac_ctx,
+					       struct pe_session *session)
+{
+	QDF_STATUS qdf_status;
+
+	qdf_status = lim_trigger_auth_req_sae(
+					mac_ctx, session,
+					(struct qdf_mac_addr *)session->bssId);
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		return qdf_status;
+
 	session->limMlmState = eLIM_MLM_WT_SAE_AUTH_STATE;
 
 	MTRACE(mac_trace(mac_ctx, TRACE_CODE_MLM_STATE, session->peSessionId,
@@ -964,9 +1111,9 @@ lim_process_mlm_disassoc_req_ntf(struct mac_context *mac_ctx,
 	case eLIM_STA_ROLE:
 		if (!qdf_is_macaddr_equal(&mlm_disassocreq->peer_macaddr,
 				     &curr_bssid)) {
-			pe_warn("received MLM_DISASSOC_REQ with invalid BSS id");
-			lim_print_mac_addr(mac_ctx,
-				mlm_disassocreq->peer_macaddr.bytes, LOGW);
+			pe_warn("received MLM_DISASSOC_REQ with invalid BSS: "QDF_MAC_ADDR_FMT,
+				QDF_MAC_ADDR_REF(
+				mlm_disassocreq->peer_macaddr.bytes));
 
 			/*
 			 * Disassociation response due to host triggered
@@ -1154,6 +1301,7 @@ void lim_clean_up_disassoc_deauth_req(struct mac_context *mac_ctx,
 {
 	tLimMlmDisassocReq *mlm_disassoc_req;
 	tLimMlmDeauthReq *mlm_deauth_req;
+	struct pe_session *session;
 
 	mlm_disassoc_req = mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDisassocReq;
 	if (mlm_disassoc_req &&
@@ -1180,7 +1328,13 @@ void lim_clean_up_disassoc_deauth_req(struct mac_context *mac_ctx,
 			     (uint8_t *) &mlm_deauth_req->peer_macaddr.bytes,
 			     QDF_MAC_ADDR_SIZE))) {
 		if (clean_rx_path) {
-			lim_process_deauth_ack_timeout(mac_ctx);
+			session = pe_find_session_by_session_id
+						(mac_ctx,
+						 mlm_deauth_req->sessionId);
+			if (!session)
+				return;
+
+			lim_send_deauth_cnf(mac_ctx, session->vdev_id);
 		} else {
 			if (tx_timer_running(
 				&mac_ctx->lim.lim_timers.gLimDeauthAckTimer)) {
@@ -1314,7 +1468,7 @@ lim_process_mlm_deauth_req_ntf(struct mac_context *mac_ctx,
 				sme_deauth_rsp->status_code =
 						eSIR_SME_DEAUTH_STATUS;
 				sme_deauth_rsp->sessionId =
-						mlm_deauth_req->sessionId;
+						session->vdev_id;
 
 				qdf_mem_copy(sme_deauth_rsp->peer_macaddr.bytes,
 					     mlm_deauth_req->peer_macaddr.bytes,
@@ -1458,12 +1612,14 @@ lim_process_mlm_deauth_req_ntf(struct mac_context *mac_ctx,
 		pe_err("pMlmDeauthReq is not NULL, freeing");
 		qdf_mem_free(mac_ctx->lim.limDisassocDeauthCnfReq.
 			     pMlmDeauthReq);
+		mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq = NULL;
 	}
-	mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq = mlm_deauth_req;
 
 	/* Send Deauthentication frame to peer entity */
 	if (mlm_deauth_req->reasonCode != REASON_DISASSOC_DUE_TO_INACTIVITY ||
 	    wlan_son_peer_is_kickout_allow(session->vdev, sta_ds->staAddr)) {
+		mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq =
+								mlm_deauth_req;
 		lim_send_deauth_mgmt_frame(mac_ctx, mlm_deauth_req->reasonCode,
 					   mlm_deauth_req->peer_macaddr.bytes,
 					   session, true);
@@ -1489,18 +1645,28 @@ end:
 }
 
 /*
- * lim_process_deauth_ack_timeout() - wrapper function around
- * lim_send_deauth_cnf
+ * lim_process_deauth_ack_timeout() - This function posts request for
+ * processing deauth Ack timeout to the serializer
  *
- * @mac_ctx:        mac_ctx
+ * @pMacGlobal:     mac_ctx
+ * @vdev_id:        vdev id
  *
- * wrapper function around lim_send_deauth_cnf
+ * Posts message to the Serializer in PE queue for processing deauth ack
+ * timeout of type SIR_LIM_DEAUTH_ACK_TIMEOUT
  *
  * Return: void
  */
-void lim_process_deauth_ack_timeout(struct mac_context *mac_ctx)
+void lim_process_deauth_ack_timeout(void *pMacGlobal, uint32_t vdev_id)
 {
-	lim_send_deauth_cnf(mac_ctx);
+	struct mac_context *mac_ctx = (struct mac_context *)pMacGlobal;
+	struct scheduler_msg msg = {0};
+
+	pe_debug("Deauth Ack timeout for vdev id %d", vdev_id);
+
+	msg.type = SIR_LIM_DEAUTH_ACK_TIMEOUT;
+	msg.bodyval = (uint32_t)vdev_id;
+	msg.bodyptr = NULL;
+	lim_post_msg_api(mac_ctx, &msg);
 }
 
 /*
@@ -1610,9 +1776,6 @@ void lim_process_join_failure_timeout(struct mac_context *mac_ctx)
 static void lim_process_periodic_join_probe_req_timer(struct mac_context *mac_ctx)
 {
 	struct pe_session *session;
-	tSirMacSSid ssid;
-	tSirMacAddr bssid;
-	tSirMacAddr bcast_mac = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 
 	session = pe_find_session_by_session_id(mac_ctx,
 	      mac_ctx->lim.lim_timers.gLimPeriodicJoinProbeReqTimer.sessionId);
@@ -1626,25 +1789,7 @@ static void lim_process_periodic_join_probe_req_timer(struct mac_context *mac_ct
 	if ((true ==
 	    tx_timer_running(&mac_ctx->lim.lim_timers.gLimJoinFailureTimer))
 		&& (session->limMlmState == eLIM_MLM_WT_JOIN_BEACON_STATE)) {
-		qdf_mem_copy(ssid.ssId, session->ssId.ssId,
-			     session->ssId.length);
-		ssid.length = session->ssId.length;
-		sir_copy_mac_addr(bssid,
-				  session->pLimMlmJoinReq->bssDescription.bssId);
-
-		/*
-		 * Some APs broadcasting hidden SSID doesn't respond to unicast
-		 * probe requests, however those APs respond to broadcast probe
-		 * requests. Therefore for hidden ssid connections, after 3
-		 * unicast probe requests, try the pending probes with broadcast
-		 * mac.
-		 */
-		if (session->ssidHidden && session->join_probe_cnt > 2)
-			sir_copy_mac_addr(bssid, bcast_mac);
-
-		lim_send_probe_req_mgmt_frame(mac_ctx, &ssid, bssid,
-					      session->curr_op_freq,
-			session->self_mac_addr, session->dot11mode,
+		lim_send_probe_req_mgmt_frame(mac_ctx, session,
 			&session->lim_join_req->addIEScan.length,
 			session->lim_join_req->addIEScan.addIEdata);
 		lim_deactivate_and_change_timer(mac_ctx,
@@ -1783,7 +1928,6 @@ static void lim_process_auth_retry_timer(struct mac_context *mac_ctx)
 						SIR_MAC_AUTH_FRAME_1;
 			auth_frame->authStatusCode = 0;
 			pe_debug("Retry Auth");
-			mac_ctx->auth_ack_status = LIM_ACK_NOT_RCD;
 			lim_increase_fils_sequence_number(session_entry);
 			lim_send_auth_mgmt_frame(mac_ctx, auth_frame,
 				mac_ctx->lim.gpLimMlmAuthReq->peerMacAddr,
@@ -1864,6 +2008,7 @@ void lim_process_auth_failure_timeout(struct mac_context *mac_ctx)
 		lim_restore_from_auth_state(mac_ctx,
 				eSIR_SME_AUTH_TIMEOUT_RESULT_CODE,
 				proto_status_code, session);
+		mac_ctx->auth_ack_status = LIM_ACK_NOT_RCD;
 		break;
 	default:
 		/*

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,6 +37,7 @@
 #include "lim_session.h"
 #include "wlan_mlme_main.h"
 #include <wlan_mlo_mgr_public_structs.h>
+#include <wlan_mlo_link_recfg.h>
 
 #define COUNTRY_STRING_LENGTH    (3)
 #define COUNTRY_INFO_MAX_CHANNEL (84)
@@ -47,20 +48,26 @@
 #define IS_24G_CH(__chNum) ((__chNum > 0) && (__chNum < 15))
 #define IS_5G_CH(__chNum) ((__chNum >= 36) && (__chNum <= 165))
 #define IS_2X2_CHAIN(__chain) ((__chain & 0x3) == 0x3)
-#define DISABLE_NSS2_MCS 0xC
-#define VHT_1x1_MCS9_MAP 0x2
-#define VHT_2x2_MCS9_MAP 0xA
-#define VHT_1x1_MCS8_VAL 0xFFFD
-#define VHT_2x2_MCS8_VAL 0xFFF5
+#define VHT_MCS_0_8 0x1
+#define VHT_MCS_0_9 0x2
+#define VHT_MCS_DISABLE 0x3
 #define VHT_1x1_MCS_MASK 0x3
-#define VHT_2x2_MCS_MASK 0xF
-#define DISABLE_VHT_MCS_9(mcs, nss) \
-	(mcs = (nss > 1) ? VHT_2x2_MCS8_VAL : VHT_1x1_MCS8_VAL)
+#define VHT_NUM_BITS_PER_NSS 0x2
+#define VHT_GET_MCS_FOR_NSS(_mcsmap, _nss) \
+	QDF_GET_BITS((_mcsmap), ((_nss) - 1) * VHT_NUM_BITS_PER_NSS, \
+		     VHT_NUM_BITS_PER_NSS)
+#define VHT_SET_MCS_FOR_NSS(_mcsmap, _mcs, _nss) \
+	QDF_SET_BITS((_mcsmap), ((_nss) - 1) * VHT_NUM_BITS_PER_NSS, \
+		     VHT_NUM_BITS_PER_NSS, (_mcs))
+#define VHT_CLEAR_MCS_FOR_NSS(_mcsmap, _nss) \
+	VHT_SET_MCS_FOR_NSS((_mcsmap), VHT_MCS_DISABLE, (_nss))
+#define VHT_MCS_IS_NSS_ENABLED(_mcs, _nss) \
+	(VHT_GET_MCS_FOR_NSS((_mcs), (_nss)) != VHT_MCS_DISABLE)
+#define VHT_DISABLE_ALL_MCS_NSS 0xFFFF
+#define VHT_DISABLE_MCS_OVER_NSS(_nss) \
+	(VHT_DISABLE_ALL_MCS_NSS ^ (BIT((_nss) * VHT_NUM_BITS_PER_NSS) - 1))
 
-#define NSS_1x1_MODE 1
-#define NSS_2x2_MODE 2
-#define NSS_3x3_MODE 3
-#define NSS_4x4_MODE 4
+
 #define MBO_IE_ASSOC_DISALLOWED_SUBATTR_ID 0x04
 
 #define SIZE_OF_FIXED_PARAM 12
@@ -89,6 +96,12 @@ struct sAvoidChannelIE {
 	uint8_t channel;
 };
 #endif /* FEATURE_AP_MCC_CH_AVOIDANCE */
+
+/*
+ * Host driver uses TBTT info of length 13
+ * in the RNR IE for legacy SAPs.
+ */
+#define CURRENT_RNR_TBTT_INFO_LEN 13
 
 typedef struct sSirCountryInformation {
 	uint8_t countryString[COUNTRY_STRING_LENGTH];
@@ -198,10 +211,13 @@ enum operating_extension_identifier {
 	OP_CLASS_ID_201,
 };
 
-typedef struct sSirMultiLink_IE {
+#ifdef WLAN_FEATURE_11BE_MLO
+struct sir_multi_link_ie {
 	uint8_t num_of_mlo_ie;
-	tDot11fIEmlo_ie mlo_ie;
-} tSirMultiLink_IE, *tpSirMultiLink_IE;
+	bool mlo_ie_present;
+	struct wlan_mlo_ie mlo_ie;
+};
+#endif
 
 /* Structure common to Beacons & Probe Responses */
 typedef struct sSirProbeRespBeacon {
@@ -292,6 +308,9 @@ typedef struct sSirProbeRespBeacon {
 	tDot11fIEqcn_ie qcn_ie;
 	tDot11fIEhe_cap he_cap;
 	tDot11fIEhe_op he_op;
+#ifdef WLAN_FEATURE_SR
+	tDot11fIEspatial_reuse srp_ie;
+#endif
 	tDot11fIEeht_cap eht_cap;
 	tDot11fIEeht_op eht_op;
 #ifdef WLAN_FEATURE_11AX_BSS_COLOR
@@ -303,7 +322,10 @@ typedef struct sSirProbeRespBeacon {
 	uint8_t num_transmit_power_env;
 	tDot11fIEtransmit_power_env transmit_power_env[MAX_TPE_IES];
 	uint8_t ap_power_type;
-	tSirMultiLink_IE mlo_ie;
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct sir_multi_link_ie mlo_ie;
+	struct wlan_t2lm_context t2lm_ctx;
+#endif
 	tDot11fIEWMMParams wmm_params;
 } tSirProbeRespBeacon, *tpSirProbeRespBeacon;
 
@@ -382,7 +404,19 @@ typedef struct sSirAssocReq {
 	tDot11fIEeht_cap eht_cap;
 	bool is_sae_authenticated;
 	struct mlo_partner_info mlo_info;
+	struct wlan_mlo_eml_cap eml_info;
+	struct wlan_mlo_mld_cap mld_info;
 	uint8_t mld_mac[QDF_MAC_ADDR_SIZE];
+	uint8_t rsno_gen;
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+	tDot11fIEfils_session fils_session;
+	tDot11fIEfils_key_confirmation fils_key_auth;
+	tDot11fIEfils_kde fils_kde;
+	struct qdf_mac_addr dst_mac;
+	struct qdf_mac_addr src_mac;
+	uint16_t hlp_data_len;
+	uint8_t hlp_data[FILS_MAX_HLP_DATA_LEN];
+#endif
 } tSirAssocReq, *tpSirAssocReq;
 
 #define FTIE_SUBELEM_R1KH_ID 1
@@ -483,6 +517,9 @@ typedef struct sSirAssocRsp {
 	tDot11fIEqcn_ie qcn_ie;
 	tDot11fIEhe_cap he_cap;
 	tDot11fIEhe_op he_op;
+#ifdef WLAN_FEATURE_SR
+	tDot11fIEspatial_reuse srp_ie;
+#endif
 	tDot11fIEhe_6ghz_band_cap he_6ghz_band_cap;
 	tDot11fIEeht_cap eht_cap;
 	tDot11fIEeht_op eht_op;
@@ -498,7 +535,10 @@ typedef struct sSirAssocRsp {
 	uint16_t hlp_data_len;
 	uint8_t hlp_data[FILS_MAX_HLP_DATA_LEN];
 #endif
-	tSirMultiLink_IE mlo_ie;
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct sir_multi_link_ie mlo_ie;
+	struct wlan_t2lm_context t2lm_ctx;
+#endif
 } tSirAssocRsp, *tpSirAssocRsp;
 
 #ifdef FEATURE_WLAN_ESE
@@ -530,8 +570,8 @@ typedef struct sSirEseBcnReportMandatoryIe {
  * This structure is used to encode/decode the byte array present in
  * dot11f IE structure.
  */
-
 struct s_ext_cap {
+	/* octet 1 */
 	uint8_t bss_coexist_mgmt_support:1;
 	uint8_t reserved1:1;
 	uint8_t ext_chan_switch:1;
@@ -540,6 +580,7 @@ struct s_ext_cap {
 	uint8_t reserved3:1;
 	uint8_t spsmp_cap:1;
 	uint8_t event:1;
+	/* octet 2 */
 	uint8_t diagnostics:1;
 	uint8_t multi_diagnostics:1;
 	uint8_t loc_tracking:1;
@@ -548,6 +589,7 @@ struct s_ext_cap {
 	uint8_t co_loc_intf_reporting:1;
 	uint8_t civic_loc:1;
 	uint8_t geospatial_loc:1;
+	/* octet 3 */
 	uint8_t tfs:1;
 	uint8_t wnm_sleep_mode:1;
 	uint8_t tim_broadcast:1;
@@ -556,6 +598,7 @@ struct s_ext_cap {
 	uint8_t ac_sta_cnt:1;
 	uint8_t multi_bssid:1;
 	uint8_t timing_meas:1;
+	/* octet 4 */
 	uint8_t chan_usage:1;
 	uint8_t ssid_list:1;
 	uint8_t dms:1;
@@ -564,6 +607,7 @@ struct s_ext_cap {
 	uint8_t tdls_peer_psm_supp:1;
 	uint8_t tdls_channel_switching:1;
 	uint8_t interworking_service:1;
+	/* octet 5 */
 	uint8_t qos_map:1;
 	uint8_t ebr:1;
 	uint8_t sspn_interface:1;
@@ -572,12 +616,14 @@ struct s_ext_cap {
 	uint8_t tdls_support:1;
 	uint8_t tdls_prohibited:1;
 	uint8_t tdls_chan_swit_prohibited:1;
+	/* octet 6 */
 	uint8_t reject_unadmitted_traffic:1;
 	uint8_t service_interval_granularity:3;
 	uint8_t identifier_loc:1;
 	uint8_t uapsd_coexistence:1;
 	uint8_t wnm_notification:1;
 	uint8_t qa_bcapbility:1;
+	/* octet 7 */
 	uint8_t utf8_ssid:1;
 	uint8_t qmf_activated:1;
 	uint8_t qm_frecon_act:1;
@@ -586,6 +632,7 @@ struct s_ext_cap {
 	uint8_t mesh_gcr:1;
 	uint8_t scs:1;
 	uint8_t q_load_report:1;
+	/* octet 8 */
 	uint8_t alternate_edca:1;
 	uint8_t unprot_txo_pneg:1;
 	uint8_t prot_txo_pneg:1;
@@ -594,6 +641,7 @@ struct s_ext_cap {
 	uint8_t tdls_wider_bw:1;
 	uint8_t oper_mode_notification:1;
 	uint8_t max_num_of_msdu_bit1:1;
+	/* octet 9 */
 	uint8_t max_num_of_msdu_bit2:1;
 	uint8_t chan_sch_mgmt:1;
 	uint8_t geo_db_inband_en_signal:1;
@@ -602,6 +650,7 @@ struct s_ext_cap {
 	uint8_t chan_avail_query:1;
 	uint8_t fine_time_meas_responder:1;
 	uint8_t fine_time_meas_initiator:1;
+	/* octet 10 */
 	uint8_t fils_capability:1;
 	uint8_t ext_spectrum_management:1;
 	uint8_t future_channel_guidance:1;
@@ -609,8 +658,18 @@ struct s_ext_cap {
 	uint8_t twt_requestor_support:1;
 	uint8_t twt_responder_support:1;
 	uint8_t reserved8: 1;
+	/* octet 11 */
 	uint8_t reserved9: 4;
 	uint8_t beacon_protection_enable: 1;
+	uint8_t reserved10: 3;
+	/* octet 12 */
+	uint8_t reserved12;
+	/* octet 13 */
+	uint8_t dmg_loc_supp_aps:1;
+	uint8_t i2r_lmr_feedback_policy:1;
+	uint8_t reserved13:6;
+	/* Octet 14 */
+	uint8_t cap_notif_support: 1;
 };
 
 void swap_bit_field16(uint16_t in, uint16_t *out);
@@ -627,10 +686,12 @@ QDF_STATUS
 sir_convert_probe_frame2_struct(struct mac_context *mac, uint8_t *frame,
 				uint32_t len, tpSirProbeRespBeacon probe);
 
-QDF_STATUS
+enum wlan_status_code
 sir_convert_assoc_req_frame2_struct(struct mac_context *mac,
+				    struct pe_session *session,
 				    uint8_t *frame, uint32_t len,
-				    tpSirAssocReq assoc);
+				    tpSirAssocReq assoc,
+				    tSirMacAddr peer_mac_addr);
 /**
  * wlan_parse_ftie_sha384() - Parse the FT IE if akm uses sha384 KDF
  * @frame: Pointer to the association response frame
@@ -644,13 +705,27 @@ QDF_STATUS
 wlan_parse_ftie_sha384(uint8_t *frame, uint32_t frame_len,
 		       struct sSirAssocRsp *assoc_rsp);
 
+/**
+ * wlan_parse_wmm_params() - API to parse WMM params from the frame.
+ * @frame: Pointer to IEs section of the beacon/probe resp frame
+ * @frame_len: Length of @frame buffer
+ * @wmm_params: Pointer to save parsed WMM params.
+ *
+ * The API will look for Vendor OUI containing WMM params and converts
+ * the IE data to internal data structure at @wmm_params.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_parse_wmm_params(const uint8_t *frame, uint32_t frame_len,
+				 tDot11fIEWMMParams *wmm_params);
+
 QDF_STATUS
 sir_convert_assoc_resp_frame2_struct(struct mac_context *mac,
 				struct pe_session *session_entry,
 				uint8_t *frame, uint32_t len,
 				tpSirAssocRsp assoc);
 
-QDF_STATUS
+enum wlan_status_code
 sir_convert_reassoc_req_frame2_struct(struct mac_context *mac,
 				uint8_t *frame, uint32_t len,
 				tpSirAssocReq assoc);
@@ -686,42 +761,14 @@ sir_convert_qos_map_configure_frame2_struct(struct mac_context *mac,
 
 #ifdef WLAN_FEATURE_11BE_MLO
 QDF_STATUS
-populate_dot11f_probe_req_mlo_ie(struct mac_context *mac_ctx,
-				 struct pe_session *session,
-				 tDot11fIEmlo_ie *mlo_ie);
-
-QDF_STATUS
-sir_convert_mlo_probe_rsp_frame2_struct(tDot11fProbeResponse *pr,
-					tpSirMultiLink_IE mlo_ie_ptr);
+sir_convert_mlo_probe_rsp_frame2_struct(uint8_t *ml_ie,
+					uint32_t ml_ie_total_len,
+					struct sir_multi_link_ie *mlo_ie_ptr);
 
 QDF_STATUS
 populate_dot11f_mlo_caps(struct mac_context *mac_ctx,
 			 struct pe_session *session,
-			 tDot11fIEmlo_ie *mlo_ie);
-
-#else
-static inline QDF_STATUS
-populate_dot11f_probe_req_mlo_ie(struct mac_context *mac_ctx,
-				 struct pe_session *session,
-				 tDot11fIEmlo_ie *mlo_ie)
-{
-	return QDF_STATUS_E_NOSUPPORT;
-}
-
-static inline QDF_STATUS
-sir_convert_mlo_probe_rsp_frame2_struct(tDot11fProbeResponse *pr,
-					tpSirMultiLink_IE mlo_ie_ptr)
-{
-	return QDF_STATUS_E_NOSUPPORT;
-}
-
-static inline QDF_STATUS
-populate_dot11f_mlo_caps(struct mac_context *mac_ctx,
-			 struct pe_session *session,
-			 tDot11fIEmlo_ie *mlo_ie)
-{
-	return QDF_STATUS_E_NOSUPPORT;
-}
+			 struct wlan_mlo_ie *mlo_ie);
 #endif
 
 #ifdef ANI_SUPPORT_11H
@@ -735,23 +782,23 @@ sir_convert_meas_req_frame2_struct(struct mac_context *, uint8_t *,
 #endif
 
 /**
- * \brief Populated a tDot11fFfCapabilities
+ * populate_dot11f_capabilities() -Populated a tDot11fFfCapabilities
+ * @mac: Pointer to the global MAC data structure
+ * @pDot11f: Address of a tDot11fFfCapabilities to be filled in
+ * @pe_session: pe session pointer
+ * @update_cu: flag for critical update
  *
- * \param mac Pointer to the global MAC data structure
- *
- * \param pDot11f Address of a tDot11fFfCapabilities to be filled in
- *
- *
- * \note If SIR_MAC_PROP_CAPABILITY_11EQOS is enabled, we'll clear the QOS
+ * If SIR_MAC_PROP_CAPABILITY_11EQOS is enabled, we'll clear the QOS
  * bit in pDot11f
  *
- *
+ * Return: QDF_STATUS
  */
 
 QDF_STATUS
 populate_dot11f_capabilities(struct mac_context *mac,
 			tDot11fFfCapabilities *pDot11f,
-			struct pe_session *pe_session);
+			struct pe_session *pe_session,
+			bool update_cu);
 /**
  * populate_dot11f_max_chan_switch_time() - populate max chan switch time
  * @mac: pointer to mac
@@ -794,6 +841,7 @@ populate_dot_11_f_ext_chann_switch_ann(struct mac_context *mac_ptr,
 
 void
 populate_dot11f_tx_power_env(struct mac_context *mac,
+			     struct pe_session *session,
 			     tDot11fIEtransmit_power_env *pDot11f,
 			     enum phy_ch_width ch_width, uint32_t chan_freq,
 			     uint16_t *num_tpe, bool is_ch_switch);
@@ -836,13 +884,39 @@ populate_dot11f_ext_supp_rates(struct mac_context *mac,
  * @pBeaconReport: Pointer to the Beacon Report structure
  * @is_last_frame: is the current report last or more reports to follow
  *
- * Return: Ret Status
+ * Return: QDF Status
  */
 QDF_STATUS
 populate_dot11f_beacon_report(struct mac_context *mac,
 			tDot11fIEMeasurementReport *pDot11f,
 			tSirMacBeaconReport *pBeaconReport,
 			bool is_last_frame);
+
+/**
+ * populate_dot11f_chan_load_report() - populate the chan load Report IE
+ * @mac: pointer to the global MAC context
+ * @dot11f: pointer to the measurement report structure
+ * @channel_load_report: pointer to the chan load Report structure
+ *
+ * Return: none
+ */
+void
+populate_dot11f_chan_load_report(struct mac_context *mac,
+				 tDot11fIEMeasurementReport *dot11f,
+				 struct chan_load_report *channel_load_report);
+
+/**
+ * populate_dot11f_rrm_sta_stats_report() - Populate RRM STA STATS Report IE
+ * @mac: Pointer to the global MAC context
+ * @pdot11f: Pointer to the measurement report structure
+ * @statistics_report: Pointer to the RRM STA STATS Report structure
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS
+populate_dot11f_rrm_sta_stats_report(
+		struct mac_context *mac, tDot11fIEMeasurementReport *pdot11f,
+		struct statistics_report *statistics_report);
 
 /**
  * \brief Populate a tDot11fIEExtSuppRates
@@ -917,15 +991,28 @@ populate_dot11f_rsn_opaque(struct mac_context *mac,
 		tpSirRSNie pRsnIe, tDot11fIERSNOpaque *pDot11f);
 
 #if defined(FEATURE_WLAN_WAPI)
-
 QDF_STATUS
 populate_dot11f_wapi(struct mac_context *mac,
-		tpSirRSNie pRsnIe, tDot11fIEWAPI *pDot11f);
+		     tpSirRSNie pRsnIe, tDot11fIEWAPI *pDot11f);
 
 QDF_STATUS populate_dot11f_wapi_opaque(struct mac_context *mac,
-					tpSirRSNie pRsnIe,
-					tDot11fIEWAPIOpaque *pDot11f);
+				       tpSirRSNie pRsnIe,
+				       tDot11fIEWAPIOpaque *pDot11f);
+#else
+static inline QDF_STATUS
+populate_dot11f_wapi(struct mac_context *mac,
+		     tpSirRSNie pRsnIe, tDot11fIEWAPI *pDot11f)
+{
+	return QDF_STATUS_SUCCESS;
+}
 
+static inline QDF_STATUS
+populate_dot11f_wapi_opaque(struct mac_context *mac,
+			    tpSirRSNie pRsnIe,
+			    tDot11fIEWAPIOpaque *pDot11f)
+{
+	return QDF_STATUS_SUCCESS;
+}
 #endif /* defined(FEATURE_WLAN_WAPI) */
 
 /* / Populate a tDot11fIESSID given a tSirMacSSid */
@@ -1181,12 +1268,12 @@ populate_dot11f_vht_operation(struct mac_context *mac,
 
 QDF_STATUS
 populate_dot11f_ext_cap(struct mac_context *mac, bool isVHTEnabled,
-			tDot11fIEExtCap *pDot11f, struct pe_session *pe_session);
+			tDot11fIEExtCap *pDot11f, uint8_t vdev_id);
 
 void populate_dot11f_qcn_ie(struct mac_context *mac,
 			    struct pe_session *pe_session,
 			    tDot11fIEqcn_ie *qcn_ie,
-			    uint8_t attr_id);
+			    uint8_t attr_id, enum mgmt_frame_type);
 
 void populate_dot11f_bss_max_idle(struct mac_context *mac,
 				  struct pe_session *session,
@@ -1210,6 +1297,31 @@ void populate_dot11f_fils_params(struct mac_context *mac_ctx,
 static inline void populate_dot11f_fils_params(struct mac_context *mac_ctx,
 				 tDot11fAssocRequest *frm,
 				 struct pe_session *pe_session)
+{ }
+#endif
+
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+/**
+ * populate_dot11f_fils_params_assoc_rsp() - Populate FILS IE to frame
+ * @mac_ctx: global mac context
+ * @frm: Assoc request frame
+ * @pe_session: PE session
+ * @peer_mac_addr: Mac address for Peer
+ *
+ * This API is used to populate FILS IE to Association response
+ *
+ * Return: None
+ */
+void populate_dot11f_fils_params_assoc_rsp(struct mac_context *mac_ctx,
+					   tDot11fAssocResponse * frm,
+					   struct pe_session *pe_session,
+					   tSirMacAddr peer_mac_addr);
+#else
+static inline void
+populate_dot11f_fils_params_assoc_rsp(struct mac_context *mac_ctx,
+				      tDot11fAssocResponse *frm,
+				      struct pe_session *pe_session,
+				      tSirMacAddr peer_mac_addr)
 { }
 #endif
 
@@ -1266,26 +1378,64 @@ void update_fils_data(struct sir_fils_indication *fils_ind,
 				 tDot11fIEfils_indication * fils_indication);
 #endif
 #ifdef WLAN_FEATURE_11AX
+/**
+ * populate_dot11f_he_caps() - populate he capabilities IE
+ *                             in beacon/probe response structure
+ * @mac_context: pointer to mac context
+ * @pe_session: pointer to pe session
+ * @opmode: OP mode for which caps to be filled
+ * @freq: Freq to fill caps for
+ * @ch_width: Chan width to fill he caps for
+ * @he_cap: he capability IE
+ *
+ * Return: QDF_STATUS
+ */
 QDF_STATUS populate_dot11f_he_caps(struct mac_context *, struct pe_session *,
-				   tDot11fIEhe_cap *);
+				   enum QDF_OPMODE, qdf_freq_t,
+				   enum phy_ch_width, tDot11fIEhe_cap *);
 
 /**
  * populate_dot11f_he_caps_by_band() - pouldate HE Capability IE by band
  * @mac_ctx: Global MAC context
  * @is_2g: is 2G band
  * @eht_cap: pointer to HE capability IE
+ * @session: pointer to pe session
  *
  * Populate the HE capability IE based on band.
  */
 QDF_STATUS
 populate_dot11f_he_caps_by_band(struct mac_context *mac_ctx,
 				bool is_2g,
-				tDot11fIEhe_cap *he_cap);
+				tDot11fIEhe_cap *he_cap,
+				uint8_t vdev_id);
 
+/**
+ * populate_dot11f_he_operation() - populate he operation IE
+ *                                  in beacon/probe response structure
+ * @mac_context: pointer to mac context
+ * @pe_session: pointer to pe session
+ * @he_op: he operation IE
+ *
+ * Return: QDF_STATUS
+ */
 QDF_STATUS populate_dot11f_he_operation(struct mac_context *, struct pe_session *,
 					tDot11fIEhe_op *);
+
 /**
- * populate_dot11f_he_6ghz_cap() - pouldate HE 6GHz caps IE
+ * populate_dot11f_sr_info() - populate tDot11fIEspatial_reuse to
+ *                             beacon/probe response structure.
+ * @mac_context: pointer to mac context
+ * @pe_session: pointer to pe session
+ * @sr_info: spatial reuse IE
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS populate_dot11f_sr_info(struct mac_context *mac_ctx,
+				   struct pe_session *session,
+				   tDot11fIEspatial_reuse *sr_info);
+
+/**
+ * populate_dot11f_he_6ghz_cap() - populdate HE 6GHz caps IE
  * @mac_ctx: Global MAC context
  * @session: PE session
  * @he_6g_cap: pointer to HE 6GHz IE
@@ -1311,7 +1461,11 @@ static inline QDF_STATUS populate_dot11f_he_bss_color_change(
 #endif
 #else
 static inline QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
-			struct pe_session *session, tDot11fIEhe_cap *he_cap)
+						 struct pe_session *session,
+						 enum QDF_OPMODE opmode,
+						 qdf_freq_t freq,
+						 enum phy_ch_width ch_width,
+						 tDot11fIEhe_cap *he_cap)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -1319,7 +1473,7 @@ static inline QDF_STATUS populate_dot11f_he_caps(struct mac_context *mac_ctx,
 static inline QDF_STATUS
 populate_dot11f_he_caps_by_band(struct mac_context *mac_ctx,
 				bool is_2g,
-				tDot11fIEhe_cap *he_cap)
+				tDot11fIEhe_cap *he_cap, uint8_t vdev_id)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -1345,6 +1499,14 @@ static inline QDF_STATUS populate_dot11f_he_bss_color_change(
 {
 	return QDF_STATUS_SUCCESS;
 }
+
+static inline QDF_STATUS populate_dot11f_sr_info(
+					struct mac_context *mac_ctx,
+					struct pe_session *session,
+					tDot11fIEspatial_reuse *sr_info)
+{
+	return QDF_STATUS_SUCCESS;
+}
 #endif
 
 #if defined(WLAN_FEATURE_11AX) && defined(WLAN_SUPPORT_TWT)
@@ -1359,12 +1521,12 @@ static inline QDF_STATUS populate_dot11f_he_bss_color_change(
  * Return: QDF_STATUS Success or Failure
  */
 QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
-					     struct pe_session *pe_session,
+					     uint8_t vdev_id,
 					     tDot11fIEExtCap *dot11f);
 #else
 static inline
 QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
-					     struct pe_session *pe_session,
+					     uint8_t vdev_id,
 					     tDot11fIEExtCap *dot11f)
 {
 	return QDF_STATUS_SUCCESS;
@@ -1376,7 +1538,8 @@ QDF_STATUS populate_dot11f_twt_extended_caps(struct mac_context *mac_ctx,
  * populate_dot11f_assoc_rsp_mlo_ie() - populate mlo ie for assoc response
  * @mac_ctx: Global MAC context
  * @session: PE session
- * @frm: assoc response frame
+ * @sta: Pointer to tpDphHashNode
+ * @frm: Assoc response frame
  *
  * Return: QDF_STATUS_SUCCESS of no error
  */
@@ -1389,70 +1552,77 @@ QDF_STATUS populate_dot11f_assoc_rsp_mlo_ie(struct mac_context *mac_ctx,
  * populate_dot11f_bcn_mlo_ie() - populate mlo ie for beacon
  * @mac_ctx: Global MAC context
  * @session: PE session
- * @mlo_ie: MLO IE
  *
  * Return: QDF_STATUS_SUCCESS of no error
  */
 QDF_STATUS populate_dot11f_bcn_mlo_ie(struct mac_context *mac_ctx,
-				      struct pe_session *session,
-				      tDot11fIEmlo_ie *mlo_ie);
+				      struct pe_session *session);
+
+/**
+ * populate_dot11f_probe_req_mlo_ie() - populate mlo ie for probe req
+ * @mac_ctx: Global MAC context
+ * @session: PE session
+ *
+ * Return: QDF_STATUS_SUCCESS of no error
+ */
+QDF_STATUS populate_dot11f_probe_req_mlo_ie(struct mac_context *mac_ctx,
+					    struct pe_session *session);
+
+/**
+ * populate_dot11f_tdls_mgmt_mlo_ie() - populate mlo ie for tdls mgmt frame
+ * @mac_ctx: Global MAC context
+ * @session: PE session
+ *
+ * Return: QDF_STATUS_SUCCESS of no error
+ */
+QDF_STATUS populate_dot11f_tdls_mgmt_mlo_ie(struct mac_context *mac_ctx,
+					    struct pe_session *session);
 
 /**
  * populate_dot11f_mlo_rnr() - populate rnr for mlo
  * @mac_ctx: Global MAC context
  * @session: PE session
  * @dot11f: tDot11fIEreduced_neighbor_report to be filled
+ * @num_rnr: rnr entry size
  *
  * Return: void
  */
 void populate_dot11f_mlo_rnr(struct mac_context *mac_ctx,
 			     struct pe_session *pe_session,
-			     tDot11fIEreduced_neighbor_report *dot11f);
+			     tDot11fIEreduced_neighbor_report *dot11f,
+			     uint16_t *num_rnr);
 
 /**
- * populate_dot11f_rnr_tbtt_info_10() - populate rnr with tbtt_info length 10
+ * populate_dot11f_rnr_tbtt_info_16() - populate rnr with tbtt_info length 16
  * @mac_ctx: pointer to mac_context
  * @pe_session: pe session
  * @rnr_session: session to populate in rnr ie
- * @dot11f: tDot11fIEreduced_neighbor_report to be filled
+ * @dot11f_out: tDot11fIEreduced_neighbor_report to be filled
+ * @dot11f_in: tDot11fIEreduced_neighbor_report input parameter
  *
  * Return: void
  */
-void populate_dot11f_rnr_tbtt_info_10(struct mac_context *mac_ctx,
+void populate_dot11f_rnr_tbtt_info_16(struct mac_context *mac_ctx,
 				      struct pe_session *pe_session,
 				      struct pe_session *rnr_session,
-				      tDot11fIEreduced_neighbor_report *dot11f);
+				      tDot11fIEreduced_neighbor_report *dot11f_out,
+				      tDot11fIEreduced_neighbor_report *dot11f_in);
 
 #else
-static inline QDF_STATUS
-populate_dot11f_assoc_rsp_mlo_ie(struct mac_context *mac_ctx,
-				 struct pe_session *session,
-				 tpDphHashNode sta,
-				 tDot11fAssocResponse *frm)
-{
-	return QDF_STATUS_SUCCESS;
-}
-
-static inline QDF_STATUS
-populate_dot11f_bcn_mlo_ie(struct mac_context *mac_ctx,
-			   struct pe_session *session,
-			   tDot11fIEmlo_ie *mlo_ie)
-{
-	return QDF_STATUS_SUCCESS;
-}
-
 static inline void populate_dot11f_mlo_rnr(
 				struct mac_context *mac_ctx,
 				struct pe_session *pe_session,
-				tDot11fIEreduced_neighbor_report *dot11f)
+				tDot11fIEreduced_neighbor_report *dot11f,
+				uint16_t *num_rnr)
 {
 }
 
-static inline void populate_dot11f_rnr_tbtt_info_10(
+static inline void populate_dot11f_rnr_tbtt_info_16(
 			struct mac_context *mac_ctx,
 			struct pe_session *pe_session,
 			struct pe_session *rnr_session,
-			tDot11fIEreduced_neighbor_report *dot11f)
+			tDot11fIEreduced_neighbor_report *dot11f_out,
+			tDot11fIEreduced_neighbor_report *dot11f_in)
 {
 }
 #endif /* WLAN_FEATURE_11BE_MLO */
@@ -1475,13 +1645,14 @@ QDF_STATUS populate_dot11f_eht_caps(struct mac_context *mac_ctx,
  * @mac_ctx: Global MAC context
  * @is_2g: is 2G band
  * @eht_cap: pointer to EHT capability IE
+ * @session: pe session
  *
  * Populate the EHT capability IE based on band.
  */
 QDF_STATUS
 populate_dot11f_eht_caps_by_band(struct mac_context *mac_ctx,
-				 bool is_2g,
-				 tDot11fIEeht_cap *eht_cap);
+				 bool is_2g, tDot11fIEeht_cap *eht_cap,
+				 struct pe_session *session);
 
 /**
  * populate_dot11f_eht_operation() - pouldate EHT Operation IE
@@ -1494,6 +1665,109 @@ populate_dot11f_eht_caps_by_band(struct mac_context *mac_ctx,
 QDF_STATUS populate_dot11f_eht_operation(struct mac_context *mac_ctx,
 					 struct pe_session *session,
 					 tDot11fIEeht_op *eht_op);
+
+/**
+ * populate_dot11f_bw_ind_element() - pouldate bandwidth ind element
+ * @mac_ctx: Global MAC context
+ * @session: PE session
+ * @bw_ind: pointer to bw ind element IE
+ *
+ * QDF_STATUS
+ */
+QDF_STATUS populate_dot11f_bw_ind_element(struct mac_context *mac_ctx,
+					  struct pe_session *session,
+					  tDot11fIEbw_ind_element *bw_ind);
+
+/**
+ * lim_ieee80211_pack_ehtcap() - Pack EHT capabilities IE
+ * @ie: output pointer for eht capabilities IE
+ * @dot11f_eht_cap: dot11f EHT capabilities IE structure
+ * @dot11f_he_cap: dot11f HE capabilities IE structure
+ * @is_band_2g: Flag to indicate whether operating band is 2g or not
+ * @is_sta_ie: Is IE for (non-AP) STA mode
+ *
+ * This API is used to encode EHT capabilities IE which is of variable in
+ * length depending on the HE capabilities IE content.
+ *
+ * Return: Void
+ */
+void lim_ieee80211_pack_ehtcap(uint8_t *ie, tDot11fIEeht_cap dot11f_eht_cap,
+			       tDot11fIEhe_cap dot11f_he_cap, bool is_band_2g,
+			       bool is_sta_ie);
+
+/**
+ * lim_strip_and_decode_eht_cap() - API to decode EHT capabilities IE
+ * @ie: source ie address
+ * @ie_len: source ie length
+ * @dot11f_eht_cap: output pointer to dot11f EHT capabilities IE structure
+ * @dot11f_he_cap: dot11f HE capabilities IE structure
+ * @freq: frequency
+ * @is_eht_cap_from_sta: Is the IE received from non-AP STA device.
+ *
+ * This API is used to strip and decode EHT caps IE which is of variable in
+ * length depending on the HE capabilities IE content.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_strip_and_decode_eht_cap(uint8_t *ie, uint16_t ie_len,
+					tDot11fIEeht_cap *dot11f_eht_cap,
+					tDot11fIEhe_cap dot11f_he_cap,
+					uint16_t freq,
+					bool is_eht_cap_from_sta);
+
+/**
+ * lim_ieee80211_pack_ehtop() - Pack EHT Operations IE
+ * @ie: output pointer for eht operations IE
+ * @dot11f_eht_cap: dot11f EHT operations IE structure
+ * @dot11f_vht_op: dot11f VHT operation IE structure
+ * @dot11f_he_op: dot11f HE operation IE structure
+ * @dot11f_ht_info: dot11f HT info IE structure
+ *
+ * This API is used to encode EHT operations IE which is of variable in
+ * length depending on the HE capabilities IE content.
+ *
+ * Return: Void
+ */
+void lim_ieee80211_pack_ehtop(uint8_t *ie, tDot11fIEeht_op dot11f_eht_op,
+			      tDot11fIEVHTOperation dot11f_vht_op,
+			      tDot11fIEhe_op dot11f_he_op,
+			      tDot11fIEHTInfo dot11f_ht_info);
+
+/**
+ * lim_strip_and_decode_eht_op() - API to decode EHT Operations IE
+ * @ie: source ie address
+ * @ie_len: source ie length
+ * @dot11f_eht_op: output pointer to dot11f EHT Operations IE structure
+ * @dot11f_vht_op: dot11f VHT operation IE structure
+ * @dot11f_he_op: dot11f HE operation IE structure
+ * @dot11f_ht_info: dot11f HT info IE structure
+ *
+ * This API is used to strip and decode EHT operations IE which is of variable
+ * in length depending on the HE capabilities IE content.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_strip_and_decode_eht_op(uint8_t *ie, uint16_t ie_len,
+				       tDot11fIEeht_op *dot11f_eht_op,
+				       tDot11fIEVHTOperation dot11f_vht_op,
+				       tDot11fIEhe_op dot11f_he_op,
+				       tDot11fIEHTInfo dot11f_ht_info);
+/**
+ * lim_strip_and_decode_tpe_ie(): API to decode TPE IE
+ * @ie: pointer to IE
+ * @ie_len: length of IE
+ * @transmit_power_env: pointer to dot11f TPE IE structure
+ * @num_transmit_power_env: number of TPE IE
+ *
+ * This API is used to strip and decode TPE IE which is of variable length
+ * depending on the bandwidth.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+lim_strip_and_decode_tpe_ie(uint8_t *ie, uint16_t ie_len,
+			    tDot11fIEtransmit_power_env *transmit_power_env,
+			    uint16_t *num_transmit_power_env);
 #else
 static inline QDF_STATUS
 populate_dot11f_eht_caps(struct mac_context *mac_ctx,
@@ -1505,7 +1779,8 @@ populate_dot11f_eht_caps(struct mac_context *mac_ctx,
 static inline QDF_STATUS
 populate_dot11f_eht_caps_by_band(struct mac_context *mac_ctx,
 				 bool is_2g,
-				 tDot11fIEeht_cap *eht_cap)
+				 tDot11fIEeht_cap *eht_cap,
+				 struct pe_session *session)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -1514,6 +1789,57 @@ static inline QDF_STATUS
 populate_dot11f_eht_operation(struct mac_context *mac_ctx,
 			      struct pe_session *session,
 			      tDot11fIEeht_op *eht_op)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS populate_dot11f_bw_ind_element(struct mac_context *mac_ctx,
+					  struct pe_session *session,
+					  tDot11fIEbw_ind_element *bw_ind)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void lim_ieee80211_pack_ehtcap(uint8_t *ie,
+					     tDot11fIEeht_cap dot11f_eht_cap,
+					     tDot11fIEhe_cap dot11f_he_cap,
+					     bool is_band_2g, bool is_sta_ie)
+{
+}
+
+static inline
+QDF_STATUS lim_strip_and_decode_eht_cap(uint8_t *ie, uint16_t ie_len,
+					tDot11fIEeht_cap *dot11f_eht_cap,
+					tDot11fIEhe_cap dot11f_he_cap,
+					uint16_t freq,
+					bool is_eht_cap_from_sta)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void lim_ieee80211_pack_ehtop(uint8_t *ie,
+					    tDot11fIEeht_op dot11f_eht_op,
+					    tDot11fIEVHTOperation dot11f_vht_op,
+					    tDot11fIEhe_op dot11f_he_op,
+					    tDot11fIEHTInfo dot11f_ht_info)
+{
+}
+
+static inline
+QDF_STATUS lim_strip_and_decode_eht_op(uint8_t *ie, uint16_t ie_len,
+				       tDot11fIEeht_op *dot11f_eht_op,
+				       tDot11fIEVHTOperation dot11f_vht_op,
+				       tDot11fIEhe_op dot11f_he_op,
+				       tDot11fIEHTInfo dot11f_ht_info)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+lim_strip_and_decode_tpe_ie(uint8_t *ie, uint16_t ie_len,
+			    tDot11fIEtransmit_power_env *transmit_power_env,
+			    uint16_t *num_transmit_power_env)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -1532,40 +1858,73 @@ populate_dot11f_eht_operation(struct mac_context *mac_ctx,
  */
 QDF_STATUS populate_dot11f_auth_mlo_ie(struct mac_context *mac_ctx,
 				       struct pe_session *pe_session,
-				       tDot11fIEmlo_ie *mlo_ie);
+				       struct wlan_mlo_ie *mlo_ie);
 
 /**
- * populate_dot11f_assoc_req_mlo_ie() - populate MLO Operation IE
- in assoc req
+ * populate_dot11f_assoc_req_mlo_ie() - populate MLO Operation IE in assoc req
  * @mac_ctx: Global MAC context
  * @session: PE session
- * @frm: pointer to Assoc Req IE
+ * @frm: Pointer to Assoc Req IE
  *
  * Populate the mlo IE in assoc req based on the session.
  */
 QDF_STATUS
 populate_dot11f_assoc_req_mlo_ie(struct mac_context *mac_ctx,
-				 struct pe_session *pe_session,
+				 struct pe_session *session,
 				 tDot11fAssocRequest *frm);
 
+/**
+ * populate_dot11f_mlo_ie() - populate MLO Operation IE
+ * @mac_ctx: Global MAC context
+ * @vdev: Pointer to vdev
+ * @mlo_ie: Pointer to MLO Operation IE
+ *
+ * Populate mlo IE for vdev by self capability.
+ */
+QDF_STATUS populate_dot11f_mlo_ie(struct mac_context *mac_ctx,
+				  struct wlan_objmgr_vdev *vdev,
+				  struct wlan_mlo_ie *mlo_ie);
+
+/**
+ * populate_rv_mlo_ie() - populate Reconfig MLO IE
+ * @vdev: Pointer to vdev
+ * @session: Pointer to pe session
+ * @req: Pointer to MLO Reconfig request
+ *
+ * Populate the Reconfig Mlo IE in Link Reconfig action frame.
+ */
+QDF_STATUS populate_rv_mlo_ie(struct wlan_objmgr_vdev *vdev,
+			      struct pe_session *session,
+			      struct mlo_link_recfg_state_req *req);
+
+/**
+ * populate_oci_ie() - populate OCI IE
+ * @mac: Pointer to mac context
+ * @chan_freq: channel frequency
+ * @oci: Pointer to OCI IE
+ *
+ * Populate the OCI IE.
+ */
+QDF_STATUS populate_oci_ie(struct mac_context *mac,
+			   qdf_freq_t chan_freq,
+			   tDot11fIEoci *oci);
 #else
-static inline
-QDF_STATUS populate_dot11f_auth_mlo_ie(struct mac_context *mac_ctx,
-				       struct pe_session *pe_session,
-				       tDot11fIEmlo_ie *mlo_ie)
+static inline QDF_STATUS
+populate_rv_mlo_ie(struct wlan_objmgr_vdev *vdev,
+		   struct pe_session *session,
+		   struct mlo_link_recfg_state_req *req)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
 
 static inline QDF_STATUS
-populate_dot11f_assoc_req_mlo_ie(struct mac_context *mac_ctx,
-					     struct pe_session *pe_session,
-					     tDot11fAssocRequest *frm)
+populate_oci_ie(struct mac_context *mac,
+		qdf_freq_t chan_freq,
+		tDot11fIEoci *oci)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif
-
 /**
  * populate_dot11f_btm_extended_caps() - populate btm extended capabilities
  * @mac_ctx: Global MAC context.
@@ -1581,7 +1940,21 @@ QDF_STATUS populate_dot11f_btm_extended_caps(struct mac_context *mac_ctx,
 					     struct sDot11fIEExtCap *dot11f);
 
 /**
- * lim_truncate_ppet: truncates ppet of trailling zeros
+ * populate_dot11f_reg_connectivity() - Populate Non-AP STA regulatory
+ * connectivity capabilities
+ * @mac_ctx: Global MAC context.
+ * @dot11f: Pointer to the capabilities of the session.
+ *
+ * Populate Non-AP STA's regulatory connectivity capability with Indoor, SP AP.
+ *
+ * Return: QDF_STATUS Success or Failure
+ */
+QDF_STATUS
+populate_dot11f_reg_connectivity(struct mac_context *mac_ctx,
+				 tDot11fIEreg_connect *dot11f);
+
+/**
+ * lim_truncate_ppet: truncates ppet of trailing zeros
  * @ppet: ppet to truncate
  * max_len: max length of ppet
  *
@@ -1681,25 +2054,76 @@ dot11f_parse_assoc_rsp_mlo_partner_info(struct pe_session *pe_session,
  * @mac_ctx: MAC context
  * @session: reporting session
  * @dot11f: pointer to tDot11fIEreduced_neighbor_report to fill
+ * @num_rnr: number of rnr ie's included
  *
  * Return: none
  */
 void populate_dot11f_6g_rnr(struct mac_context *mac_ctx,
 			    struct pe_session *session,
-			    tDot11fIEreduced_neighbor_report *dot11f);
+			    tDot11fIEreduced_neighbor_report *dot11f,
+			    uint16_t *num_rnr);
 
 /**
- * populate_dot11f_rnr_tbtt_info_7() - populate rnr with tbtt_info length 7
+ * populate_dot11f_rnr_tbtt_info() - populate rnr for the tbtt_len specified
  * @mac_ctx: pointer to mac_context
  * @pe_session: pe session
  * @rnr_session: session to populate in rnr ie
  * @dot11f: tDot11fIEreduced_neighbor_report to be filled
+ * @tbtt_len: length of the TBTT params
+ *
+ * Return: QDF STATUS
+ */
+QDF_STATUS
+populate_dot11f_rnr_tbtt_info(struct mac_context *mac_ctx,
+			      struct pe_session *pe_session,
+			      struct pe_session *rnr_session,
+			      tDot11fIEreduced_neighbor_report *dot11f,
+			      uint8_t tbtt_len);
+
+/**
+ * populate_dot11f_edca_pifs_param_set() - populate edca/pifs param ie
+ * @mac: Mac context
+ * @qcn_ie: pointer to tDot11fIEqcn_ie
  *
  * Return: none
  */
-void populate_dot11f_rnr_tbtt_info_7(struct mac_context *mac_ctx,
-				     struct pe_session *pe_session,
-				     struct pe_session *rnr_session,
-				     tDot11fIEreduced_neighbor_report *dot11f);
+void populate_dot11f_edca_pifs_param_set(
+				struct mac_context *mac,
+				tDot11fIEqcn_ie *qcn_ie);
 
+/**
+ * populate_dot11f_bcn_prot_caps() - populate Beacon protection extended caps
+ *
+ * @mac_ctx: Global MAC context.
+ * @pe_session: Pointer to the PE session.
+ * @dot11f: Pointer to the extended capabilities of the session.
+ *
+ * Populate the Beacon protection extended capabilities based on the target and
+ * INI support.
+ *
+ * Return: QDF_STATUS Success or Failure
+ */
+QDF_STATUS populate_dot11f_bcn_prot_extcaps(struct mac_context *mac_ctx,
+					    struct pe_session *pe_session,
+					    tDot11fIEExtCap *dot11f);
+
+#ifdef WLAN_FEATURE_LL_LT_SAP
+/**
+ * populate_dot11f_ecsa_param_set() - populate ecsa action frame for ll_sap
+ * @vdev: vdev object
+ * @qcn_ie: qcn ie pointer
+ *
+ * Return: None
+ */
+void populate_dot11f_ecsa_param_set_for_ll_sap(
+			struct wlan_objmgr_vdev *vdev,
+			tDot11fIEqcn_ie *qcn_ie);
+#else
+static inline
+void populate_dot11f_ecsa_param_set_for_ll_sap(
+			struct wlan_objmgr_vdev *vdev,
+			tDot11fIEqcn_ie *qcn_ie)
+{
+}
+#endif
 #endif /* __PARSE_H__ */

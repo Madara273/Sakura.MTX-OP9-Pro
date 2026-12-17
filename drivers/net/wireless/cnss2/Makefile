@@ -27,3 +27,5 @@ cnss2-y += genl.o
 cnss2-$(CONFIG_PCI_MSM) += pci_qcom.o
 cnss2-$(CONFIG_PCIE_QCOM_ECAM) += pci_qcom_ecam.o
 cnss2-$(CONFIG_CNSS2_QMI) += qmi.o coexistence_service_v01.o
+
+ccflags-y += -I$(srctree)/include/net -I$(srctree)/drivers/net/wireless/cnss_utils

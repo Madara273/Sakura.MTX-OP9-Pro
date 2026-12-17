@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -54,7 +54,6 @@ typedef enum eSmeCommandType {
 	eSmeCsrCommandMask = 0x10000,
 	eSmeCommandRoam,
 	eSmeCommandWmStatusChange,
-	eSmeCommandGetdisconnectStats,
 	/* QOS */
 	eSmeQosCommandMask = 0x40000,   /* To identify Qos commands */
 	eSmeCommandAddTs,
@@ -63,6 +62,7 @@ typedef enum eSmeCommandType {
 	e_sme_command_nss_update,
 	e_sme_command_set_dual_mac_config,
 	e_sme_command_set_antenna_mode,
+	e_sme_command_sap_ch_width_update,
 } eSmeCommandType;
 
 typedef enum eSmeState {
@@ -387,6 +387,15 @@ typedef QDF_STATUS (*md_host_evt_cb)(void *hdd_ctx, struct sir_md_evt *event);
 typedef QDF_STATUS (*md_bl_evt_cb)(void *hdd_ctx, struct sir_md_bl_evt *event);
 #endif /* WLAN_FEATURE_MOTION_DETECTION */
 
+#if defined(WLAN_FEATURE_MULTI_LINK_SAP)
+#define TSF_MAC_HEADER_TIME_2GHZ 192
+#define TSF_MAC_HEADER_TIME_5GHZ 32
+#define TSF_MAC_HEADER_TIME_6GHZ 32
+#define TSF_PHY_HEADER_TIME_2GHZ 192
+#define TSF_PHY_HEADER_TIME_5GHZ 20
+#define TSF_PHY_HEADER_TIME_6GHZ 20
+#endif /* WLAN_FEATURE_MULTI_LINK_SAP */
+
 struct sme_context {
 	eSmeState state;
 	qdf_mutex_t sme_global_lock;
@@ -394,7 +403,6 @@ struct sme_context {
 	/* following pointer contains array of pointers for tSmeCmd* */
 	void **sme_cmd_buf_addr;
 	tDblLinkList sme_cmd_freelist;    /* preallocated roam cmd list */
-	enum QDF_OPMODE curr_device_mode;
 	void *ll_stats_context;
 	link_layer_stats_cb link_layer_stats_cb;
 	void (*link_layer_stats_ext_cb)(hdd_handle_t callback_ctx,
@@ -503,9 +511,16 @@ struct sme_context {
 			(const struct oem_data *oem_event_data,
 			 uint8_t vdev_id);
 	uint8_t oem_data_vdev_id;
+	/* async oem event callback */
+	void (*oem_data_async_event_handler_cb)
+			(const struct oem_data *oem_event_data);
+#ifdef FEATURE_SMEM_MAILBOX
+	void (*oem_data_smem_event_handler_cb)
+			(const struct oem_data *oem_event_data);
+#endif
 #endif
 
-	void (*ssr_on_pagefault_cb)(void);
+	QDF_STATUS (*pagefault_action_cb)(void *buf, uint32_t data);
 
 #ifdef MULTI_CLIENT_LL_SUPPORT
 	void (*latency_level_event_handler_cb)
@@ -516,10 +531,17 @@ struct sme_context {
 	sme_get_raom_scan_ch_callback roam_scan_ch_callback;
 	void *roam_scan_ch_get_context;
 #ifdef FEATURE_MONITOR_MODE_SUPPORT
-	void (*monitor_mode_cb)(uint8_t vdev_id);
+	void (*monitor_mode_cb)(uint8_t vdev_id, bool is_up);
 #endif
 #if defined(CLD_PM_QOS) && defined(WLAN_FEATURE_LL_MODE)
 	void (*beacon_latency_event_cb)(uint32_t latency_level);
+#endif
+	QDF_STATUS (*sme_vdev_del_cb)(mac_handle_t mac_handle,
+				      struct wlan_objmgr_vdev *vdev);
+	void (*set_disconnect_link_info_cb)(uint8_t vdev_id,
+					    bool is_disconnect_sent);
+#ifdef DRIVER_PASSTHRU_MODE
+	void (*passthrough_mode_cb)(uint8_t vdev_id, bool is_up);
 #endif
 };
 

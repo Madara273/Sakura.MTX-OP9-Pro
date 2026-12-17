@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,18 +24,20 @@
 #ifndef _WMI_UNIFIED_TWT_PARAM_H_
 #define _WMI_UNIFIED_TWT_PARAM_H_
 
-/* enum WMI_TWT_ROLE - role specified in ext conf in wmi_twt_enable/disable_cmd
- * WMI_TWT_ROLE_REQUESTOR: TWT role is requestor
- * WMI_TWT_ROLE_RESPONDER: TWT role is responder
+/**
+ * enum WMI_TWT_ROLE - role specified in ext conf in wmi_twt_enable/disable_cmd
+ * @WMI_TWT_ROLE_REQUESTOR: TWT role is requestor
+ * @WMI_TWT_ROLE_RESPONDER: TWT role is responder
  */
 enum WMI_TWT_ROLE {
 	WMI_TWT_ROLE_REQUESTOR,
 	WMI_TWT_ROLE_RESPONDER,
 };
 
-/* enum WMI_TWT_OPERATION - specified in ext conf in wmi_twt_enable/disable_cmd
- * WMI_TWT_OPERATION_INDIVIDUAL: Individual TWT operation
- * WMI_TWT_OPERATION_BROADCAST: Broadcast TWT operation
+/**
+ * enum WMI_TWT_OPERATION - specified in ext conf in wmi_twt_enable/disable_cmd
+ * @WMI_TWT_OPERATION_INDIVIDUAL: Individual TWT operation
+ * @WMI_TWT_OPERATION_BROADCAST: Broadcast TWT operation
  */
 enum WMI_TWT_OPERATION {
 	WMI_TWT_OPERATION_INDIVIDUAL,
@@ -42,6 +45,7 @@ enum WMI_TWT_OPERATION {
 };
 
 /**
+ * struct wmi_twt_enable_param - TWT Enable parameters
  * @pdev_id: pdev_id for identifying the MAC.
  * @sta_cong_timer_ms: STA TWT congestion timer TO value in terms of ms
  * @mbss_support: Flag indicating if AP TWT feature supported in
@@ -86,6 +90,7 @@ enum WMI_TWT_OPERATION {
  * @b_twt_enable: Enable or disable broadcast TWT.
  * @b_twt_legacy_mbss_enable: Enable or disable legacy MBSSID TWT.
  * @b_twt_ax_mbss_enable: Enable or disable 11AX MBSSID TWT.
+ * @r_twt_enable: Enable or disable restricted TWT.
  */
 struct wmi_twt_enable_param {
 	uint32_t pdev_id;
@@ -111,6 +116,7 @@ struct wmi_twt_enable_param {
 	uint32_t b_twt_enable:1,
 		 b_twt_legacy_mbss_enable:1,
 		 b_twt_ax_mbss_enable:1;
+	bool r_twt_enable;
 };
 
 /* status code of enabling TWT
@@ -131,7 +137,7 @@ enum WMI_HOST_ENABLE_TWT_STATUS {
 
 /**
  * struct wmi_twt_enable_complete_event_param:
- * @pdev_is: pdev_id for identifying the MAC.
+ * @pdev_id: pdev_id for identifying the MAC.
  * @status: From enum WMI_HOST_ENABLE_TWT_STATUS
  */
 struct wmi_twt_enable_complete_event_param {
@@ -162,7 +168,7 @@ struct wmi_twt_disable_complete_event {
 };
 
 /**
- * wmi_twt_ack_complete_event_param:
+ * struct wmi_twt_ack_complete_event_param -
  * @vdev_id: vdev id
  * @peer_macaddr: peer mac address
  * @dialog_id: dialog id
@@ -184,6 +190,7 @@ enum host_twt_session_stats_type {
 	HOST_TWT_SESSION_SETUP     = 1,
 	HOST_TWT_SESSION_TEARDOWN  = 2,
 	HOST_TWT_SESSION_UPDATE    = 3,
+	HOST_TWT_SESSION_QUERY_RSP = 4,
 };
 
 /**
@@ -192,7 +199,7 @@ enum host_twt_session_stats_type {
  * @peer_mac: MAC address of node
  * @event_type: Indicates TWT session type (SETUP/TEARDOWN/UPDATE)
  * @flow_id: TWT flow identifier established with TWT peer
- * @bcast:  If this is a broacast TWT session
+ * @bcast:  If this is a broadcast TWT session
  * @trig: If the TWT session is trigger enabled
  * @announ: If the flow type is announced/unannounced
  * @protection: If the TWT protection field is set
@@ -205,6 +212,8 @@ enum host_twt_session_stats_type {
  * @sp_offset_us: Time until initial TWT SP occurs
  * @sp_tsf_us_lo: TWT wake time TSF in usecs lower bits - 31:0
  * @sp_tsf_us_hi: TWT wake time TSF in usecs higher bits - 63:32
+ * @curr_tsf_us_lo: Current TSF in usecs lower bits - 31:0
+ * @curr_tsf_us_hi: Current TSF in usecs higher bits - 63:32
  */
 struct wmi_host_twt_session_stats_info {
 	uint32_t vdev_id;
@@ -224,10 +233,12 @@ struct wmi_host_twt_session_stats_info {
 	uint32_t sp_offset_us;
 	uint32_t sp_tsf_us_lo;
 	uint32_t sp_tsf_us_hi;
+	uint32_t curr_tsf_us_lo;
+	uint32_t curr_tsf_us_hi;
 };
 
 /**
- * struct wmi_twt_session_stats_event:
+ * struct wmi_twt_session_stats_event_param -
  * @pdev_id: pdev_id for identifying the MAC.
  * @num_sessions: number of TWT sessions
  * @twt_sessions: received TWT sessions
@@ -286,7 +297,11 @@ enum WMI_HOST_TWT_COMMAND {
  * @b_twt_recommendation: defines types of frames tx during bTWT SP
  * @b_twt_persistence: Countdown VAL frames to param update/teardown
  * @wake_time_tsf: Absolute TSF value to start first TWT service period
- * @annouce_timeout_us: Timeout value before sending QoS NULL frame.
+ * @announce_timeout_us: Timeout value before sending QoS NULL frame.
+ * @link_id_bitmap: MLD links to which R-TWT element applies
+ * @r_twt_dl_tid_bitmap: DL TIDs for R-TWT scheduling
+ * @r_twt_ul_tid_bitmap: UL TIDs for R-TWT scheduling
+ *
  */
 struct wmi_twt_add_dialog_param {
 	uint32_t vdev_id;
@@ -312,6 +327,9 @@ struct wmi_twt_add_dialog_param {
 		b_twt_recommendation:3;
 	uint64_t wake_time_tsf;
 	uint32_t announce_timeout_us;
+	uint32_t link_id_bitmap;
+	uint32_t r_twt_dl_tid_bitmap;
+	uint32_t r_twt_ul_tid_bitmap;
 };
 
 /* enum - status code of Get stats TWT dialog
@@ -347,6 +365,8 @@ enum WMI_HOST_GET_STATS_TWT_STATUS {
  * @WMI_HOST_ADD_TWT_STATUS_ROAM_IN_PROGRESS: Roaming in progress
  * @WMI_HOST_ADD_TWT_STATUS_CHAN_SW_IN_PROGRESS: Channel switch in progress
  * @WMI_HOST_ADD_TWT_STATUS_SCAN_IN_PROGRESS: Scan is in progress
+ * @WMI_HOST_ADD_TWT_STATUS_LINK_SWITCH_IN_PROGRESS: link switch is in progress
+ * @WMI_HOST_ADD_TWT_STATUS_UNSUPPORTED_MODE_MLMR: MLMR mode not supported
  */
 enum WMI_HOST_ADD_TWT_STATUS {
 	WMI_HOST_ADD_TWT_STATUS_OK,
@@ -364,6 +384,8 @@ enum WMI_HOST_ADD_TWT_STATUS {
 	WMI_HOST_ADD_TWT_STATUS_ROAM_IN_PROGRESS,
 	WMI_HOST_ADD_TWT_STATUS_CHAN_SW_IN_PROGRESS,
 	WMI_HOST_ADD_TWT_STATUS_SCAN_IN_PROGRESS,
+	WMI_HOST_ADD_TWT_STATUS_LINK_SWITCH_IN_PROGRESS,
+	WMI_HOST_ADD_TWT_STATUS_UNSUPPORTED_MODE_MLMR,
 };
 
 /**
@@ -385,7 +407,7 @@ enum WMI_HOST_ADD_TWT_STATUS {
  *                          0 means responder pm mode field is not valid
  * @pm_responder_bit: 1 means that responder set responder pm mode to 1
  *                    0 means that responder set responder pm mode to 0
- * @wake_dura_us: wake duration in us
+ * @wake_dur_us: wake duration in us
  * @wake_intvl_us: wake time interval in us
  * @sp_offset_us: Time until initial TWT SP occurs
  * @sp_tsf_us_lo: TWT service period tsf in usecs lower bits - 31:0
@@ -409,7 +431,8 @@ struct wmi_twt_add_dialog_additional_params {
 };
 
 /**
- * struct wmi_twt_add_dialog_complete_param -
+ * struct wmi_twt_add_dialog_complete_event_param - parameters from TWT
+ *	Add Dialog Complete event
  * @vdev_id: VDEV identifier
  * @peer_macaddr: Peer mac address
  * @dialog_id: TWT dialog ID
@@ -425,12 +448,20 @@ struct wmi_twt_add_dialog_complete_event_param {
 };
 
 /**
- * struct wmi_twt_cap_bitmap_params -
- * twt_cap_bitmap: TWT capability bitmap
+ * struct wmi_twt_cap_bitmap_params - TWT capabilities bitmap
+ * @twt_ack_support_cap: TWT ACK supported
+ * @max_wake_dur: max wake_duration supported by fw in microsec
+ * @min_wake_dur: min wake_duration supported by fw in microsec
+ * @max_wake_intvl: max wake_interval supported by fw in microsec
+ * @min_wake_intvl: min wake_interval supported by fw in microsec
  *
  */
 struct wmi_twt_cap_bitmap_params {
 	uint32_t twt_ack_support_cap:1;
+	uint16_t max_wake_dur;
+	uint16_t min_wake_dur;
+	uint16_t max_wake_intvl;
+	uint16_t min_wake_intvl;
 };
 
 /**
@@ -464,7 +495,7 @@ struct wmi_twt_del_dialog_param {
  * @WMI_HOST_DEL_TWT_STATUS_PEER_INIT_TEARDOWN: Peer initiated TWT teardown
  * @WMI_HOST_DEL_TWT_STATUS_ROAMING: TWT teardown due to roaming.
  * @WMI_HOST_DEL_TWT_STATUS_CONCURRENCY: TWT session teardown due to
- * concurrent session comming up.
+ * concurrent session coming up.
  * @WMI_HOST_DEL_TWT_STATUS_CHAN_SW_IN_PROGRESS: Channel switch in progress
  * @WMI_HOST_DEL_TWT_STATUS_SCAN_IN_PROGRESS: Scan is in progress
  * @WMI_HOST_DEL_TWT_STATUS_PS_DISABLE_TEARDOWN: PS disable TWT teardown
@@ -586,6 +617,7 @@ struct wmi_twt_pause_dialog_complete_event_param {
  * request/response frame
  * @WMI_HOST_NUDGE_TWT_STATUS_UNKNOWN_ERROR: nudge TWT dialog failed with an
  * unknown reason
+ * @WMI_HOST_NUDGE_TWT_STATUS_ALREADY_PAUSED: TWT dialog already in paused state
  * @WMI_HOST_NUDGE_TWT_STATUS_CHAN_SW_IN_PROGRESS: Channel switch in progress
  * @WMI_HOST_NUDGE_TWT_STATUS_ROAM_IN_PROGRESS: Roaming in progress
  * @WMI_HOST_NUDGE_TWT_STATUS_SCAN_IN_PROGRESS: Scan is in progress
@@ -598,6 +630,7 @@ enum WMI_HOST_NUDGE_TWT_STATUS {
 	WMI_HOST_NUDGE_TWT_STATUS_NO_RESOURCE,
 	WMI_HOST_NUDGE_TWT_STATUS_NO_ACK,
 	WMI_HOST_NUDGE_TWT_STATUS_UNKNOWN_ERROR,
+	WMI_HOST_NUDGE_TWT_STATUS_ALREADY_PAUSED,
 	WMI_HOST_NUDGE_TWT_STATUS_CHAN_SW_IN_PROGRESS,
 	WMI_HOST_NUDGE_TWT_STATUS_ROAM_IN_PROGRESS,
 	WMI_HOST_NUDGE_TWT_STATUS_SCAN_IN_PROGRESS,
@@ -796,12 +829,12 @@ struct wmi_twt_btwt_remove_sta_complete_event_param {
 
 /**
  * enum WMI_HOST_TWT_CMD_FOR_ACK_EVENT - Ack event for different TWT command
- * WMI_HOST_TWT_ADD_DIALOG_CMDID: Ack event for add dialog command
- * WMI_HOST_TWT_DEL_DIALOG_CMDID: Ack event for delete dialog command
- * WMI_HOST_TWT_PAUSE_DIALOG_CMDID: Ack event for pause command
- * WMI_HOST_TWT_RESUME_DIALOG_CMDID: Ack event for resume command
- * WMI_HOST_TWT_NUDGE_DIALOG_CMDID: Ack event for nudge command
- * WMI_HOST_TWT_UNKNOWN_CMDID: Ack event for unknown TWT command
+ * @WMI_HOST_TWT_ADD_DIALOG_CMDID: Ack event for add dialog command
+ * @WMI_HOST_TWT_DEL_DIALOG_CMDID: Ack event for delete dialog command
+ * @WMI_HOST_TWT_PAUSE_DIALOG_CMDID: Ack event for pause command
+ * @WMI_HOST_TWT_RESUME_DIALOG_CMDID: Ack event for resume command
+ * @WMI_HOST_TWT_NUDGE_DIALOG_CMDID: Ack event for nudge command
+ * @WMI_HOST_TWT_UNKNOWN_CMDID: Ack event for unknown TWT command
  */
 enum WMI_HOST_TWT_CMD_FOR_ACK_EVENT {
 	WMI_HOST_TWT_ADD_DIALOG_CMDID = 0,

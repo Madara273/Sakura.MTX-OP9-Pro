@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -65,6 +65,9 @@ typedef struct sDphQosParams {
  * @ht_operation: HT operation IE
  * @vht_operation: VHT operation IE
  * @hs20vendor_ie: HS2.0 vendor IE
+ * @he_operation: HE operation IE
+ * @srp_ie: Spatial Reuse Parameter IE
+ * @eht_operation: EHT IE
  *
  * This structure holds the parsed IE of connected BSS
  * and this is not the intersection of BSS and STA
@@ -80,6 +83,9 @@ struct parsed_ies {
 	tDot11fIEhs20vendor_ie hs20vendor_ie;
 #ifdef WLAN_FEATURE_11AX
 	tDot11fIEhe_op he_operation;
+#endif
+#ifdef WLAN_FEATURE_SR
+	tDot11fIEspatial_reuse srp_ie;
 #endif
 #ifdef WLAN_FEATURE_11BE
 	tDot11fIEeht_op eht_operation;
@@ -107,6 +113,7 @@ typedef struct sDphHashNode {
 	uint8_t fAniCount:1;
 	uint8_t rmfEnabled:1;
 	uint8_t ocv_enabled:1;
+	uint8_t post_csa_sa_query:1;
 	/* LIM state */
 	struct lim_sta_context mlmStaContext;
 	/* qos parameter info */
@@ -194,6 +201,7 @@ typedef struct sDphHashNode {
 
 #ifdef WLAN_FEATURE_11BE
 	tDot11fIEeht_cap eht_config;
+	tDot11fIEeht_op eht_op;
 #endif
 
 	/* Peer operation class, extracted from ASSOC request frame*/
@@ -205,11 +213,15 @@ typedef struct sDphHashNode {
 	 * end of the structure.
 	 */
 	struct sDphHashNode *next;
+	uint8_t mld_addr[QDF_MAC_ADDR_SIZE];
 #ifdef WLAN_FEATURE_11BE_MLO
 	bool recv_assoc_frm;
-	uint8_t mld_addr[QDF_MAC_ADDR_SIZE];
 	struct mlo_partner_info mlo_info;
+	struct wlan_mlo_eml_cap eml_info;
+	struct wlan_mlo_mld_cap mld_info;
 #endif
+	uint8_t peer_cck_rx_support_5ghz: 1,
+		peer_cck_tx_support_5ghz: 1;
 } tDphHashNode, *tpDphHashNode;
 
 #include "dph_hash_table.h"

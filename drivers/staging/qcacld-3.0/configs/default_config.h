@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,12 +14,14 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
+#define ALL_POSSIBLE_RATES_SUPPORTED 1
 #define ANI_OS_TYPE_ANDROID 6
 #define ATH_SUPPORT_WRAP 0
 #define CHECK_REG_PHYMODE 1
 #define CONFIG_CHAN_FREQ_API 1
 #define CONFIG_CHAN_NUM_API 1
 #define CONFIG_FW_LOGS_BASED_ON_INI 1
+#define CONFIG_REG_6G_PWRMODE 1
 #define CONN_MGR_ADV_FEATURE 1
 #define CRYPTO_SET_KEY_CONVERGED 1
 #define DP_CON_MON 1
@@ -32,6 +34,7 @@
 #define DP_PRINT_ENABLE 0
 #define DP_PRINT_NO_CONSOLE 1
 #define FEATURE_NBUFF_REPLENISH_TIMER 1
+#define IRQ_DISABLED_MAX_DURATION_NS 100000000
 #define LOG_DEL_OBJ_DESTROY_DURATION_SEC 4
 #define LOG_DEL_OBJ_TIMEOUT_VALUE_MSEC 4000
 #define MWS_COEX 1
@@ -42,6 +45,7 @@
 #define QCA_SUPPORT_TXRX_LOCAL_PEER_ID 1
 #define SCHEDULER_CORE_MAX_MESSAGES 1000
 #define SERIALIZE_VDEV_RESP 1
+#define SERIALIZE_WMI_RX_EXECUTION_CTX 1
 #define TGT_IF_VDEV_MGR_CONV 1
 #define WLAN_CONV_CRYPTO_SUPPORTED 1
 #define WLAN_CRYPTO_CCMP_OS_DERIVATIVE 1
@@ -56,6 +60,7 @@
 #define WLAN_FEATURE_P2P 1
 #define WLAN_FEATURE_WFD 1
 #define WLAN_OBJMGR_RATELIMIT_THRESH 0
+#define WLAN_REG_PARTIAL_OFFLOAD 1
 #define WLAN_SCHED_REDUCTION_LIMIT 0
 #define WMI_MULTI_MAC_SVC 1
 #define __linux__ 1

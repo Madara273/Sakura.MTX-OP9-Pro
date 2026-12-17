@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022,2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -32,6 +33,8 @@
 #include <wlan_cfg80211_spectral.h>
 #include <spectral_ioctl.h>
 #include <wlan_objmgr_vdev_obj.h>
+#include "wlan_osif_features.h"
+#include <spectral_defs_i.h>
 
 const struct nla_policy spectral_scan_policy[
 		QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_MAX + 1] = {
@@ -93,6 +96,12 @@ const struct nla_policy spectral_scan_policy[
 							.type = NLA_U8},
 	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_BANDWIDTH] = {
 							.type = NLA_U8},
+	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FFT_RECAPTURE] = {
+							.type = NLA_U32},
+	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_DATA_TRANSPORT_MODE] = {
+							.type = NLA_U32},
+	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETION_TIMEOUT] = {
+							.type = NLA_U32},
 };
 
 const struct nla_policy spectral_scan_get_status_policy[
@@ -107,6 +116,7 @@ const struct nla_policy spectral_scan_get_status_policy[
 static void wlan_spectral_intit_config(struct spectral_config *config_req)
 {
 	config_req->ss_period =          SPECTRAL_PHYERR_PARAM_NOVAL;
+	config_req->ss_recapture =       SPECTRAL_PHYERR_PARAM_NOVAL;
 	config_req->ss_count =           SPECTRAL_PHYERR_PARAM_NOVAL;
 	config_req->ss_fft_period =      SPECTRAL_PHYERR_PARAM_NOVAL;
 	config_req->ss_short_report =    SPECTRAL_PHYERR_PARAM_NOVAL;
@@ -129,6 +139,7 @@ static void wlan_spectral_intit_config(struct spectral_config *config_req)
 	config_req->ss_frequency.cfreq1 = SPECTRAL_PHYERR_PARAM_NOVAL;
 	config_req->ss_frequency.cfreq2 = SPECTRAL_PHYERR_PARAM_NOVAL;
 	config_req->ss_bandwidth = SPECTRAL_PHYERR_PARAM_NOVAL;
+	config_req->ss_completion_timeout = SPECTRAL_PHYERR_PARAM_NOVAL;
 }
 
 /**
@@ -201,111 +212,66 @@ convert_spectral_err_code_internal_to_nl
 	return QDF_STATUS_SUCCESS;
 }
 
-#if defined(WLAN_FEATURE_11BE) && defined(CFG80211_11BE_BASIC)
-int
-wlan_spectral_get_nl80211_chwidth(uint8_t phy_chwidth)
+/**
+ * convert_to_spectral_data_transport_mode_internal_to_nl() - Get spectral
+ * data transport mode
+ * @transport_mode: Spectral transport mode used internally
+ * @nl_transport_mode: Spectral transport mode for cfg80211
+ *
+ * Return: QDF_STATUS_SUCCESS on success, else QDF_STATUS_E_FAILURE
+ */
+static QDF_STATUS
+convert_to_spectral_data_transport_mode_internal_to_nl
+	(enum spectral_data_transport_mode transport_mode,
+	 enum qca_wlan_vendor_spectral_data_transport_mode *nl_transport_mode)
 {
-	switch ((enum phy_ch_width)phy_chwidth) {
-	case CH_WIDTH_5MHZ:
-		return NL80211_CHAN_WIDTH_5;
-	case CH_WIDTH_10MHZ:
-		return NL80211_CHAN_WIDTH_10;
-	case CH_WIDTH_20MHZ:
-		return NL80211_CHAN_WIDTH_20;
-	case CH_WIDTH_40MHZ:
-		return NL80211_CHAN_WIDTH_40;
-	case CH_WIDTH_80MHZ:
-		return NL80211_CHAN_WIDTH_80;
-	case CH_WIDTH_160MHZ:
-		return NL80211_CHAN_WIDTH_160;
-	case CH_WIDTH_80P80MHZ:
-		return NL80211_CHAN_WIDTH_80P80;
-	case CH_WIDTH_320MHZ:
-	case CH_WIDTH_MAX:
-		return NL80211_CHAN_WIDTH_320;
-	case CH_WIDTH_INVALID:
+	switch (transport_mode) {
+	case SPECTRAL_DATA_TRANSPORT_NETLINK:
+		*nl_transport_mode =
+			QCA_WLAN_VENDOR_SPECTRAL_DATA_TRANSPORT_NETLINK;
+		break;
+	case SPECTRAL_DATA_TRANSPORT_RELAY:
+		*nl_transport_mode =
+			QCA_WLAN_VENDOR_SPECTRAL_DATA_TRANSPORT_RELAY;
+		break;
 	default:
-		osif_err("Invalid spectral channel width %u", phy_chwidth);
-		return -EINVAL;
+		osif_err("Invalid Spectral transport mode %u", transport_mode);
+		return QDF_STATUS_E_FAILURE;
 	}
+
+	return QDF_STATUS_SUCCESS;
 }
 
-uint8_t
-wlan_spectral_get_phy_ch_width(uint8_t nl_chwidth)
+/**
+ * convert_spectral_scan_completion_status_internal_to_nl() - Get spectral
+ * scan completion status
+ * @completion_status: Spectral scan completion status used internally
+ * @nl_cmpl_status: Spectral scan completion status for cfg80211
+ *
+ * Return: QDF_STATUS_SUCCESS on success, else QDF_STATUS_E_FAILURE
+ */
+static QDF_STATUS
+convert_spectral_scan_completion_status_internal_to_nl
+	(enum spectral_scan_complete_status completion_status,
+	 enum qca_wlan_vendor_spectral_scan_complete_status *nl_cmpl_status)
 {
-	switch ((enum nl80211_chan_width)nl_chwidth) {
-	case NL80211_CHAN_WIDTH_5:
-		return CH_WIDTH_5MHZ;
-	case NL80211_CHAN_WIDTH_10:
-		return CH_WIDTH_10MHZ;
-	case NL80211_CHAN_WIDTH_20:
-		return CH_WIDTH_20MHZ;
-	case NL80211_CHAN_WIDTH_40:
-		return CH_WIDTH_40MHZ;
-	case NL80211_CHAN_WIDTH_80:
-		return CH_WIDTH_80MHZ;
-	case NL80211_CHAN_WIDTH_160:
-		return CH_WIDTH_160MHZ;
-	case NL80211_CHAN_WIDTH_80P80:
-		return CH_WIDTH_80P80MHZ;
-	case NL80211_CHAN_WIDTH_320:
-		return CH_WIDTH_320MHZ;
+	switch (completion_status) {
+	case SPECTRAL_SCAN_COMPLETE_SUCCESS:
+		*nl_cmpl_status =
+		QCA_WLAN_VENDOR_SPECTRAL_SCAN_COMPLETE_STATUS_SUCCESSFUL;
+		break;
+	case SPECTRAL_SCAN_COMPLETE_TIMEOUT:
+		*nl_cmpl_status =
+		QCA_WLAN_VENDOR_SPECTRAL_SCAN_COMPLETE_STATUS_TIMEOUT;
+		break;
 	default:
-		osif_err("Invalid nl80211 channel width %u", nl_chwidth);
-		return CH_WIDTH_INVALID;
+		osif_err("Invalid Spectral scan completion status %u",
+			 completion_status);
+		return QDF_STATUS_E_FAILURE;
 	}
-}
-#else
-int
-wlan_spectral_get_nl80211_chwidth(uint8_t phy_chwidth)
-{
-	switch ((enum phy_ch_width)phy_chwidth) {
-	case CH_WIDTH_5MHZ:
-		return NL80211_CHAN_WIDTH_5;
-	case CH_WIDTH_10MHZ:
-		return NL80211_CHAN_WIDTH_10;
-	case CH_WIDTH_20MHZ:
-		return NL80211_CHAN_WIDTH_20;
-	case CH_WIDTH_40MHZ:
-		return NL80211_CHAN_WIDTH_40;
-	case CH_WIDTH_80MHZ:
-		return NL80211_CHAN_WIDTH_80;
-	case CH_WIDTH_160MHZ:
-	case CH_WIDTH_MAX:
-		return NL80211_CHAN_WIDTH_160;
-	case CH_WIDTH_80P80MHZ:
-		return NL80211_CHAN_WIDTH_80P80;
-	case CH_WIDTH_INVALID:
-	default:
-		osif_err("Invalid spectral channel width %u", phy_chwidth);
-		return -EINVAL;
-	}
-}
 
-uint8_t
-wlan_spectral_get_phy_ch_width(uint8_t nl_chwidth)
-{
-	switch ((enum nl80211_chan_width)nl_chwidth) {
-	case NL80211_CHAN_WIDTH_5:
-		return CH_WIDTH_5MHZ;
-	case NL80211_CHAN_WIDTH_10:
-		return CH_WIDTH_10MHZ;
-	case NL80211_CHAN_WIDTH_20:
-		return CH_WIDTH_20MHZ;
-	case NL80211_CHAN_WIDTH_40:
-		return CH_WIDTH_40MHZ;
-	case NL80211_CHAN_WIDTH_80:
-		return CH_WIDTH_80MHZ;
-	case NL80211_CHAN_WIDTH_160:
-		return CH_WIDTH_160MHZ;
-	case NL80211_CHAN_WIDTH_80P80:
-		return CH_WIDTH_80P80MHZ;
-	default:
-		osif_err("Invalid nl80211 channel width %u", nl_chwidth);
-		return CH_WIDTH_INVALID;
-	}
+	return QDF_STATUS_SUCCESS;
 }
-#endif /* WLAN_FEATURE_11BE */
 
 #ifdef DIRECT_BUF_RX_DEBUG
 QDF_STATUS wlan_cfg80211_spectral_scan_dma_debug_config(
@@ -397,6 +363,10 @@ int wlan_cfg80211_spectral_scan_config_and_start(struct wiphy *wiphy,
 		config_req.ss_period = nla_get_u32(tb
 		[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_SCAN_PERIOD]);
 
+	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FFT_RECAPTURE])
+		config_req.ss_recapture = nla_get_u32(tb
+		[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FFT_RECAPTURE]);
+
 	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_PRIORITY])
 		config_req.ss_spectral_pri = nla_get_u32(tb
 			[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_PRIORITY]);
@@ -486,7 +456,7 @@ int wlan_cfg80211_spectral_scan_config_and_start(struct wiphy *wiphy,
 
 		/* Convert to phy_ch_width format */
 		config_req.ss_bandwidth =
-			wlan_spectral_get_phy_ch_width(sscan_bw_nl);
+			wlan_cfg80211_get_phy_ch_width(sscan_bw_nl);
 	}
 
 	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_MODE]) {
@@ -496,6 +466,10 @@ int wlan_cfg80211_spectral_scan_config_and_start(struct wiphy *wiphy,
 		if (QDF_IS_STATUS_ERROR(status))
 			return -EINVAL;
 	}
+
+	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETION_TIMEOUT])
+		config_req.ss_completion_timeout = nla_get_u32(tb
+		   [QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETION_TIMEOUT]);
 
 	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_DEBUG_LEVEL]) {
 		spectral_dbg_level = nla_get_u32(tb
@@ -699,6 +673,9 @@ int wlan_cfg80211_spectral_scan_get_config(struct wiphy *wiphy,
 	enum spectral_scan_mode sscan_mode = SPECTRAL_SCAN_MODE_NORMAL;
 	QDF_STATUS status;
 	int sscan_bw_nl;
+	struct pdev_spectral *ps;
+	enum qca_wlan_vendor_spectral_data_transport_mode
+					nl_transport_mode;
 
 	if (wlan_cfg80211_nla_parse(
 			tb,
@@ -718,6 +695,14 @@ int wlan_cfg80211_spectral_scan_get_config(struct wiphy *wiphy,
 			return -EINVAL;
 	}
 
+	ps = wlan_objmgr_pdev_get_comp_private_obj(pdev,
+						   WLAN_UMAC_COMP_SPECTRAL);
+
+	if (!ps) {
+		osif_err("PDEV SPECTRAL object is NULL!");
+		return -EINVAL;
+	}
+
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy,
 		(sizeof(u32) +
 		NLA_HDRLEN) * QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_MAX +
@@ -733,9 +718,7 @@ int wlan_cfg80211_spectral_scan_get_config(struct wiphy *wiphy,
 	sconfig = &sscan_req.config_req.sscan_config;
 
 	/* Convert to sscan_bw to NL8021 format */
-	sscan_bw_nl = wlan_spectral_get_nl80211_chwidth(sconfig->ss_bandwidth);
-	if (sscan_bw_nl == -EINVAL)
-		goto fail;
+	sscan_bw_nl = wlan_cfg80211_get_nl80211_chwidth(sconfig->ss_bandwidth);
 
 	if (nla_put_u32(skb,
 			QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_SCAN_COUNT,
@@ -806,7 +789,25 @@ int wlan_cfg80211_spectral_scan_get_config(struct wiphy *wiphy,
 			sconfig->ss_frequency.cfreq2) ||
 	    nla_put_u8(skb,
 		       QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_BANDWIDTH,
-		       sscan_bw_nl))
+		       sscan_bw_nl) ||
+	    nla_put_u32(skb,
+			QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FFT_RECAPTURE,
+			sconfig->ss_recapture))
+		goto fail;
+
+	status = convert_to_spectral_data_transport_mode_internal_to_nl
+			(ps->transport_mode,
+			 &nl_transport_mode);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		goto fail;
+
+	if (nla_put_u32(skb,
+			QCA_WLAN_VENDOR_ATTR_SPECTRAL_DATA_TRANSPORT_MODE,
+			nl_transport_mode) ||
+	    nla_put_u32(skb,
+			QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETION_TIMEOUT,
+			sconfig->ss_completion_timeout))
 
 		goto fail;
 
@@ -826,6 +827,71 @@ fail:
 	return -EINVAL;
 }
 
+QDF_STATUS wlan_cfg80211_spectral_scan_complete_event(
+			struct wlan_objmgr_pdev *pdev,
+			struct spectral_scan_event *sptrl_event)
+{
+	struct sk_buff *vendor_event;
+	struct pdev_osif_priv *osif_priv;
+	struct spectral_scan_complete_event *cmpl_event;
+	QDF_STATUS status;
+	enum qca_wlan_vendor_spectral_scan_complete_status nl_cmpl_status;
+
+	osif_priv = wlan_pdev_get_ospriv(pdev);
+	if (!osif_priv) {
+		qdf_err("PDEV OS private structure is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!sptrl_event) {
+		qdf_err("Spectral event is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	cmpl_event = &sptrl_event->complete_event;
+
+	/* Allocate vendor event */
+	vendor_event = wlan_cfg80211_vendor_event_alloc(
+			osif_priv->wiphy,
+			NULL,
+			(sizeof(u32) + NLA_HDRLEN) *
+			QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETE_MAX +
+			NLMSG_HDRLEN,
+			QCA_NL80211_VENDOR_SUBCMD_SPECTRAL_SCAN_COMPLETE_INDEX,
+			GFP_ATOMIC);
+
+	if (!vendor_event) {
+		qdf_err("cfg80211_vendor_event_alloc failed");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	status = convert_spectral_scan_completion_status_internal_to_nl
+			(cmpl_event->completion_status, &nl_cmpl_status);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		status = QDF_STATUS_E_INVAL;
+		goto fail;
+	}
+
+	if (nla_put_u32(
+		vendor_event,
+		QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETE_STATUS,
+		nl_cmpl_status) ||
+	    nla_put_u32(
+		vendor_event,
+		QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETE_RECEIVED_SAMPLES,
+		cmpl_event->num_received_samples))
+		goto fail;
+
+	/* Send spectral scan completion event to user space application */
+	wlan_cfg80211_vendor_event(vendor_event, GFP_ATOMIC);
+
+	return QDF_STATUS_SUCCESS;
+
+fail:
+	wlan_cfg80211_vendor_free_skb(vendor_event);
+	return status;
+}
+
 int wlan_cfg80211_spectral_scan_get_cap(struct wiphy *wiphy,
 					struct wlan_objmgr_pdev *pdev,
 					struct wlan_objmgr_vdev *vdev,
@@ -839,6 +905,8 @@ int wlan_cfg80211_spectral_scan_get_cap(struct wiphy *wiphy,
 
 	sscan_req.req_id = SPECTRAL_GET_CAPABILITY_INFO;
 	status = ucfg_spectral_control(pdev, &sscan_req);
+	if (QDF_IS_STATUS_ERROR(status))
+		return -EINVAL;
 	scaps = &sscan_req.caps_req.sscan_caps;
 
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy,
@@ -1007,6 +1075,8 @@ int wlan_cfg80211_spectral_scan_get_diag_stats(struct wiphy *wiphy,
 
 	sscan_req.req_id = SPECTRAL_GET_DIAG_STATS;
 	status = ucfg_spectral_control(pdev, &sscan_req);
+	if (QDF_IS_STATUS_ERROR(status))
+		return -EINVAL;
 	spetcral_diag = &sscan_req.diag_req.sscan_diag;
 
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy,

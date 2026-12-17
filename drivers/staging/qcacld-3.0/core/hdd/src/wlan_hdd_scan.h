@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,7 +18,7 @@
  */
 
 /**
- * DOC : wlan_hdd_scan.h
+ * DOC: wlan_hdd_scan.h
  *
  * WLAN Host Device Driver scan related implementation
  *
@@ -47,6 +48,45 @@ extern const struct nla_policy scan_policy[
 },
 
 #define EXTSCAN_PARAM_MAX QCA_WLAN_VENDOR_ATTR_EXTSCAN_SUBCMD_CONFIG_PARAM_MAX
+
+#ifdef FEATURE_WLAN_ZERO_POWER_SCAN
+#define FEATURE_FETCH_ZERO_POWER_SCAN_REPORT \
+{ \
+	.info.vendor_id = QCA_NL80211_VENDOR_ID, \
+	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_GET_FW_SCAN_REPORT, \
+	.flags = WIPHY_VENDOR_CMD_NEED_WDEV | \
+		 WIPHY_VENDOR_CMD_NEED_NETDEV | \
+		 WIPHY_VENDOR_CMD_NEED_RUNNING, \
+	.doit = wlan_hdd_cfg80211_fetch_zero_power_scan_report, \
+	vendor_command_policy(VENDOR_CMD_RAW_DATA, 0) \
+},
+
+/**
+ * wlan_hdd_cfg80211_fetch_zero_power_scan_report() - Vendor interface to
+ * request zero power scan results from FW.
+ *
+ * @wiphy: Global wiphy context
+ * @wdev: WLAN abstraction of netdev
+ * @data: Pointer to request
+ * @data_len: Length of buffer pointed by @data.
+ *
+ * Driver to fetch WOW mode scan results from FW and send the data to userspace.
+ *
+ * Return: 0 on success or negative failure code.
+ */
+int wlan_hdd_cfg80211_fetch_zero_power_scan_report(struct wiphy *wiphy,
+						   struct wireless_dev *wdev,
+						   const void *data,
+						   int data_len);
+#else
+static inline int
+wlan_hdd_cfg80211_fetch_zero_power_scan_report(struct wiphy *wiphy,
+					       struct wireless_dev *wdev,
+					       const void *data, int data_len)
+{
+	return -EINVAL;
+}
+#endif
 
 int hdd_scan_context_init(struct hdd_context *hdd_ctx);
 void hdd_scan_context_destroy(struct hdd_context *hdd_ctx);
@@ -159,7 +199,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_STOP,		       \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_stop				       \
+	.doit = wlan_hdd_cfg80211_extscan_stop,				       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -168,7 +208,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_GET_CAPABILITIES,     \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_get_capabilities		       \
+	.doit = wlan_hdd_cfg80211_extscan_get_capabilities,		       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -177,7 +217,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_GET_CACHED_RESULTS,   \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_get_cached_results		       \
+	.doit = wlan_hdd_cfg80211_extscan_get_cached_results,		       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -186,7 +226,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_SET_BSSID_HOTLIST,    \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_set_bssid_hotlist		       \
+	.doit = wlan_hdd_cfg80211_extscan_set_bssid_hotlist,		       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -195,7 +235,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_RESET_BSSID_HOTLIST,  \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_reset_bssid_hotlist		       \
+	.doit = wlan_hdd_cfg80211_extscan_reset_bssid_hotlist,		       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -205,7 +245,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 		QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_SET_SIGNIFICANT_CHANGE,      \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_set_significant_change	       \
+	.doit = wlan_hdd_cfg80211_extscan_set_significant_change,	       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -215,7 +255,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 		QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_RESET_SIGNIFICANT_CHANGE,    \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_extscan_reset_significant_change	       \
+	.doit = wlan_hdd_cfg80211_extscan_reset_significant_change,	       \
 	vendor_command_policy(wlan_hdd_extscan_config_policy,		       \
 			      EXTSCAN_PARAM_MAX)			       \
 },									       \
@@ -224,7 +264,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_PNO_SET_LIST,	       \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_set_epno_list				       \
+	.doit = wlan_hdd_cfg80211_set_epno_list,				       \
 	vendor_command_policy(wlan_hdd_pno_config_policy,		       \
 			      QCA_WLAN_VENDOR_ATTR_PNO_MAX)		       \
 },									       \
@@ -234,7 +274,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 		QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_PNO_SET_PASSPOINT_LIST,      \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_set_passpoint_list			       \
+	.doit = wlan_hdd_cfg80211_set_passpoint_list,			       \
 	vendor_command_policy(wlan_hdd_pno_config_policy,		       \
 			      QCA_WLAN_VENDOR_ATTR_PNO_MAX)		       \
 },									       \
@@ -244,7 +284,7 @@ wlan_hdd_pno_config_policy[QCA_WLAN_VENDOR_ATTR_PNO_MAX + 1];
 		QCA_NL80211_VENDOR_SUBCMD_EXTSCAN_PNO_RESET_PASSPOINT_LIST,    \
 	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				       \
 		 WIPHY_VENDOR_CMD_NEED_NETDEV | WIPHY_VENDOR_CMD_NEED_RUNNING, \
-	.doit = wlan_hdd_cfg80211_reset_passpoint_list			       \
+	.doit = wlan_hdd_cfg80211_reset_passpoint_list,			       \
 	vendor_command_policy(wlan_hdd_pno_config_policy,		       \
 			      QCA_WLAN_VENDOR_ATTR_PNO_MAX)		       \
 },

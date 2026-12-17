@@ -1,6 +1,6 @@
-
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -32,19 +32,64 @@
 #define DP_WDS_AST_AGING_TIMER_DEFAULT_MS	120000
 #define DP_WDS_AST_AGING_TIMER_CNT \
 ((DP_WDS_AST_AGING_TIMER_DEFAULT_MS / DP_AST_AGING_TIMER_DEFAULT_MS) - 1)
+
+/**
+ * dp_soc_wds_attach() - Setup WDS timer and AST table
+ * @soc: Datapath SOC handle
+ *
+ * Return: None
+ */
 void dp_soc_wds_attach(struct dp_soc *soc);
+
+/**
+ * dp_soc_wds_detach() - Detach WDS data structures and timers
+ * @soc: DP SOC handle
+ *
+ * Return: None
+ */
 void dp_soc_wds_detach(struct dp_soc *soc);
 #ifdef QCA_PEER_MULTIQ_SUPPORT
+/**
+ * dp_peer_find_ast_index_by_flowq_id() - API to get ast idx for a given flowid
+ * @soc: soc handle
+ * @vdev_id: vdev ID
+ * @peer_mac_addr: mac address of the peer
+ * @flow_id: flow id to find ast index
+ * @tid: TID
+ *
+ * Return: ast index for a given flow id, -1 for fail cases
+ */
 int dp_peer_find_ast_index_by_flowq_id(struct cdp_soc_t *soc,
 	       uint16_t vdev_id, uint8_t *peer_mac_addr,
 	       uint8_t flow_id, uint8_t tid);
 #endif
+
+/**
+ * dp_rx_da_learn() - Add AST entry based on DA lookup
+ *			This is a WAR for HK 1.0 and will
+ *			be removed in HK 2.0
+ *
+ * @soc: core txrx main context
+ * @rx_tlv_hdr: start address of rx tlvs
+ * @ta_peer: Transmitter peer entry
+ * @nbuf: nbuf to retrieve destination mac for which AST will be added
+ *
+ */
 void
 dp_rx_da_learn(struct dp_soc *soc,
 	       uint8_t *rx_tlv_hdr,
-	       struct dp_peer *ta_peer,
+	       struct dp_txrx_peer *ta_peer,
 	       qdf_nbuf_t nbuf);
 
+/**
+ * dp_tx_mec_handler() - Tx  MEC Notify Handler
+ * @vdev: pointer to dp dev handler
+ * @status : Tx completion status from HTT descriptor
+ *
+ * Handles MEC notify event sent from fw to Host
+ *
+ * Return: none
+ */
 void dp_tx_mec_handler(struct dp_vdev *vdev, uint8_t *status);
 #ifdef FEATURE_WDS
 #ifdef FEATURE_MCL_REPEATER
@@ -75,12 +120,34 @@ static inline bool dp_tx_da_search_override(struct dp_vdev *vdev)
 #endif /* FEATURE_MCL_REPEATER */
 #endif /* FEATURE_WDS */
 #ifdef WDS_VENDOR_EXTENSION
+
+/**
+ * dp_txrx_peer_wds_tx_policy_update() - API to set tx wds policy
+ *
+ * @soc: DP soc handle
+ * @vdev_id: id of vdev handle
+ * @peer_mac: peer mac address
+ * @wds_tx_ucast: policy for unicast transmission
+ * @wds_tx_mcast: policy for multicast transmission
+ *
+ * Return: void
+ */
 QDF_STATUS
-dp_txrx_peer_wds_tx_policy_update(struct cdp_soc_t *cdp_soc,  uint8_t vdev_id,
+dp_txrx_peer_wds_tx_policy_update(struct cdp_soc_t *soc,  uint8_t vdev_id,
 				  uint8_t *peer_mac, int wds_tx_ucast,
 				  int wds_tx_mcast);
+
+/**
+ * dp_txrx_set_wds_rx_policy() - API to store datapath
+ *                            config parameters
+ * @soc_hdl: datapath soc handle
+ * @vdev_id: id of datapath vdev handle
+ * @val: WDS rx policy value
+ *
+ * Return: status
+ */
 QDF_STATUS
-dp_txrx_set_wds_rx_policy(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
+dp_txrx_set_wds_rx_policy(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			  u_int32_t val);
 #endif
 
@@ -116,7 +183,7 @@ static inline void dp_wds_ext_peer_learn(struct dp_soc *soc,
 
 	if (ta_peer->vdev->wds_ext_enabled &&
 	    !qdf_atomic_test_and_set_bit(WDS_EXT_PEER_INIT_BIT,
-					 &ta_peer->wds_ext.init)) {
+					 &ta_peer->txrx_peer->wds_ext.init)) {
 		qdf_mem_copy(wds_ext_src_mac, &ta_peer->mac_addr.raw[0],
 			     QDF_MAC_ADDR_SIZE);
 		soc->cdp_soc.ol_ops->rx_wds_ext_peer_learn(
@@ -137,8 +204,8 @@ static inline void dp_wds_ext_peer_learn(struct dp_soc *soc,
  * dp_rx_wds_add_or_update_ast() - Add or update the ast entry.
  *
  * @soc: core txrx main context
- * @ta_peer: WDS repeater peer
- * @mac_addr: mac address of the peer
+ * @ta_peer: WDS repeater txrx peer
+ * @nbuf: network buffer
  * @is_ad4_valid: 4-address valid flag
  * @is_sa_valid: source address valid flag
  * @is_chfrag_start: frag start flag
@@ -148,7 +215,8 @@ static inline void dp_wds_ext_peer_learn(struct dp_soc *soc,
  * Return: void:
  */
 static inline void
-dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
+dp_rx_wds_add_or_update_ast(struct dp_soc *soc,
+			    struct dp_txrx_peer *ta_peer,
 			    qdf_nbuf_t nbuf, uint8_t is_ad4_valid,
 			    uint8_t is_sa_valid, uint8_t is_chfrag_start,
 			    uint16_t sa_idx, uint16_t sa_sw_peer_id)
@@ -156,45 +224,56 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 	struct dp_peer *sa_peer;
 	struct dp_ast_entry *ast;
 	uint32_t flags = DP_AST_FLAGS_HM;
-	uint32_t ret = 0;
 	struct dp_pdev *pdev = ta_peer->vdev->pdev;
 	uint8_t wds_src_mac[QDF_MAC_ADDR_SIZE];
+	struct dp_peer *ta_base_peer;
+	struct cdp_peer_info sa_peer_info;
 
-	/* For AP mode : Do wds source port learning only if it is a
-	 * 4-address mpdu
-	 *
-	 * For STA mode : Frames from RootAP backend will be in 3-address mode,
-	 * till RootAP does the WDS source port learning; Hence in repeater/STA
-	 * mode, we enable learning even in 3-address mode , to avoid RootAP
-	 * backbone getting wrongly learnt as MEC on repeater
-	 */
-	if (ta_peer->vdev->opmode != wlan_op_mode_sta) {
-		if (!(is_chfrag_start && is_ad4_valid))
-			return;
-	} else {
-		/* For HKv2 Source port learing is not needed in STA mode
-		 * as we have support in HW
-		 *
-		 * if sa_valid bit is set there is a AST entry added on AP VAP
-		 * and this peer has roamed behind ROOT AP in this case proceed
-		 * further to check for roaming
-		 */
-		if (soc->ast_override_support && !is_sa_valid)
-			return;
-	}
+	if (!(is_chfrag_start && is_ad4_valid))
+		return;
 
 	if (qdf_unlikely(!is_sa_valid)) {
 		qdf_mem_copy(wds_src_mac,
 			     (qdf_nbuf_data(nbuf) + QDF_MAC_ADDR_SIZE),
 			     QDF_MAC_ADDR_SIZE);
 
-		dp_wds_ext_peer_learn(soc, ta_peer);
-		ret = dp_peer_add_ast(soc,
-				      ta_peer,
-				      wds_src_mac,
-				      CDP_TXRX_AST_TYPE_WDS,
-				      flags);
+		ta_base_peer = dp_peer_get_ref_by_id(soc, ta_peer->peer_id,
+						     DP_MOD_ID_RX);
+		if (ta_base_peer) {
+			if (ta_peer->vdev->opmode == wlan_op_mode_ap)
+				dp_wds_ext_peer_learn(soc, ta_base_peer);
+
+			DP_PEER_INFO_PARAMS_INIT(&sa_peer_info,
+						 DP_VDEV_ALL,
+						 wds_src_mac,
+						 false,
+						 CDP_WILD_PEER_TYPE);
+
+			sa_peer = dp_peer_hash_find_wrapper(soc, &sa_peer_info,
+							    DP_MOD_ID_RX);
+			if (qdf_unlikely(sa_peer)) {
+				dp_info_rl("src: " QDF_MAC_ADDR_FMT " exists",
+					   QDF_MAC_ADDR_REF(wds_src_mac));
+				dp_peer_unref_delete(sa_peer,
+						     DP_MOD_ID_RX);
+				dp_peer_unref_delete(ta_base_peer,
+						     DP_MOD_ID_RX);
+				return;
+			}
+
+			dp_peer_add_ast(soc, ta_base_peer, wds_src_mac,
+					CDP_TXRX_AST_TYPE_WDS, flags);
+
+			dp_peer_unref_delete(ta_base_peer, DP_MOD_ID_RX);
+		}
 		return;
+	} else {
+		/* With FEATURE_WDS=y && FEATURE_AST=n &&
+		 * AST_OFFLOAD_ENABLE=n, check if it is roaming
+		 * candidate with source mac address and its
+		 * current associated peer.
+		 */
+		dp_peer_update_wds(soc, ta_peer, nbuf);
 	}
 
 	qdf_spin_lock_bh(&soc->ast_lock);
@@ -220,11 +299,19 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 				     (qdf_nbuf_data(nbuf) + QDF_MAC_ADDR_SIZE),
 				     QDF_MAC_ADDR_SIZE);
 
-			ret = dp_peer_add_ast(soc,
-					      ta_peer,
-					      wds_src_mac,
-					      CDP_TXRX_AST_TYPE_WDS,
-					      flags);
+			ta_base_peer = dp_peer_get_ref_by_id(soc,
+							     ta_peer->peer_id,
+							     DP_MOD_ID_RX);
+
+			if (ta_base_peer) {
+				dp_peer_add_ast(soc, ta_base_peer,
+						wds_src_mac,
+						CDP_TXRX_AST_TYPE_WDS,
+						flags);
+
+				dp_peer_unref_delete(ta_base_peer,
+						     DP_MOD_ID_RX);
+			}
 			return;
 		} else {
 			/* In HKv2 smart monitor case, when NAC client is
@@ -234,18 +321,20 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 			 * smart monitor is enabled and send add_ast command
 			 * to FW.
 			 */
-			dp_monitor_neighbour_peer_add_ast(pdev, ta_peer,
-							  wds_src_mac, nbuf,
-							  flags);
+			ta_base_peer = dp_peer_get_ref_by_id(soc,
+							     ta_peer->peer_id,
+							     DP_MOD_ID_RX);
+			if (ta_base_peer) {
+				dp_monitor_neighbour_peer_add_ast(pdev,
+								  ta_base_peer,
+								  wds_src_mac,
+								  nbuf,
+								  flags);
+				dp_peer_unref_delete(ta_base_peer,
+						     DP_MOD_ID_RX);
+			}
 			return;
 		}
-	}
-
-
-	if ((ast->type == CDP_TXRX_AST_TYPE_WDS_HM) ||
-	    (ast->type == CDP_TXRX_AST_TYPE_WDS_HM_SEC)) {
-		qdf_spin_unlock_bh(&soc->ast_lock);
-		return;
 	}
 
 	/*
@@ -257,7 +346,12 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 	if (ast->is_mapped && (ast->ast_idx == sa_idx))
 		ast->is_active = TRUE;
 
-	if (sa_sw_peer_id != ta_peer->peer_id) {
+	if (ast->peer_id != ta_peer->peer_id) {
+		if ((ast->type == CDP_TXRX_AST_TYPE_WDS_HM) ||
+		    (ast->type == CDP_TXRX_AST_TYPE_WDS_HM_SEC)) {
+			qdf_spin_unlock_bh(&soc->ast_lock);
+			return;
+		}
 
 		if ((ast->type != CDP_TXRX_AST_TYPE_STATIC) &&
 		    (ast->type != CDP_TXRX_AST_TYPE_SELF) &&
@@ -272,6 +366,8 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 				 * radio
 				 */
 				dp_peer_del_ast(soc, ast);
+				qdf_spin_unlock_bh(&soc->ast_lock);
+				return;
 			} else {
 				/* this case is when a STA roams from one
 				 * reapter to another repeater, but inside
@@ -284,9 +380,23 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 				if (soc->ast_override_support &&
 				    (ta_peer->vdev->opmode == wlan_op_mode_sta)) {
 					dp_peer_del_ast(soc, ast);
+					qdf_spin_unlock_bh(&soc->ast_lock);
+					return;
 				} else {
-					dp_wds_ext_peer_learn(soc, ta_peer);
-					dp_peer_update_ast(soc, ta_peer, ast, flags);
+					ta_base_peer =
+					dp_peer_get_ref_by_id(soc,
+							      ta_peer->peer_id,
+							      DP_MOD_ID_RX);
+					if (ta_base_peer) {
+						dp_wds_ext_peer_learn(soc,
+								ta_base_peer);
+						dp_peer_update_ast(soc,
+								   ta_base_peer,
+								   ast, flags);
+
+						dp_peer_unref_delete(ta_base_peer,
+								DP_MOD_ID_RX);
+					}
 				}
 				qdf_spin_unlock_bh(&soc->ast_lock);
 				return;
@@ -336,18 +446,18 @@ dp_rx_wds_add_or_update_ast(struct dp_soc *soc, struct dp_peer *ta_peer,
 /**
  * dp_rx_wds_srcport_learn() - Add or update the STA PEER which
  *				is behind the WDS repeater.
- *
  * @soc: core txrx main context
  * @rx_tlv_hdr: base address of RX TLV header
  * @ta_peer: WDS repeater peer
  * @nbuf: rx pkt
+ * @msdu_end_info:
  *
  * Return: void:
  */
 static inline void
 dp_rx_wds_srcport_learn(struct dp_soc *soc,
 			uint8_t *rx_tlv_hdr,
-			struct dp_peer *ta_peer,
+			struct dp_txrx_peer *ta_peer,
 			qdf_nbuf_t nbuf,
 			struct hal_rx_msdu_metadata msdu_end_info)
 {
@@ -371,7 +481,49 @@ dp_rx_wds_srcport_learn(struct dp_soc *soc,
 				    msdu_end_info.sa_idx, msdu_end_info.sa_sw_peer_id);
 }
 
-/*
+#ifdef IPA_WDS_EASYMESH_FEATURE
+/**
+ * dp_rx_ipa_wds_srcport_learn() - Add or update the STA PEER which
+ *				is behind the WDS repeater.
+ *
+ * @soc: core txrx main context
+ * @ta_peer: WDS repeater peer
+ * @nbuf: rx pkt
+ * @msdu_end_info: msdu end info
+ * @ad4_valid: address4 valid bit
+ * @chfrag_start: Msdu start bit
+ * @sa_valid: indicate whether SA has a valid entry in AST table
+ *
+ * Return: void
+ */
+static inline void
+dp_rx_ipa_wds_srcport_learn(struct dp_soc *soc,
+			    struct dp_peer *ta_peer, qdf_nbuf_t nbuf,
+			    struct hal_rx_msdu_metadata msdu_end_info,
+			    bool ad4_valid, bool chfrag_start,
+			    bool sa_valid)
+{
+	uint8_t is_chfrag_start = (uint8_t)chfrag_start;
+	uint8_t is_ad4_valid = (uint8_t)ad4_valid;
+	uint8_t sa_is_valid = (uint8_t)sa_valid;
+	struct dp_txrx_peer *peer;
+
+	if (qdf_unlikely(!ta_peer))
+		return;
+
+	peer = (struct dp_txrx_peer *)ta_peer;
+
+	/*
+	 * Get the AST entry from HW SA index and mark it as active
+	 */
+	dp_rx_wds_add_or_update_ast(soc, peer, nbuf, is_ad4_valid,
+				    sa_is_valid, is_chfrag_start,
+				    msdu_end_info.sa_idx,
+				    msdu_end_info.sa_sw_peer_id);
+}
+#endif
+
+/**
  * dp_rx_ast_set_active() - set the active flag of the astentry
  *				    corresponding to a hw index.
  * @soc: core txrx main context
@@ -412,4 +564,158 @@ static inline QDF_STATUS dp_rx_ast_set_active(struct dp_soc *soc,
 	qdf_spin_unlock_bh(&soc->ast_lock);
 	return QDF_STATUS_E_FAILURE;
 }
+
+#ifdef FEATURE_WDS_AST_LEARNING
+/**
+ * dp_wds_hash_attach() - Allocate and initialize WDS Hash table
+ * @soc: datapath soc handle
+ *
+ * Return: QDF_STATUS;
+ */
+QDF_STATUS dp_wds_hash_attach(struct dp_soc *soc);
+
+/**
+ * dp_wds_hash_detach() - Free WDS hash table
+ * @soc: datapath soc handle
+ *
+ * Return: None
+ */
+void dp_wds_hash_detach(struct dp_soc *soc);
+
+/**
+ * dp_wds_hash_add_wds_entry() - Add wds entry into WDS hash table
+ * @soc: datapath soc handle
+ * @wds_macaddr: wds mac address
+ * @peer_id: peer id of peer the wds node is associated
+ *
+ * Add wds entry into WDS hash table along with WMI_PEER_ADD_WDS_ENTRY_CMDID
+ * request to target.
+ *
+ * Return: QDF_STATUS_SUCCESS for success and otherwise failure
+ */
+QDF_STATUS dp_wds_hash_add_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr,
+				     uint16_t peer_id);
+
+/**
+ * dp_wds_hash_map_wds_entry() - Map wds entry in WDS hash table
+ * @soc: datapath soc handle
+ * @wds_macaddr: wds mac address
+ * @peer_id: peer id of peer the wds node is associated
+ *
+ * Map the wds entry upon wds peer map event from target.
+ *
+ * Return: QDF_STATUS_SUCCESS for success and otherwise failure
+ */
+QDF_STATUS dp_wds_hash_map_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr,
+				     uint16_t peer_id);
+
+/**
+ * dp_wds_hash_update_wds_entry() - Update wds entry in WDS hash table
+ * @soc: datapath soc handle
+ * @wds_macaddr: wds mac address
+ * @peer_id: peer id of peer the wds node is associated
+ *
+ * Update wds entry with new peer_id if matching entry with wds_macaddr
+ * is found and the entry is mapped already.
+ *
+ * Return: QDF_STATUS_SUCCESS for success and otherwise failure
+ */
+QDF_STATUS dp_wds_hash_update_wds_entry(struct dp_soc *soc,
+					uint8_t *wds_macaddr,
+					uint16_t peer_id);
+
+/**
+ * dp_wds_hash_remove_wds_entry() - Remove wds entry from WDS hash table
+ * @soc: datapath soc handle
+ * @wds_macaddr: wds mac address
+ * @peer_id: peer id the wds node is associated
+ *
+ * Return: QDF_STATUS_SUCCESS for success otherwise error codes
+ */
+QDF_STATUS dp_wds_hash_remove_wds_entry(struct dp_soc *soc,
+					uint8_t *wds_macaddr,
+					uint16_t peer_id);
+
+/**
+ * dp_wds_hash_find_wds_entry() - Find wds entry from WDS hash table matching
+ *				  vdev_id and wds_macaddr
+ * @soc: datapath soc handle
+ * @wds_macaddr: wds mac address
+ *
+ * Return: dp_wds_entry pointer if matched, otherwise NULL
+ */
+struct dp_wds_entry *dp_wds_hash_find_wds_entry(struct dp_soc *soc,
+						uint8_t *wds_macaddr);
+
+/**
+ * dp_wds_hash_cleanup_by_peer_id() - Cleanup wds entries with peer_id
+ * @soc: datapath soc handle
+ * @vdev_id: vdev id
+ * @peer_id: peer id
+ *
+ * This API cleans up all wds entries in WDS hash table that match with
+ * peer id.
+ *
+ * Return: QDF_STATUS_SUCCESS for success, otherwise error codes.
+ */
+QDF_STATUS dp_wds_hash_cleanup_by_peer_id(struct dp_soc *soc, uint8_t vdev_id,
+					  uint16_t peer_id);
+
+/**
+ * dp_wds_hash_print_wds_hash_table() - Print wds hash table
+ * @soc: datapath soc handle
+ *
+ * Return: none
+ */
+void dp_wds_hash_print_wds_hash_table(struct dp_soc *soc);
+
+#else /* !FEATURE_WDS_AST_LEARNING */
+static inline QDF_STATUS dp_wds_hash_attach(struct dp_soc *soc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void dp_wds_hash_detach(struct dp_soc *soc)
+{
+}
+
+static inline QDF_STATUS
+dp_wds_hash_add_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr,
+			  uint16_t peer_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+dp_wds_hash_map_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr,
+			  uint16_t peer_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+dp_wds_hash_update_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr,
+			     uint16_t peer_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+dp_wds_hash_remove_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr,
+			     uint16_t peer_id)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline struct dp_wds_entry
+*dp_wds_hash_find_wds_entry(struct dp_soc *soc, uint8_t *wds_macaddr)
+{
+	return NULL;
+}
+
+static inline void dp_wds_hash_print_wds_hash_table(struct dp_soc *soc)
+{
+}
+#endif /* FEATURE_WDS_AST_LEARNING */
+
 #endif /* DP_TXRX_WDS*/

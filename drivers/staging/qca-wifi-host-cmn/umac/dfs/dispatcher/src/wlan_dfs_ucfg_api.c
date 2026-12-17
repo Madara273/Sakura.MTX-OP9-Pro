@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022,2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -59,6 +60,20 @@ QDF_STATUS ucfg_dfs_getnol(struct wlan_objmgr_pdev *pdev,
 	return QDF_STATUS_SUCCESS;
 }
 qdf_export_symbol(ucfg_dfs_getnol);
+
+QDF_STATUS ucfg_dfs_getnol_status(struct wlan_objmgr_pdev *pdev,
+				  uint8_t *nchans)
+{
+	struct wlan_dfs *dfs;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return  QDF_STATUS_E_FAILURE;
+
+	dfs_getnol_status(dfs, nchans);
+
+	return QDF_STATUS_SUCCESS;
+}
 
 QDF_STATUS ucfg_dfs_override_cac_timeout(struct wlan_objmgr_pdev *pdev,
 		int cac_timeout,
@@ -123,7 +138,7 @@ QDF_STATUS ucfg_dfs_override_precac_timeout(struct wlan_objmgr_pdev *pdev,
 qdf_export_symbol(ucfg_dfs_override_precac_timeout);
 
 QDF_STATUS ucfg_dfs_set_precac_enable(struct wlan_objmgr_pdev *pdev,
-		uint32_t value)
+				      bool precac_en)
 {
 	struct wlan_dfs *dfs;
 
@@ -133,32 +148,11 @@ QDF_STATUS ucfg_dfs_set_precac_enable(struct wlan_objmgr_pdev *pdev,
 		return  QDF_STATUS_E_FAILURE;
 	}
 
-	dfs_set_precac_enable(dfs, value);
+	dfs_set_precac_enable(dfs, precac_en);
 
 	return QDF_STATUS_SUCCESS;
 }
 qdf_export_symbol(ucfg_dfs_set_precac_enable);
-
-QDF_STATUS ucfg_dfs_get_legacy_precac_enable(struct wlan_objmgr_pdev *pdev,
-					     bool *buff)
-{
-	struct wlan_dfs *dfs;
-
-	if (!tgt_dfs_is_5ghz_supported_in_pdev(pdev))
-		return QDF_STATUS_SUCCESS;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs");
-		return  QDF_STATUS_E_FAILURE;
-	}
-
-	*buff = dfs_is_legacy_precac_enabled(dfs);
-
-	return QDF_STATUS_SUCCESS;
-}
-
-qdf_export_symbol(ucfg_dfs_get_legacy_precac_enable);
 
 QDF_STATUS ucfg_dfs_get_agile_precac_enable(struct wlan_objmgr_pdev *pdev,
 					    bool *buff)

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -26,6 +26,7 @@
 #include <wlan_objmgr_psoc_obj.h>
 #include <wlan_twt_public_structs.h>
 
+#if defined(WLAN_SUPPORT_TWT) && defined(WLAN_TWT_CONV_SUPPORTED)
 /**
  * ucfg_twt_cfg_get_requestor() - get TWT requestor
  * @psoc: Pointer to global PSOC object
@@ -42,7 +43,8 @@ QDF_STATUS ucfg_twt_cfg_get_requestor(struct wlan_objmgr_psoc *psoc, bool *val);
  *
  * Return: QDF_STATUS_SUCCESS
  */
-QDF_STATUS ucfg_twt_cfg_get_responder(struct wlan_objmgr_psoc *psoc, bool *val);
+QDF_STATUS
+ucfg_twt_cfg_get_responder(struct wlan_objmgr_psoc *psoc, uint8_t *val);
 
 /**
  * ucfg_twt_cfg_get_congestion_timeout() - Get TWT congestion timeout
@@ -87,6 +89,26 @@ QDF_STATUS
 ucfg_twt_cfg_get_bcast_requestor(struct wlan_objmgr_psoc *psoc, bool *val);
 
 /**
+ * ucfg_twt_cfg_get_bcast_responder() - Get TWT broadcast requestor
+ * @psoc: Pointer to global psoc object
+ * @val: pointer to output variable
+ *
+ * Return: QDF_STATUS_SUCCESS
+ */
+QDF_STATUS
+ucfg_twt_cfg_get_bcast_responder(struct wlan_objmgr_psoc *psoc, bool *val);
+
+/**
+ * ucfg_twt_cfg_get_rtwt_requestor() - Get restricted TWT requestor
+ * @psoc: Pointer to global psoc object
+ * @val: pointer to output variable
+ *
+ * Return: QDF_STATUS_SUCCESS
+ */
+QDF_STATUS
+ucfg_twt_cfg_get_rtwt_requestor(struct wlan_objmgr_psoc *psoc, bool *val);
+
+/**
  * ucfg_twt_cfg_get_flex_sched() - Get TWT flex scheduling
  * @psoc: Pointer to global psoc object
  * @val: pointer to output variable
@@ -95,6 +117,26 @@ ucfg_twt_cfg_get_bcast_requestor(struct wlan_objmgr_psoc *psoc, bool *val);
  */
 QDF_STATUS
 ucfg_twt_cfg_get_flex_sched(struct wlan_objmgr_psoc *psoc, bool *val);
+
+/**
+ * ucfg_twt_tgt_caps_get_wake_dur_and_wake_intvl() - get min_max_wake_dur
+ * and min_max_wake_intvl supported by firmware
+ * @psoc: psoc pointer
+ * @min_wake_dur: min wake_dur supported by firmware
+ * @max_wake_dur: max wake_dur supported by firmware
+ * @min_wake_intvl: min wake_intvl supported by firmware
+ * @max_wake_intvl: max wake_intvl supported by firmware
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_tgt_caps_get_wake_dur_and_wake_intvl(
+				struct wlan_objmgr_psoc *psoc,
+				uint32_t *min_wake_dur,
+				uint32_t *max_wake_dur,
+				uint32_t *min_wake_intvl,
+				uint32_t *max_wake_intvl);
+
 #else
 static inline
 QDF_STATUS ucfg_twt_cfg_get_requestor(struct wlan_objmgr_psoc *psoc, bool *val)
@@ -140,10 +182,41 @@ ucfg_twt_cfg_get_bcast_requestor(struct wlan_objmgr_psoc *psoc, bool *val)
 }
 
 static inline QDF_STATUS
+ucfg_twt_cfg_get_bcast_responder(struct wlan_objmgr_psoc *psoc, bool *val)
+{
+	*val = false;
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+ucfg_twt_cfg_get_rtwt_requestor(struct wlan_objmgr_psoc *psoc, bool *val)
+{
+	*val = false;
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
 ucfg_twt_cfg_get_flex_sched(struct wlan_objmgr_psoc *psoc, bool *val)
 {
 	*val = false;
 	return QDF_STATUS_SUCCESS;
 }
 
+static inline QDF_STATUS
+ucfg_twt_tgt_caps_get_wake_dur_and_wake_intvl(
+				struct wlan_objmgr_psoc *psoc,
+				uint32_t *min_wake_dur,
+				uint32_t *max_wake_dur,
+				uint32_t *min_wake_intvl,
+				uint32_t *max_wake_intvl)
+{
+	*min_wake_dur = 0;
+	*max_wake_dur = 0;
+	*min_wake_intvl = 0;
+	*max_wake_intvl = 0;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#endif /* WLAN_TWT_CONV_SUPPORTED */
 #endif /* _WLAN_TWT_UCFG_EXT_CFG_H_ */

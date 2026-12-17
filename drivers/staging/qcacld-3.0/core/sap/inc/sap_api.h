@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,7 +20,7 @@
 #ifndef WLAN_QCT_WLANSAP_H
 #define WLAN_QCT_WLANSAP_H
 
-/**
+/*
  * W L A N   S O F T A P  P A L   L A Y E R
  * E X T E R N A L  A P I
  *
@@ -59,10 +59,20 @@ extern "C" {
 #define       SAP_WPS_ENABLED_CONFIGURED   2
 
 #define       MAX_CHANNEL_LIST_LEN         256
+#ifndef QDF_MAX_NO_OF_SAP_MODE
 #define       QDF_MAX_NO_OF_SAP_MODE       2    /* max # of SAP */
-#define       SAP_MAX_NUM_SESSION          5
+#endif
+#define       SAP_MAX_NUM_SESSION          WLAN_MAX_VDEVS
 #define       SAP_MAX_OBSS_STA_CNT         1    /* max # of OBSS STA */
 #define       SAP_ACS_WEIGHT_MAX           (26664)
+/* ACS will mark non ACS channels(filtered by PCL) or channels not in
+ * ACS scan list to SAP_ACS_WEIGHT_MAX.
+ * But the filtered channel still need a reasonable weight to
+ * calculate the combined weight for ACS bw 40/80/160/320.
+ * Assign SAP_ACS_WEIGHT_ADJUSTABLE to such channels and update it
+ * with reasonable weight after all channels weight are computed.
+ */
+#define       SAP_ACS_WEIGHT_ADJUSTABLE    (SAP_ACS_WEIGHT_MAX - 1)
 
 #define SAP_DEFAULT_24GHZ_CHANNEL     (6)
 #define SAP_DEFAULT_5GHZ_CHANNEL      (40)
@@ -112,13 +122,17 @@ typedef enum {
 } eSapMacAddrACL;
 
 typedef enum {
-	eSAP_BLACK_LIST = 0,   /* List of mac addresses NOT allowed to assoc */
-	eSAP_WHITE_LIST = 1,   /* List of mac addresses allowed to assoc */
+	SAP_DENY_LIST = 0,   /* List of mac addresses NOT allowed to assoc */
+	SAP_ALLOW_LIST = 1,   /* List of mac addresses allowed to assoc */
 } eSapACLType;
 
 typedef enum {
 	ADD_STA_TO_ACL = 0,       /* cmd to add STA to access control list */
 	DELETE_STA_FROM_ACL = 1,  /* cmd to del STA from access control list */
+	/* only add STA to ACL, do not trigger deauth */
+	ADD_STA_TO_ACL_NO_DEAUTH = 2,
+	/* only delete STA from ACL, do not trigger deauth */
+	DELETE_STA_FROM_ACL_NO_DEAUTH = 3,
 } eSapACLCmdType;
 
 typedef enum {
@@ -127,12 +141,12 @@ typedef enum {
 	eSAP_STA_ASSOC_IND,           /* Indicate assoc req to upper layers */
 	/*
 	 * Event sent when we have successfully associated a station and
-	 * upper layer neeeds to allocate a context
+	 * upper layer needs to allocate a context
 	 */
 	eSAP_STA_ASSOC_EVENT,
 	/*
 	 * Event sent when we have successfully reassociated a station and
-	 * upper layer neeeds to allocate a context
+	 * upper layer needs to allocate a context
 	 */
 	eSAP_STA_REASSOC_EVENT,
 	/*
@@ -149,7 +163,7 @@ typedef enum {
 	eSAP_DISCONNECT_ALL_P2P_CLIENT,
 	eSAP_MAC_TRIG_STOP_BSS_EVENT,
 	/*
-	 * Event send when a STA in neither white list or black list tries to
+	 * Event send when a STA in neither allow list or deny list tries to
 	 * associate in softap mode
 	 */
 	eSAP_UNKNOWN_STA_JOIN,
@@ -161,9 +175,7 @@ typedef enum {
 	eSAP_DFS_CAC_START,
 	eSAP_DFS_CAC_INTERRUPTED,
 	eSAP_DFS_CAC_END,
-	eSAP_DFS_PRE_CAC_END,
 	eSAP_DFS_RADAR_DETECT,
-	eSAP_DFS_RADAR_DETECT_DURING_PRE_CAC,
 	/* No ch available after DFS RADAR detect */
 	eSAP_DFS_NO_AVAILABLE_CHANNEL,
 	eSAP_STOP_BSS_DUE_TO_NO_CHNL,
@@ -173,6 +185,8 @@ typedef enum {
 	eSAP_DFS_NEXT_CHANNEL_REQ,
 	/* Event sent channel switch status to upper layer */
 	eSAP_CHANNEL_CHANGE_RESP,
+	/* Notify channel switch started to upper layer */
+	eSAP_CHANNEL_SWITCH_STARTED_NOTIFY,
 } eSapHddEvent;
 
 typedef enum {
@@ -182,10 +196,10 @@ typedef enum {
 } eSapAuthType;
 
 typedef enum {
-	/* Disassociation was internally initated from CORE stack */
+	/* Disassociation was internally initiated from CORE stack */
 	eSAP_MAC_INITATED_DISASSOC = 0x10000,
 	/*
-	 * Disassociation was internally initated from host by
+	 * Disassociation was internally initiated from host by
 	 * invoking wlansap_disassoc_sta call
 	 */
 	eSAP_USR_INITATED_DISASSOC
@@ -275,14 +289,21 @@ typedef struct sap_StationAssocReassocCompleteEvent_s {
 	uint8_t max_supp_idx;
 	uint8_t max_ext_idx;
 	uint8_t max_mcs_idx;
+	uint8_t max_real_mcs_idx;
 	uint8_t rx_mcs_map;
 	uint8_t tx_mcs_map;
 	uint8_t ecsa_capable;
+	uint32_t ext_cap;
+	uint8_t supported_band;
 	tDot11fIEHTCaps ht_caps;
 	tDot11fIEVHTCaps vht_caps;
+	bool eht_caps_present;
 	tSirMacCapabilityInfo capability_info;
 	bool he_caps_present;
 	struct qdf_mac_addr sta_mld;
+	bool is_fils_connection;
+	uint8_t vht_mcs_10_11_supp;
+	uint16_t he_mcs_12_13_map;
 } tSap_StationAssocReassocCompleteEvent;
 
 typedef struct sap_StationDisassocCompleteEvent_s {
@@ -336,11 +357,11 @@ typedef struct sap_MaxAssocExceededEvent_s {
 } tSap_MaxAssocExceededEvent;
 
 /**
- * sap_acs_ch_selected_s - the structure to hold the selected channels
- * @pri_chan_freq: Holds the ACS selected primary channel frequency
+ * struct sap_ch_selected_s - structure to hold the selected channels
+ * @pri_ch_freq: Holds the ACS selected primary channel frequency
  * @ht_sec_ch_freq: Holds the ACS selected secondary ht channel frequency
- * @vht_seg0_center_ch: Holds the ACS selected center channel of vht seg0
- * @vht_seg1_center_ch: Holds the ACS selected center channel of vht seg1
+ * @vht_seg0_center_ch_freq: Holds the ACS selected center channel of vht seg0
+ * @vht_seg1_center_ch_freq: Holds the ACS selected center channel of vht seg1
  * @ch_width: Holds the ACS selected channel bandwidth
  *
  * Holds the primary and secondary channel selected by ACS and is
@@ -372,6 +393,28 @@ struct sap_acs_scan_complete_event {
  */
 struct sap_ch_change_ind {
 	uint32_t new_chan_freq;
+};
+
+/**
+ * struct sap_ch_change_rsp - channel change response
+ * @sap_ch_selected: channel parameters of new channel
+ * @ch_change_rsp_status: channel change response status
+ */
+struct sap_ch_change_rsp {
+	struct sap_ch_selected_s sap_ch_selected;
+	eSapStatus ch_change_rsp_status;
+};
+
+/**
+ * struct ch_switch_started_notify - channel switch started notify
+ * @vdev_id: vdev_id
+ * @freq: Frequency
+ * @ch_params: ch_params
+ *
+ */
+struct ch_switch_started_notify {
+	qdf_freq_t freq;
+	struct ch_params ch_params;
 };
 
 /*
@@ -408,8 +451,9 @@ struct sap_event {
 		tSap_MaxAssocExceededEvent sapMaxAssocExceeded;
 		struct sap_ch_selected_s sap_ch_selected;
 		struct sap_ch_change_ind sap_chan_cng_ind;
+		struct sap_ch_change_rsp sap_chan_cng_rsp;
 		struct sap_acs_scan_complete_event sap_acs_scan_comp;
-		QDF_STATUS ch_change_rsp_status;
+		struct ch_switch_started_notify ch_sw_started_notify;
 	} sapevt;
 };
 
@@ -424,16 +468,35 @@ typedef struct sap_SSIDInfo {
 	uint8_t ssidHidden;
 } qdf_packed tSap_SSIDInfo_t;
 
+/**
+ * struct master_acs - acs attributes received from userspace
+ * @hw_mode: hw mode
+ * @ht: ht flag
+ * @ht40: ht40 flag
+ * @vht: vht flag
+ * @eht: eht flag
+ * @ch_width: channel bandwidth
+ */
+struct master_acs {
+	uint8_t    hw_mode;
+	uint8_t    ht;
+	uint8_t    ht40;
+	uint8_t    vht;
+	uint8_t    eht;
+	uint16_t   ch_width;
+};
+
 struct sap_acs_cfg {
 	/* ACS Algo Input */
 	uint8_t    acs_mode;
 	eCsrPhyMode hw_mode;
-	uint32_t    start_ch_freq;
-	uint32_t    end_ch_freq;
-	uint32_t   *freq_list;
+	qdf_freq_t    start_ch_freq;
+	qdf_freq_t    end_ch_freq;
+	qdf_freq_t   *freq_list;
 	uint8_t    ch_list_count;
-	uint32_t   *master_freq_list;
+	qdf_freq_t   *master_freq_list;
 	uint8_t    master_ch_list_count;
+	bool master_ch_list_updated;
 #ifdef FEATURE_WLAN_AP_AP_ACS_OPTIMIZE
 	uint8_t    skip_scan_status;
 	uint32_t    skip_scan_range1_stch;
@@ -458,6 +521,15 @@ struct sap_acs_cfg {
 	bool       is_eht_enabled;
 	uint16_t   acs_puncture_bitmap;
 #endif
+	bool       skip_acs_scan;
+	uint32_t   last_scan_ageout_time;
+	struct master_acs master_acs_cfg;
+	bool	   is_linear_bss_count;
+	bool	   is_linear_rssi;
+	int16_t	   linear_rssi_threshold;
+	bool	   is_same_weight_rand_enabled;
+	bool	   is_wifi_non_wifi_load_score_enabled;
+	bool	   is_early_terminate_enabled;
 };
 
 /*
@@ -485,7 +557,7 @@ struct sap_config {
 	uint32_t chan_freq;          /* Operation channel frequency */
 	uint32_t sec_ch_freq;
 	struct ch_params ch_params;
-	uint32_t ch_width_orig;
+	enum phy_ch_width ch_width_orig;
 	uint8_t dtim_period;      /* dtim interval */
 	uint16_t num_accept_mac;
 	uint16_t num_deny_mac;
@@ -494,7 +566,6 @@ struct sap_config {
 	eSapAuthType authType;
 	tCsrAuthList akm_list;
 	bool privacy;
-	bool fwdWPSPBCProbeReq;
 	/* 0 - disabled, 1 - not configured , 2 - configured */
 	uint8_t wps_state;
 	uint16_t RSNWPAReqIELength;     /* The byte count in the pWPAReqIE */
@@ -522,12 +593,22 @@ struct sap_config {
 	enum sap_acs_dfs_mode acs_dfs_mode;
 	struct hdd_channel_info *channel_info;
 	uint32_t channel_info_count;
-	bool dfs_cac_offload;
+#ifdef WLAN_SUPPORT_TWT
+	bool cfg80211_twt_responder;
+#endif
 #ifdef WLAN_FEATURE_11BE_MLO
 	bool mlo_sap;
 	uint8_t link_id;
 	uint8_t num_link;
+	uint8_t rnrie[WLAN_MAX_IE_LEN + MIN_IE_LEN];
+	/* The byte count in the RNRIE */
+	uint16_t rnrielen;
 #endif
+	qdf_freq_t last_acs_freq;
+	qdf_time_t last_acs_complete_time;
+	/* RSNO MAX *2 + 2(EID size + LEN size) */
+	uint8_t mrsno_ie[(WLAN_MAX_IE_LEN * 2) + 4];
+	uint16_t mrsno_ie_len;
 };
 
 #ifdef FEATURE_WLAN_AP_AP_ACS_OPTIMIZE
@@ -557,29 +638,9 @@ typedef struct sSapDfsNolInfo {
 
 typedef struct sSapDfsInfo {
 	qdf_mc_timer_t sap_dfs_cac_timer;
-	/*
-	 * New channel frequency to move to when a  Radar is
-	 * detected on current Channel
-	 */
-	uint32_t target_chan_freq;
 	uint8_t ignore_cac;
-	eSapDfsCACState_t cac_state;
-	uint32_t user_provided_target_chan_freq;
 
-	/*
-	 * Requests for Channel Switch Announcement IE
-	 * generation and transmission
-	 */
-	uint8_t csaIERequired;
 	uint8_t is_dfs_cac_timer_running;
-	/*
-	 * New channel width and new channel bonding mode
-	 * will only be updated via channel fallback mechanism
-	 */
-	enum phy_ch_width orig_chanWidth;
-	enum phy_ch_width new_chanWidth;
-	struct ch_params new_ch_params;
-
 	/*
 	 * sap_operating_channel_location holds SAP indoor,
 	 * outdoor location information. Currently, if this
@@ -601,17 +662,11 @@ typedef struct sSapDfsInfo {
 	 * operating DFS channel.
 	 */
 	uint8_t sap_operating_chan_preferred_location;
-
 	/*
 	 * Flag to indicate if DFS test mode is enabled and
 	 * channel switch is disabled.
 	 */
 	uint8_t disable_dfs_ch_switch;
-	uint16_t tx_leakage_threshold;
-	/* beacon count before channel switch */
-	uint8_t sap_ch_switch_beacon_cnt;
-	uint8_t sap_ch_switch_mode;
-	uint16_t reduced_beacon_interval;
 } tSapDfsInfo;
 
 /* MAX number of CAC channels to be recorded */
@@ -643,6 +698,22 @@ struct dfs_radar_history {
 	uint16_t ch_freq;
 };
 
+/**
+ * struct wlan_son_sap_cac_status - record a DFS channel CAC status
+ * @cac_start_time_us: CAC start time in microsecond
+ * @cac_complete_time_us: CAC complete time in microsecond
+ * @nol_start_time_us: NOL start time in microsecond
+ * @status: channel DFS status
+ * @nol_timeout_ms: NOL timeout value in millisecond
+ */
+struct wlan_son_sap_cac_status {
+	uint64_t cac_start_time_us;
+	uint64_t cac_complete_time_us;
+	uint64_t nol_start_time_us;
+	enum channel_dfs_state status;
+	uint32_t nol_timeout_ms;
+};
+
 #ifdef DCS_INTERFERENCE_DETECTION
 /**
  * struct sap_dcs_info - record sap dcs information.
@@ -670,12 +741,13 @@ typedef struct tagSapStruct {
 #endif /* FEATURE_AP_MCC_CH_AVOIDANCE */
 	bool acs_with_more_param;
 	bool enable_dfs_phy_error_logs;
+	uint8_t one_time_csa_count;
 #ifdef DCS_INTERFERENCE_DETECTION
 	struct sap_dcs_info dcs_info;
 #endif
 } tSapStruct, *tpSapStruct;
 
-/**
+/*
  * struct sap_context - per-BSS Context for SAP
  *
  * struct sap_context is used to share per-BSS context between SAP and
@@ -691,7 +763,6 @@ struct sap_context;
  * wlansap_roam_callback() - API to get the events for SAP persona
  * @ctx: callback context registered with SME (sap context is registered)
  * @csr_roam_info: pointer to SME CSR roam info structure
- * @roam_id: roam id being used
  * @roam_status: status of the event reported by SME to SAP
  * @roam_result: result of the event reported by SME to SAP
  *
@@ -703,12 +774,12 @@ struct sap_context;
  */
 QDF_STATUS wlansap_roam_callback(void *ctx,
 				 struct csr_roam_info *csr_roam_info,
-				 uint32_t roam_id,
 				 eRoamCmdStatus roam_status,
 				 eCsrRoamResult roam_result);
 
 /**
  * sap_create_ctx() - API to create the sap context
+ * @link_info: pointer of hdd link info
  *
  * This API assigns the sap context from global sap context pool
  * stored in gp_sap_ctx[i] array.
@@ -716,7 +787,7 @@ QDF_STATUS wlansap_roam_callback(void *ctx,
  * Return: Pointer to the SAP context, or NULL if a context could not
  * be allocated
  */
-struct sap_context *sap_create_ctx(void);
+struct sap_context *sap_create_ctx(void *link_info);
 
 /**
  * sap_destroy_ctx - API to destroy the sap context
@@ -738,6 +809,7 @@ QDF_STATUS sap_destroy_ctx(struct sap_context *sap_ctx);
  * @mode: Device mode
  * @addr: MAC address of the SAP
  * @session_id: Pointer to the session id
+ * @cac_offload: if CAC is offloaded
  * @reinit: if called as part of reinit
  *
  * sap_create_ctx() allocates the sap context which is uninitialized.
@@ -749,8 +821,9 @@ QDF_STATUS sap_destroy_ctx(struct sap_context *sap_ctx);
  *         QDF_STATUS_SUCCESS: Success
  */
 QDF_STATUS sap_init_ctx(struct sap_context *sap_ctx,
-			 enum QDF_OPMODE mode,
-			 uint8_t *addr, uint32_t session_id, bool reinit);
+			enum QDF_OPMODE mode,
+			uint8_t *addr, uint32_t session_id,
+			bool cac_offload, bool reinit);
 
 /**
  * sap_deinit_ctx() - De-initialize the sap context
@@ -758,7 +831,7 @@ QDF_STATUS sap_init_ctx(struct sap_context *sap_ctx,
  *
  * When SAP session is about to close, this API needs to be called
  * to de-initialize all the members of sap context structure, so that
- * nobody can accidently start using the sap context.
+ * nobody can accidentally start using the sap context.
  *
  * Return: The result code associated with performing the operation
  *         QDF_STATUS_E_FAULT: BSS could not be stopped
@@ -776,8 +849,8 @@ bool sap_is_auto_channel_select(struct sap_context *sapcontext);
 
 QDF_STATUS wlansap_global_init(void);
 QDF_STATUS wlansap_global_deinit(void);
-typedef QDF_STATUS (*sap_event_cb)(struct sap_event *sap_event,
-				   void *user_context);
+typedef QDF_STATUS (*sap_event_cb)(struct sap_context *sap_ctx,
+				struct sap_event *sap_event);
 
 /**
  * wlansap_is_channel_in_nol_list() - This API checks if channel is
@@ -812,8 +885,6 @@ bool wlansap_is_channel_leaking_in_nol(struct sap_context *sap_ctx,
  *                        about SAP results
  * @config: Pointer to configuration structure passed down from
  *                    HDD(HostApd for Android)
- * @user_context: Parameter that will be passed back in all the SAP callback
- *               events.
  *
  * This api function provides SAP FSM event eWLAN_SAP_PHYSICAL_LINK_CREATE for
  * starting AP BSS
@@ -825,7 +896,7 @@ bool wlansap_is_channel_leaking_in_nol(struct sap_context *sap_ctx,
  */
 QDF_STATUS wlansap_start_bss(struct sap_context *sap_ctx,
 			     sap_event_cb sap_event_cb,
-			     struct sap_config *config, void *user_context);
+			     struct sap_config *config);
 
 /**
  * wlansap_stop_bss() - stop BSS.
@@ -854,68 +925,6 @@ QDF_STATUS wlan_sap_update_next_channel(struct sap_context *sap_ctx,
 					uint8_t channel,
 					enum phy_ch_width chan_bw);
 
-#ifdef FEATURE_SAP_COND_CHAN_SWITCH
-/**
- * wlan_sap_set_pre_cac_status() - Set the pre cac status
- * @sap_ctx: SAP context
- * @status: Status of pre cac
- *
- * Updates the state of pre cac in the SAP context
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS wlan_sap_set_pre_cac_status(struct sap_context *sap_ctx,
-				       bool status);
-
-/**
- * wlan_sap_set_chan_freq_before_pre_cac() - Save the channel before pre cac
- * @sap_ctx: SAP context
- * @freq_before_pre_cac: Channel frequency before pre cac
- *
- * Saves the channel frequency that was in use before pre cac operation
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS
-wlan_sap_set_chan_freq_before_pre_cac(struct sap_context *sap_ctx,
-				      qdf_freq_t freq_before_pre_cac);
-#else
-static inline QDF_STATUS
-wlan_sap_set_pre_cac_status(struct sap_context *sap_ctx, bool status)
-{
-	return QDF_STATUS_SUCCESS;
-}
-
-static inline QDF_STATUS
-wlan_sap_set_chan_freq_before_pre_cac(struct sap_context *sap_ctx,
-				      qdf_freq_t freq_before_pre_cac)
-{
-	return QDF_STATUS_SUCCESS;
-}
-#endif
-
-/**
- * wlan_sap_set_pre_cac_complete_status() - Sets pre cac complete status
- * @sap_ctx: SAP context
- * @status: Status of pre cac complete
- *
- * Sets the status of pre cac i.e., whether pre cac is complete or not
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS wlan_sap_set_pre_cac_complete_status(struct sap_context *sap_ctx,
-						bool status);
-
-/**
- * wlan_sap_is_pre_cac_context() - checks if @context is for a pre-cac adapter
- * @context: the SAP context to check
- *
- * Return: true if @context is for a pre-cac adapter
- */
-bool wlan_sap_is_pre_cac_context(struct sap_context *context);
-
-bool wlan_sap_is_pre_cac_active(mac_handle_t handle);
-QDF_STATUS wlan_sap_get_pre_cac_vdev_id(mac_handle_t handle, uint8_t *vdev_id);
 #ifdef FEATURE_WLAN_MCC_TO_SCC_SWITCH
 /**
  * wlansap_check_cc_intf() - Get interfering concurrent channel
@@ -973,7 +982,7 @@ QDF_STATUS wlansap_deauth_sta(struct sap_context *sap_ctx,
 /**
  * wlansap_set_channel_change_with_csa() - Set channel change with CSA
  * @sap_ctx: Pointer to SAP context
- * @target_chan_freq: Target channel frequncy
+ * @target_chan_freq: Target channel frequency
  * @target_bw: Target bandwidth
  * @strict: if true switch to the requested channel always, fail
  *        otherwise
@@ -985,10 +994,27 @@ QDF_STATUS wlansap_deauth_sta(struct sap_context *sap_ctx,
  */
 QDF_STATUS wlansap_set_channel_change_with_csa(struct sap_context *sap_ctx,
 					       uint32_t target_chan_freq,
+					       uint32_t ccfs1,
 					       enum phy_ch_width target_bw,
+					       uint32_t punct_bitmap,
 					       bool strict);
 
 
+#ifdef WLAN_FEATURE_DNW
+QDF_STATUS
+/**
+ * sap_dnw_downgrade_channel_width() - Downgrade channel width for DFS No Wait
+ * @sap_ctx: Pointer to SAP context
+ * @target_bw: Target bandwidth
+ *
+ * This api function downgrade channel width to the target specified.
+ * CSA IE is included in the beacons before doing a channel width change.
+ *
+ * Return: QDF_STATUS
+ */
+sap_dnw_downgrade_channel_width(struct sap_context *sap_ctx,
+				enum phy_ch_width target_bw);
+#endif
 /**
  * wlan_sap_getstation_ie_information() - RSNIE Population
  * @sap_ctx: Pointer to the SAP context
@@ -1076,11 +1102,11 @@ QDF_STATUS wlansap_get_acl_mode(struct sap_context *sap_ctx,
  * wlansap_modify_acl() - Update ACL entries
  * @sap_ctx: Pointer to the SAP context
  * @peer_sta_mac: peer sta mac to be updated.
- * @list_type: white/Black list type.
+ * @list_type: allow/Deny list type.
  * @cmd: command to be executed on ACL.
  *
  * This function is called when a peer needs to be added or deleted from the
- * white/black ACL
+ * allow/deny ACL
  *
  * Return: Status
  */
@@ -1091,7 +1117,7 @@ QDF_STATUS wlansap_modify_acl(struct sap_context *sap_ctx,
 /**
  * wlansap_channel_change_request() - Send channel change request
  * @sap_ctx: Pointer to the SAP context
- * @target_channel: Target channel
+ * @target_chan_freq: Target channel
  *
  * This API is used to send an Indication to SME/PE to change the
  * current operating channel to a different target channel.
@@ -1180,14 +1206,16 @@ QDF_STATUS wlansap_set_dfs_ignore_cac(mac_handle_t mac_handle,
 /**
  * wlansap_get_dfs_cac_state() - Get cac_state value
  * @mac_handle: Opaque handle to the global MAC context
+ * @sap_context: sap adapter context
  * @cac_state: Location to store cac_state value
  *
- * This API is used to Get the value of ignore_cac value
+ * This API is used to Get the value of current cac state
  *
  * Return: The QDF_STATUS code associated with performing the operation
  */
 QDF_STATUS wlansap_get_dfs_cac_state(mac_handle_t mac_handle,
-				     eSapDfsCACState_t *cac_state);
+				     struct sap_context *sap_context,
+				     bool *cac_state);
 
 /**
  * wlansap_get_csa_chanwidth_from_phymode() - function to populate
@@ -1202,6 +1230,22 @@ enum phy_ch_width
 wlansap_get_csa_chanwidth_from_phymode(struct sap_context *sap_context,
 				       uint32_t chan_freq,
 				       struct ch_params *tgt_ch_params);
+
+/**
+ * wlan_sap_check_n_update_ccfs2_for_320() - check for any concurrent
+ * interface with 320 and update ccfs2
+ * @psoc: psoc
+ * @sap_vdev_id: sap vdev id
+ * @sap_pri_freq: sap primary frequency (MHz)
+ * @ccfs2: center frequency for segment 2
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_sap_check_n_update_ccfs2_for_320(struct wlan_objmgr_psoc *psoc,
+				      uint8_t sap_vdev_id,
+				      qdf_freq_t sap_pri_freq,
+				      qdf_freq_t *ccfs2);
 
 #ifdef FEATURE_AP_MCC_CH_AVOIDANCE
 QDF_STATUS
@@ -1248,7 +1292,8 @@ QDF_STATUS wlansap_set_dfs_preferred_channel_location(mac_handle_t mac_handle);
  * Return: The QDF_STATUS code associated with performing the operation
  */
 QDF_STATUS wlansap_set_dfs_target_chnl(mac_handle_t mac_handle,
-				       uint32_t target_chan_freq);
+				       uint32_t target_chan_freq,
+				       uint8_t vdev_id);
 
 /**
  * wlan_sap_get_phymode() - Returns sap phymode.
@@ -1331,6 +1376,36 @@ void wlansap_extend_to_acs_range(mac_handle_t mac_handle,
 				 uint32_t *bandStartChannel,
 				 uint32_t *bandEndChannel);
 
+#ifdef WLAN_FEATURE_SON
+/**
+ * wlansap_son_update_sap_config_phymode() - update sap config according to
+ *                                           phy_mode. This API is for son,
+ *                                           There is no band switching when
+ *                                           son phy mode is changed.
+ * @vdev:  Pointer to vdev object
+ * @config:  Pointer to sap config
+ * @phy_mode: pointer to phy mode
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlansap_son_update_sap_config_phymode(struct wlan_objmgr_vdev *vdev,
+				      struct sap_config *config,
+				      enum qca_wlan_vendor_phy_mode phy_mode);
+
+/**
+ * wlansap_get_nol_cac_status_for_freq() - API to get a DFS channel CAC/NOL
+ * status for son
+ * @freq: DFS channel frequency requested
+ * @cac_status: retrieve DFS channel CAC/NOL information
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlansap_get_nol_cac_status_for_freq(qdf_freq_t freq,
+				    struct wlan_son_sap_cac_status *cac_status);
+#endif
+
 /**
  * wlansap_set_dfs_nol() - Set dfs nol
  * @sap_ctx: SAP context
@@ -1396,8 +1471,6 @@ void wlansap_populate_del_sta_params(const uint8_t *mac,
  *                             to inform hdd about channel selection result
  * @config:                   Pointer to configuration structure
  *                             passed down from hdd
- * @pusr_context:              Parameter that will be passed back in all
- *                             the sap callback events.
  *
  * This function serves as an api for hdd to initiate acs scan pre
  * start bss.
@@ -1406,12 +1479,12 @@ void wlansap_populate_del_sta_params(const uint8_t *mac,
  */
 QDF_STATUS wlansap_acs_chselect(struct sap_context *sap_context,
 				sap_event_cb acs_event_callback,
-				struct sap_config *config,
-				void *pusr_context);
+				struct sap_config *config);
 
 /**
  * sap_undo_acs() - Undo acs i.e free the allocated ch lists
- * @sap_ctx: pointer to the SAP context
+ * @sap_context: pointer to the SAP context
+ * @sap_cfg: pointer to the SAP confid structure
  *
  * This function will free the memory allocated to the sap ctx channel list, acs
  * cfg ch list and master ch list.
@@ -1459,9 +1532,20 @@ QDF_STATUS wlansap_set_invalid_session(struct sap_context *sap_ctx);
  */
 QDF_STATUS wlansap_release_vdev_ref(struct sap_context *sap_ctx);
 
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+/*
+ * is_sap_cac_required_for_chan() - Check whether need do cac for specific sap
+ * @sap_ctx: pointer to the SAP context
+ *
+ * Return: true if need cac otherwise false.
+ */
+bool
+is_sap_cac_required_for_chan(struct sap_context *sap_ctx);
+#endif
+
 /**
  * sap_get_cac_dur_dfs_region() - get cac duration and dfs region.
- * @sap_ctxt: sap context
+ * @sap_ctx: sap context
  * @cac_duration_ms: pointer to cac duration
  * @dfs_region: pointer to dfs region
  * @chan_freq: channel frequency
@@ -1526,6 +1610,20 @@ QDF_STATUS wlansap_update_owe_info(struct sap_context *sap_ctx,
 				   uint32_t ie_len, uint16_t owe_status);
 
 /**
+ * wlansap_update_ft_info() - Update FT info
+ * @sap_ctx: sap context
+ * @peer: peer mac
+ * @ie: IE from hostapd
+ * @ie_len: IE length
+ * @ft_status: wlan status codes
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlansap_update_ft_info(struct sap_context *sap_ctx,
+				  uint8_t *peer, const uint8_t *ie,
+				  uint32_t ie_len, uint16_t ft_status);
+
+/**
  * wlansap_filter_ch_based_acs() -filter out channel based on acs
  * @sap_ctx: sap context
  * @ch_freq_list: pointer to channel frequency list
@@ -1550,6 +1648,7 @@ bool wlansap_is_6ghz_included_in_acs_range(struct sap_context *sap_ctx);
  * wlansap_get_safe_channel_from_pcl_and_acs_range() - Get safe channel for SAP
  * restart
  * @sap_ctx: sap context
+ * @ch_width: selected channel bandwdith
  *
  * Get a safe channel to restart SAP. PCL already takes into account the
  * unsafe channels. So, the PCL is validated with the ACS range to provide
@@ -1559,7 +1658,21 @@ bool wlansap_is_6ghz_included_in_acs_range(struct sap_context *sap_ctx);
  * failure, the channel number returned is zero.
  */
 uint32_t
-wlansap_get_safe_channel_from_pcl_and_acs_range(struct sap_context *sap_ctx);
+wlansap_get_safe_channel_from_pcl_and_acs_range(struct sap_context *sap_ctx,
+						enum phy_ch_width *ch_width);
+
+/**
+ * wlansap_get_2g_first_safe_chan_freq() - Get safe and active 2 GHz channel
+ * for SAP restart
+ * @sap_ctx: sap context
+ *
+ * Get a safe and active 2 GHz channel to restart SAP. PCL already takes into
+ * account the unsafe channels.
+ *
+ * Return: Chan freq num to restart SAP in case of success. In case of any
+ * failure, the channel number returned is zero.
+ */
+uint32_t wlansap_get_2g_first_safe_chan_freq(struct sap_context *sap_ctx);
 
 /**
  * wlansap_get_safe_channel_from_pcl_for_sap() - Get safe and active channel
@@ -1578,6 +1691,7 @@ uint32_t wlansap_get_safe_channel_from_pcl_for_sap(struct sap_context *sap_ctx);
  * wlansap_get_chan_band_restrict() -  get new chan for band change
  * @sap_ctx: sap context pointer
  * @csa_reason: channel switch reason to update
+ * @ch_width: new bandwidth to restart
  *
  * Sap/p2p go channel switch from 5G to 2G by CSA when 5G band disabled to
  * avoid conflict with modem N79.
@@ -1588,7 +1702,48 @@ uint32_t wlansap_get_safe_channel_from_pcl_for_sap(struct sap_context *sap_ctx);
  * Return - restart channel in MHZ
  */
 qdf_freq_t wlansap_get_chan_band_restrict(struct sap_context *sap_ctx,
-					  enum sap_csa_reason_code *csa_reason);
+					  enum sap_csa_reason_code *csa_reason,
+					  enum phy_ch_width *ch_width);
+
+/**
+ * wlansap_override_csa_strict_for_sap() - check user CSA strict or not
+ * @mac_handle: Opaque handle to the global MAC context
+ * @sap_ctx: sap context
+ * @target_chan_freq: target channel frequency in MHz
+ * @strict: CSA strict flag
+ *
+ * If force SCC enabled, user trigger SAP CSA and target channel
+ * doesn't cause MCC with existing STA/CLI, then override strict flag to
+ * true, so that driver can skip the overlap interference check and
+ * allow the CSA go through. This is to allow SAP/GO force SCC in
+ * same band.
+ *
+ * Return: true if CSA is strict, otherwise false
+ */
+bool
+wlansap_override_csa_strict_for_sap(mac_handle_t mac_handle,
+				    struct sap_context *sap_ctx,
+				    uint32_t target_chan_freq,
+				    bool strict);
+
+/**
+ * wlansap_validate_channel_post_csa() - Check SAP channel unsafe or not
+ * after CSA
+ * @mac_handle: global MAC context
+ * @sap_ctx: SAP context
+ *
+ * Return: bool
+ */
+bool wlansap_validate_channel_post_csa(mac_handle_t mac_handle,
+				       struct sap_context *sap_ctx);
+
+/**
+ * sap_get_csa_reason_str() - Get csa reason in string
+ * @reason: sap reason enum value
+ *
+ * Return: string reason
+ */
+const char *sap_get_csa_reason_str(enum sap_csa_reason_code reason);
 
 #ifdef FEATURE_RADAR_HISTORY
 /**
@@ -1722,25 +1877,17 @@ bool wlansap_filter_vendor_unsafe_ch_freq(
 	struct sap_context *sap_context, struct sap_config *sap_config);
 
 /**
- * wlansap_dump_acs_ch_freq() - print acs channel frequency
- * @sap_ctx: sap context
- *
- * This function is used to print acs channel frequecny
- *
- * Return: None
- */
-void wlansap_dump_acs_ch_freq(struct sap_context *sap_context);
-
-/**
  * wlansap_set_acs_ch_freq() - set acs channel frequency
- * @sap_ctx: sap context
+ * @mac_ctx: mac ctx
+ * @sap_context: sap context
  * @ch_freq: ch_freq to be set
  *
  * This function is used to set acs channel frequency
  *
  * Return: None
  */
-void wlansap_set_acs_ch_freq(struct sap_context *sap_context,
+void wlansap_set_acs_ch_freq(struct mac_context *mac_ctx,
+			     struct sap_context *sap_context,
 			     qdf_freq_t ch_freq);
 
 /**
@@ -1776,6 +1923,24 @@ void sap_dump_acs_channel(struct sap_acs_cfg *acs_cfg);
  * Return: None
  */
 void sap_release_vdev_ref(struct sap_context *sap_ctx);
+
+#ifdef CONFIG_AFC_SUPPORT
+/**
+ * sap_afc_dcs_sel_chan() - API to select best SAP best channel/bandwidth with
+ *                          channel ACS weighted algorithm
+ * @sap_ctx: SAP context handle
+ * @cur_freq: SAP current home channel frequency
+ * @cur_bw: SAP current channel bandwidth
+ * @pref_bw: pointer to channel bandwidth prefer to set as input, and target
+ *           channel bandwidth can set as output
+ *
+ * Return: target home channel frequency selected
+ */
+qdf_freq_t sap_afc_dcs_sel_chan(struct sap_context *sap_ctx,
+				qdf_freq_t cur_freq,
+				enum phy_ch_width cur_bw,
+				enum phy_ch_width *pref_bw);
+#endif
 
 #ifdef WLAN_FEATURE_11BE
 /**
@@ -1821,6 +1986,137 @@ static inline void sap_acs_set_puncture_support(struct sap_context *sap_ctx,
 {
 }
 #endif /* WLAN_FEATURE_11BE */
+
+/**
+ * sap_cac_end_notify() - Notify CAC end to HDD
+ * @mac_handle: Opaque handle to the global MAC context
+ * @roamInfo: pointer to the struct csr_roam_info
+ *
+ * Function will be called to notify eSAP_DFS_CAC_END event to HDD
+ *
+ * Return: QDF_STATUS_SUCCESS if the notification was sent, otherwise
+ *         an appropriate QDF_STATUS error
+ */
+QDF_STATUS sap_cac_end_notify(mac_handle_t mac_handle,
+			      struct csr_roam_info *roamInfo);
+
+#ifdef WLAN_FEATURE_SAP_ACS_OPTIMIZE
+static inline bool sap_is_acs_scan_optimize_enable(void)
+{
+	return true;
+}
+
+void wlansap_process_chan_info_event(struct sap_context *sap_ctx,
+				     struct csr_roam_info *roam_info);
+#else
+static inline bool sap_is_acs_scan_optimize_enable(void)
+{
+	return false;
+}
+
+static inline
+void wlansap_process_chan_info_event(struct sap_context *sap_ctx,
+				     struct csr_roam_info *roam_info)
+{
+}
+#endif
+QDF_STATUS sap_get_freq_list(struct sap_context *sap_ctx,
+			     uint32_t **freq_list,
+			     uint16_t *num_ch);
+
+
+/**
+ * wlansap_update_ll_lt_sap_acs_result() - Update acs result of LL_LT_SAP
+ * @sap_ctx: sap context
+ * @last_acs_freq: last acs frequency to be set
+ *
+ * This function is used to update stored acs channel frequency
+ *
+ * Return: None
+ */
+void wlansap_update_ll_lt_sap_acs_result(struct sap_context *sap_ctx,
+					 qdf_freq_t last_acs_freq);
+
+/**
+ * wlansap_update_sap_chan_list() - set channel list of sap
+ * @sap_config: sap config
+ * @freq_list: freq list sent by userspace
+ * @count: valid freq count
+ *
+ * Return: 0 on success, else error number
+ */
+int wlansap_update_sap_chan_list(struct sap_config *sap_config,
+				 qdf_freq_t *freq_list, uint16_t count);
+
+/**
+ * wlansap_get_acs_weight_adjustable() - get channel weight
+ * @cur_bw: bandwidth
+ *
+ * Return: channel weight
+ */
+uint32_t wlansap_get_acs_weight_adjustable(enum phy_ch_width cur_bw);
+
+/**
+ * wlansap_is_ch_non_overlap() - check if channel is overlapping
+ * @vdev_id: vdev id
+ * @freq: freq
+ *
+ * Return: true if channel is non overlapping
+ */
+bool
+wlansap_is_ch_non_overlap(uint8_t vdev_id, qdf_freq_t freq);
+
+/**
+ * wlansap_sort_channel_list() - Sort channel list
+ * @vdev_id: Vdev Id
+ * @list: List of channels which needs to sort
+ * @ch_info: Fill sorted channels list in ch_info
+ * @only_2g_freq: only 2 GHz freq
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlansap_sort_channel_list(uint8_t vdev_id, qdf_list_t *list,
+				     struct sap_sel_ch_info *ch_info,
+				     bool only_2g_freq);
+
+/**
+ * wlansap_free_chan_info() - API to free allocated memory
+ * @ch_param: Pointer to sap_sel_ch_info structure
+ *
+ * Return: None
+ */
+void wlansap_free_chan_info(struct sap_sel_ch_info *ch_param);
+
+/**
+ * wlansap_get_user_config_acs_ch_list() - Get user config ACS channel list
+ * @vdev_id: Vdev Id
+ * @filter: Filter to apply to get scan result
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlansap_get_user_config_acs_ch_list(uint8_t vdev_id,
+					       struct scan_filter *filter);
+
+/**
+ * sap_get_coex_fixed_chan_cap() - Wrapper to get coex fixed channel capability
+ * MDM requires to start SAP on unsafe channel even through FW doesn't support
+ * coex fixed channel for acs disabled case, and other platforms prefer to abort
+ * the SAP. If acs disabled and allow SAP on unsafe channel, please define
+ * WLAN_SAP_UNSAFE_FIXED_CHAN_ALLOW.
+ *
+ * @psoc: pointer to psoc
+ *
+ * Return: true or false
+ */
+#ifdef WLAN_SAP_UNSAFE_FIXED_CHAN_ALLOW
+static inline bool sap_get_coex_fixed_chan_cap(struct wlan_objmgr_psoc *psoc)
+{
+	return true;
+}
+#else
+bool sap_get_coex_fixed_chan_cap(struct wlan_objmgr_psoc *psoc);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -23,38 +23,15 @@
 #include <wlan_twt_public_structs.h>
 #include <wlan_objmgr_peer_obj.h>
 #include <wlan_twt_tgt_if_tx_api.h>
-#include "wlan_twt_cfg.h"
+#include "twt/core/src/wlan_twt_cfg.h"
+#include "wlan_policy_mgr_public_struct.h"
 
-QDF_STATUS
-wlan_twt_tgt_caps_get_requestor(struct wlan_objmgr_psoc *psoc, bool *val)
-{
-	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
-							 WLAN_UMAC_COMP_TWT);
-	if (!twt_psoc) {
-		twt_err("null twt psoc priv obj");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	*val = twt_psoc->twt_caps.twt_requestor;
-	return QDF_STATUS_SUCCESS;
-}
+#define TWT_NUM_BIT 1
 
 QDF_STATUS
 wlan_twt_tgt_caps_get_responder(struct wlan_objmgr_psoc *psoc, bool *val)
 {
 	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
 
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
@@ -68,81 +45,10 @@ wlan_twt_tgt_caps_get_responder(struct wlan_objmgr_psoc *psoc, bool *val)
 }
 
 QDF_STATUS
-wlan_twt_tgt_caps_get_legacy_bcast_support(struct wlan_objmgr_psoc *psoc,
-					   bool *val)
-{
-	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
-							 WLAN_UMAC_COMP_TWT);
-	if (!twt_psoc) {
-		twt_err("null twt psoc priv obj");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	*val = twt_psoc->twt_caps.legacy_bcast_twt_support;
-	return QDF_STATUS_SUCCESS;
-}
-
-QDF_STATUS
-wlan_twt_tgt_caps_get_bcast_req_support(struct wlan_objmgr_psoc *psoc,
-					bool *val)
-{
-	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
-							 WLAN_UMAC_COMP_TWT);
-	if (!twt_psoc) {
-		twt_err("null twt psoc priv obj");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	*val = twt_psoc->twt_caps.twt_bcast_req_support;
-	return QDF_STATUS_SUCCESS;
-}
-
-QDF_STATUS
-wlan_twt_tgt_caps_get_bcast_res_support(struct wlan_objmgr_psoc *psoc,
-					bool *val)
-{
-	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
-							 WLAN_UMAC_COMP_TWT);
-	if (!twt_psoc) {
-		twt_err("null twt psoc priv obj");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	*val = twt_psoc->twt_caps.twt_bcast_res_support;
-	return QDF_STATUS_SUCCESS;
-}
-
-QDF_STATUS
 wlan_twt_tgt_caps_get_nudge_enabled(struct wlan_objmgr_psoc *psoc,
 				    bool *val)
 {
 	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
 
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
@@ -161,11 +67,6 @@ wlan_twt_tgt_caps_get_all_twt_enabled(struct wlan_objmgr_psoc *psoc,
 {
 	struct twt_psoc_priv_obj *twt_psoc;
 
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
 	if (!twt_psoc) {
@@ -182,11 +83,6 @@ wlan_twt_tgt_caps_get_stats_enabled(struct wlan_objmgr_psoc *psoc,
 					bool *val)
 {
 	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
 
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
@@ -226,12 +122,6 @@ wlan_twt_tgt_caps_get_ack_supported(struct wlan_objmgr_psoc *psoc,
 {
 	struct twt_psoc_priv_obj *twt_psoc;
 
-	if (!psoc) {
-		twt_err("null psoc");
-		*val = false;
-		return QDF_STATUS_E_FAILURE;
-	}
-
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
 	if (!twt_psoc) {
@@ -245,9 +135,8 @@ wlan_twt_tgt_caps_get_ack_supported(struct wlan_objmgr_psoc *psoc,
 }
 
 QDF_STATUS
-wlan_twt_requestor_disable(struct wlan_objmgr_psoc *psoc,
-			   struct twt_disable_param *req,
-			   void *context)
+wlan_twt_tgt_caps_get_restricted_support(struct wlan_objmgr_psoc *psoc,
+					 bool *val)
 {
 	struct twt_psoc_priv_obj *twt_psoc;
 
@@ -255,6 +144,24 @@ wlan_twt_requestor_disable(struct wlan_objmgr_psoc *psoc,
 		twt_err("null psoc");
 		return QDF_STATUS_E_FAILURE;
 	}
+
+	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
+							 WLAN_UMAC_COMP_TWT);
+	if (!twt_psoc) {
+		twt_err("null twt psoc priv obj");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*val = twt_psoc->twt_caps.restricted_twt_support;
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+wlan_twt_requestor_disable(struct wlan_objmgr_psoc *psoc,
+			   struct twt_disable_param *req,
+			   void *context)
+{
+	struct twt_psoc_priv_obj *twt_psoc;
 
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
@@ -282,11 +189,6 @@ wlan_twt_responder_disable(struct wlan_objmgr_psoc *psoc,
 {
 	struct twt_psoc_priv_obj *twt_psoc;
 
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
 	if (!twt_psoc) {
@@ -299,7 +201,7 @@ wlan_twt_responder_disable(struct wlan_objmgr_psoc *psoc,
 
 	req->twt_role = TWT_ROLE_RESPONDER;
 
-	twt_debug("TWT res disable: pdev_id:%d role:%d ext:%d reason_code:%d",
+	twt_debug("TWT res disable: mac_id:%d role:%d ext:%d reason_code:%d",
 		  req->pdev_id, req->twt_role, req->ext_conf_present,
 		  req->dis_reason_code);
 
@@ -313,11 +215,7 @@ wlan_twt_requestor_enable(struct wlan_objmgr_psoc *psoc,
 {
 	struct twt_psoc_priv_obj *twt_psoc;
 	bool requestor_en = false, twt_bcast_requestor = false;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
+	bool rtwt_requestor = false, restricted_support = false;
 
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
@@ -344,8 +242,14 @@ wlan_twt_requestor_enable(struct wlan_objmgr_psoc *psoc,
 	else
 		req->twt_oper = TWT_OPERATION_INDIVIDUAL;
 
-	twt_debug("TWT req enable: pdev_id:%d cong:%d bcast:%d",
-		  req->pdev_id, req->sta_cong_timer_ms, req->b_twt_enable);
+	wlan_twt_cfg_get_rtwt_requestor(psoc, &rtwt_requestor);
+	wlan_twt_tgt_caps_get_restricted_support(psoc, &restricted_support);
+
+	req->r_twt_enable = QDF_MIN(restricted_support, rtwt_requestor);
+
+	twt_debug("TWT req enable: pdev_id:%d cong:%d bcast:%d rtwt:%d",
+		  req->pdev_id, req->sta_cong_timer_ms, req->b_twt_enable,
+		  req->r_twt_enable);
 	twt_debug("TWT req enable: role:%d ext:%d oper:%d",
 		  req->twt_role, req->ext_conf_present, req->twt_oper);
 
@@ -358,12 +262,8 @@ wlan_twt_responder_enable(struct wlan_objmgr_psoc *psoc,
 			  void *context)
 {
 	struct twt_psoc_priv_obj *twt_psoc;
-	bool responder_en = false, twt_bcast_responder = false;
-
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
+	uint8_t responder_en;
+	bool twt_bcast_responder = false;
 
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
@@ -389,7 +289,7 @@ wlan_twt_responder_enable(struct wlan_objmgr_psoc *psoc,
 	else
 		req->twt_oper = TWT_OPERATION_INDIVIDUAL;
 
-	twt_debug("TWT res enable: pdev_id:%d bcast:%d",
+	twt_debug("TWT res enable: mac_id:%d bcast:%d",
 		  req->pdev_id, req->b_twt_enable);
 	twt_debug("TWT res enable: role:%d ext:%d oper:%d",
 		  req->twt_role, req->ext_conf_present, req->twt_oper);
@@ -421,9 +321,9 @@ wlan_twt_set_peer_capabilities(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_mutex_acquire(&peer_priv->twt_peer_lock);
+	twt_lock_acquire(&peer_priv->twt_peer_lock);
 	peer_priv->peer_capability = peer_cap;
-	qdf_mutex_release(&peer_priv->twt_peer_lock);
+	twt_lock_release(&peer_priv->twt_peer_lock);
 
 	twt_debug("set peer cap: 0x%x", peer_cap);
 	wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
@@ -456,12 +356,55 @@ wlan_twt_get_peer_capabilities(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_mutex_acquire(&peer_priv->twt_peer_lock);
+	twt_lock_acquire(&peer_priv->twt_peer_lock);
 	*peer_cap = peer_priv->peer_capability;
-	qdf_mutex_release(&peer_priv->twt_peer_lock);
+	twt_lock_release(&peer_priv->twt_peer_lock);
 
 	twt_debug("get peer cap: 0x%x", *peer_cap);
 	wlan_objmgr_peer_release_ref(peer, WLAN_TWT_ID);
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+wlan_twt_cfg_get_mac_responder_flag(struct wlan_objmgr_psoc *psoc,
+				    uint8_t mac_id, bool *val)
+{
+	struct twt_psoc_priv_obj *twt_psoc_obj;
+
+	if (mac_id > MAX_MAC)
+		return QDF_STATUS_E_FAILURE;
+
+	twt_psoc_obj = wlan_objmgr_psoc_get_comp_private_obj(
+							psoc,
+							WLAN_UMAC_COMP_TWT);
+	if (!twt_psoc_obj) {
+		twt_err("twt psoc priv obj is null");
+		*val = false;
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	*val = QDF_GET_BITS(twt_psoc_obj->twt_resp_flag, mac_id, TWT_NUM_BIT);
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+wlan_twt_cfg_set_mac_responder_flag(struct wlan_objmgr_psoc *psoc,
+				    uint8_t mac_id, bool val)
+{
+	struct twt_psoc_priv_obj *twt_psoc_obj;
+
+	if (mac_id > MAX_MAC)
+		return QDF_STATUS_E_FAILURE;
+
+	twt_psoc_obj = wlan_objmgr_psoc_get_comp_private_obj(
+							psoc,
+							WLAN_UMAC_COMP_TWT);
+	if (!twt_psoc_obj) {
+		twt_err("twt psoc priv obj is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	QDF_SET_BITS(twt_psoc_obj->twt_resp_flag, mac_id, TWT_NUM_BIT, val);
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -472,11 +415,6 @@ wlan_twt_enable_event_handler(struct wlan_objmgr_psoc *psoc,
 	struct twt_psoc_priv_obj *twt_psoc;
 	struct twt_en_dis_context *twt_context;
 
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
 	if (!twt_psoc) {
@@ -486,15 +424,17 @@ wlan_twt_enable_event_handler(struct wlan_objmgr_psoc *psoc,
 
 	twt_context = &twt_psoc->enable_context;
 
-	twt_debug("pdev_id:%d status:%d twt_role:%d",
-		  event->pdev_id, event->status, twt_context->twt_role);
+	twt_debug("mac_id:%d status:%d twt_role:%d",
+		  event->mac_id, event->status, twt_context->twt_role);
 	switch (event->status) {
 	case HOST_TWT_ENABLE_STATUS_OK:
 	case HOST_TWT_ENABLE_STATUS_ALREADY_ENABLED:
 		if (twt_context->twt_role == TWT_ROLE_REQUESTOR)
 			wlan_twt_cfg_set_requestor_flag(psoc, true);
 		else if (twt_context->twt_role == TWT_ROLE_RESPONDER)
-			wlan_twt_cfg_set_responder_flag(psoc, true);
+			wlan_twt_cfg_set_mac_responder_flag(psoc,
+							    event->mac_id,
+							    true);
 		else
 			twt_err("Invalid role:%d", twt_context->twt_role);
 
@@ -516,11 +456,6 @@ wlan_twt_disable_event_handler(struct wlan_objmgr_psoc *psoc,
 	struct twt_psoc_priv_obj *twt_psoc;
 	struct twt_en_dis_context *twt_context;
 
-	if (!psoc) {
-		twt_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
 	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
 							 WLAN_UMAC_COMP_TWT);
 	if (!twt_psoc) {
@@ -530,14 +465,16 @@ wlan_twt_disable_event_handler(struct wlan_objmgr_psoc *psoc,
 
 	twt_context = &twt_psoc->disable_context;
 
-	twt_debug("pdev_id:%d status:%d twt_role:%d",
-		  event->pdev_id, event->status, twt_context->twt_role);
+	twt_debug("mac_id:%d status:%d twt_role:%d",
+		  event->mac_id, event->status, twt_context->twt_role);
 	switch (event->status) {
 	case HOST_TWT_DISABLE_STATUS_OK:
 		if (twt_context->twt_role == TWT_ROLE_REQUESTOR)
 			wlan_twt_cfg_set_requestor_flag(psoc, false);
 		else if (twt_context->twt_role == TWT_ROLE_RESPONDER)
-			wlan_twt_cfg_set_responder_flag(psoc, false);
+			wlan_twt_cfg_set_mac_responder_flag(psoc,
+							    event->mac_id,
+							    false);
 		else
 			twt_err("Invalid role:%d", twt_context->twt_role);
 
@@ -550,5 +487,51 @@ wlan_twt_disable_event_handler(struct wlan_objmgr_psoc *psoc,
 
 	return mlme_twt_osif_disable_complete_ind(psoc, event,
 						  twt_context->context);
+}
+
+QDF_STATUS
+wlan_twt_tgt_caps_get_p2p_go_concurrency_support(struct wlan_objmgr_psoc *psoc,
+						 bool *val)
+{
+	struct twt_psoc_priv_obj *twt_psoc;
+
+	if (!psoc) {
+		twt_err("psoc is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
+							 WLAN_UMAC_COMP_TWT);
+	if (!twt_psoc) {
+		twt_err("twt psoc priv obj is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*val = twt_psoc->twt_caps.p2p_go_concurrency_support;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+wlan_twt_tgt_caps_get_resp_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					    bool *val)
+{
+	struct twt_psoc_priv_obj *twt_psoc;
+
+	if (!psoc) {
+		twt_err("psoc is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
+							 WLAN_UMAC_COMP_TWT);
+	if (!twt_psoc) {
+		twt_err("twt psoc priv obj is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*val = twt_psoc->twt_caps.twt_resp_disable_per_vdev;
+
+	return QDF_STATUS_SUCCESS;
 }
 

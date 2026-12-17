@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -84,6 +84,15 @@ QDF_STATUS mlme_unregister_vdev_mgr_ops(struct vdev_mlme_obj *vdev_mlme);
 QDF_STATUS mlme_set_chan_switch_in_progress(struct wlan_objmgr_vdev *vdev,
 					       bool val);
 
+/**
+ * mlme_set_is_acs_sap() - set mlme priv is_acs_sap
+ * @vdev: vdev pointer
+ * @val: value to be set
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS mlme_set_is_acs_sap(struct wlan_objmgr_vdev *vdev, bool val);
+
 #ifdef WLAN_FEATURE_MSCS
 /**
  * mlme_set_is_mscs_req_sent() - set mscs frame req flag
@@ -122,6 +131,14 @@ bool mlme_get_is_mscs_req_sent(struct wlan_objmgr_vdev *vdev)
  * Return: value of mlme priv restart in progress
  */
 bool mlme_is_chan_switch_in_progress(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * mlme_is_acs_sap() - get mlme priv is_acs_sap
+ * @vdev: vdev pointer
+ *
+ * Return: value of mlme priv is_acs_sap
+ */
+bool mlme_is_acs_sap(struct wlan_objmgr_vdev *vdev);
 
 /**
  * ap_mlme_set_hidden_ssid_restart_in_progress() - set mlme priv hidden ssid
@@ -316,12 +333,13 @@ mlme_set_cac_required(struct wlan_objmgr_vdev *vdev, bool val);
  * mlme_set_mbssid_info() - save mbssid info
  * @vdev: vdev pointer
  * @mbssid_info: mbssid info
+ * @freq: current operating frequency
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS
 mlme_set_mbssid_info(struct wlan_objmgr_vdev *vdev,
-		     struct scan_mbssid_info *mbssid_info);
+		     struct scan_mbssid_info *mbssid_info, qdf_freq_t freq);
 
 /**
  * mlme_set_tx_power() - set tx power
@@ -336,9 +354,8 @@ QDF_STATUS mlme_set_tx_power(struct wlan_objmgr_vdev *vdev,
 /**
  * mlme_get_tx_power() - get tx power
  * @vdev: vdev pointer
- * @tx_power: tx power info
  *
- * Return: None
+ * Return: current tx power
  */
 int8_t mlme_get_tx_power(struct wlan_objmgr_vdev *vdev);
 
@@ -353,7 +370,7 @@ int8_t mlme_get_max_reg_power(struct wlan_objmgr_vdev *vdev);
 /**
  * mlme_set_max_reg_power() - set max reg power
  * @vdev: vdev pointer
- * @max_tx_power: max tx power to be set
+ * @max_reg_power: max regulatory power to be set
  *
  * Return: QDF_STATUS
  */
@@ -424,22 +441,28 @@ void mlme_set_notify_co_located_ap_update_rnr(struct wlan_objmgr_vdev *vdev,
 					      bool update_rnr);
 
 /**
+ * wlan_is_vdev_traffic_ll_ht() - if vdev traffic type is low latency or high TP
+ * @vdev: vdev pointer
+ *
+ * Return: true is LL or HT is set.
+ */
+bool wlan_is_vdev_traffic_ll_ht(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * mlme_get_vdev_wifi_std() - get the wifi std version for the vdev
+ * @vdev: vdev pointer
+ *
+ * Return: WMI_HOST_WIFI_STANDARD
+ */
+WMI_HOST_WIFI_STANDARD mlme_get_vdev_wifi_std(struct wlan_objmgr_vdev *vdev);
+
+/**
  * mlme_get_assoc_type() - get associate type
  * @vdev: vdev pointer
  *
  * Return: associate type
  */
 enum vdev_assoc_type  mlme_get_assoc_type(struct wlan_objmgr_vdev *vdev);
-
-/**
- * mlme_vdev_create_send() - function to send the vdev create to firmware
- * @vdev: vdev pointer
- *
- * Return: QDF_STATUS_SUCCESS when the command has been successfully sent
- * to firmware or QDF_STATUS_E_** when there is a failure in sending the command
- * to firmware.
- */
-QDF_STATUS mlme_vdev_create_send(struct wlan_objmgr_vdev *vdev);
 
 /**
  * mlme_vdev_self_peer_create() - function to send the vdev create self peer
@@ -460,10 +483,11 @@ QDF_STATUS mlme_vdev_self_peer_create(struct wlan_objmgr_vdev *vdev);
 QDF_STATUS mlme_vdev_self_peer_delete(struct scheduler_msg *self_peer_del_msg);
 
 /**
- * mlme_vdev_uses_self_peer() - send vdev del resp to Upper layer
- * @vdev_type: params of del vdev response
+ * mlme_vdev_uses_self_peer() - does vdev use self peer?
+ * @vdev_type: vdev type
+ * @vdev_subtype: vdev subtype
  *
- * Return: boolean
+ * Return: true if the vdev type/subtype uses the self peer
  */
 bool mlme_vdev_uses_self_peer(uint32_t vdev_type, uint32_t vdev_subtype);
 
@@ -484,6 +508,27 @@ void mlme_vdev_self_peer_delete_resp(struct del_vdev_params *param);
  */
 void mlme_vdev_del_resp(uint8_t vdev_id);
 
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_FEATURE_ROAM_OFFLOAD)
+/**
+ * mlme_set_single_link_mlo_roaming() - to set single link mlo roaming
+ * @vdev: vdev pointer
+ * @val: single link mlo roaming value true/false
+ *
+ * This API will set single link mlo roaming value.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+mlme_set_single_link_mlo_roaming(struct wlan_objmgr_vdev *vdev, bool val);
+
+/**
+ * mlme_get_single_link_mlo_roaming() - get single link mlo roaming
+ * @vdev: vdev pointer
+ *
+ * Return: single link mlo roaming boolean value true/false
+ */
+bool mlme_get_single_link_mlo_roaming(struct wlan_objmgr_vdev *vdev);
+#endif
 /**
  * wlan_sap_disconnect_all_p2p_client() - send SAP disconnect all P2P
  *	client event to the SAP event handler
@@ -509,4 +554,149 @@ QDF_STATUS wlan_sap_stop_bss(uint8_t vdev_id);
  */
 qdf_freq_t wlan_get_conc_freq(void);
 
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_handle_emlsr_sta_concurrency() - Handle concurrency scenarios with
+ * EMLSR STA.
+ * @psoc: pointer to psoc
+ * @conc_con_coming_up: Carries true if any concurrent connection(STA/SAP/NAN)
+ *			is comng up
+ * @emlsr_sta_coming_up: Check if the new connection request is EMLSR STA
+ *
+ * The API handles concurrency scenarios with existing EMLSR connection when a
+ * new connection request is received OR with an existing legacy connection when
+ * an EMLSR sta comes up.
+ *
+ * Return: none
+ */
+void
+wlan_handle_emlsr_sta_concurrency(struct wlan_objmgr_psoc *psoc,
+				  bool conc_con_coming_up,
+				  bool emlsr_sta_coming_up);
+#else
+static inline void
+wlan_handle_emlsr_sta_concurrency(struct wlan_objmgr_psoc *psoc,
+				  bool conc_con_coming_up,
+				  bool emlsr_sta_coming_up)
+{
+}
+#endif
+
+/**
+ * wlan_sap_get_acs_weight_adjustable() - get channel weight
+ * @cur_bw: bandwidth
+ *
+ * Return: channel weight
+ */
+uint32_t wlan_sap_get_acs_weight_adjustable(enum phy_ch_width cur_bw);
+
+/**
+ * wlan_sap_is_ch_non_overlap() - check if channel is overlapping
+ * @vdev_id: vdev id
+ * @freq: freq
+ *
+ * Return: true if channel is non overlapping
+ */
+bool
+wlan_sap_is_ch_non_overlap(uint8_t vdev_id, qdf_freq_t freq);
+
+#ifdef WLAN_FEATURE_LL_LT_SAP
+/**
+ * wlan_ll_sap_sort_channel_list() - Sort channel list
+ * @vdev_id: Vdev Id
+ * @list: Pointer to list
+ * @ch_info: Pointer to ch_info
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_ll_sap_sort_channel_list(uint8_t vdev_id, qdf_list_t *list,
+			      struct sap_sel_ch_info *ch_info);
+
+/**
+ * wlan_ll_sap_free_chan_info() - API to free allocated memory
+ * @ch_param: pointer to sap_sel_ch_info structure
+ *
+ * Return: None
+ */
+void wlan_ll_sap_free_chan_info(struct sap_sel_ch_info *ch_param);
+
+/**
+ * wlan_ll_sap_freq_present_in_pcl() - API to check whether given
+ * frequency is present in PCL or not
+ * @pcl: pcl list
+ * @freq: Frequency to check in PCL list
+ *
+ * Return: True/False
+ */
+bool wlan_ll_sap_freq_present_in_pcl(struct policy_mgr_pcl_list *pcl,
+				     qdf_freq_t freq);
+
+/**
+ * wlan_ll_sap_send_continue_vdev_restart() - Continue vdev restart
+ * @vdev: pointer to vdev object
+ *
+ * Return: None
+ */
+void wlan_ll_sap_send_continue_vdev_restart(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_ll_sap_send_action_frame() - Send csa param via action frame
+ * @vdev: pointer to vdev object
+ * @macaddr: peer mac addr
+ *
+ * Return: None
+ */
+void wlan_ll_sap_send_action_frame(struct wlan_objmgr_vdev *vdev,
+				   uint8_t *macaddr);
+
+/**
+ * wlan_ll_sap_notify_chan_switch_started() - Notify channel switch started
+ * @vdev: pointer to vdev object
+ *
+ * Return: None
+ */
+void wlan_ll_sap_notify_chan_switch_started(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_ll_sap_csa_bearer_switch_rsp() - LL_LT_SAP csa bearer switch rsp
+ * @vdev_id: vdev id
+ *
+ * Return: None
+ */
+void wlan_ll_sap_csa_bearer_switch_rsp(uint8_t vdev_id);
+#else
+static inline
+void wlan_ll_sap_send_continue_vdev_restart(struct wlan_objmgr_vdev *vdev)
+{
+}
+
+static inline
+void wlan_ll_sap_send_action_frame(struct wlan_objmgr_vdev *vdev,
+				   uint8_t *macaddr)
+{
+}
+
+static inline
+void wlan_ll_sap_notify_chan_switch_started(struct wlan_objmgr_vdev *vdev)
+{
+}
+
+static inline
+void wlan_ll_sap_csa_bearer_switch_rsp(uint8_t vdev_id)
+{
+}
+#endif
+
+/**
+ * wlan_sap_get_user_config_acs_ch_list: Get user configured channel list
+ * @vdev_id: Vdev Id
+ * @filter: Filter to apply to get scan result
+ *
+ * Return: QDF_STATUS
+ *
+ */
+QDF_STATUS
+wlan_sap_get_user_config_acs_ch_list(uint8_t vdev_id,
+				     struct scan_filter *filter);
 #endif

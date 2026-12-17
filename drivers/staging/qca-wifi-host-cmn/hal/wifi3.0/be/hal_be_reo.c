@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,17 +29,6 @@ uint32_t hal_get_reo_reg_base_offset_be(void)
 	return REO_REG_REG_BASE;
 }
 
-/**
- * hal_reo_qdesc_setup - Setup HW REO queue descriptor
- *
- * @hal_soc: Opaque HAL SOC handle
- * @ba_window_size: BlockAck window size
- * @start_seq: Starting sequence number
- * @hw_qdesc_vaddr: Virtual address of REO queue descriptor memory
- * @hw_qdesc_paddr: Physical address of REO queue descriptor memory
- * @tid: TID
- *
- */
 void hal_reo_qdesc_setup_be(hal_soc_handle_t hal_soc_hdl, int tid,
 			    uint32_t ba_window_size,
 			    uint32_t start_seq, void *hw_qdesc_vaddr,
@@ -153,7 +143,7 @@ void hal_reo_qdesc_setup_be(hal_soc_handle_t hal_soc_hdl, int tid,
 
 	/* TODO: HW queue descriptors are currently allocated for max BA
 	 * window size for all QOS TIDs so that same descriptor can be used
-	 * later when ADDBA request is recevied. This should be changed to
+	 * later when ADDBA request is received. This should be changed to
 	 * allocate HW queue descriptors based on BA window size being
 	 * negotiated (0 for non BA cases), and reallocate when BA window
 	 * size changes and also send WMI message to FW to change the REO
@@ -198,121 +188,39 @@ void hal_reo_qdesc_setup_be(hal_soc_handle_t hal_soc_hdl, int tid,
 
 qdf_export_symbol(hal_reo_qdesc_setup_be);
 
-/**
- * hal_get_ba_aging_timeout_be - Get BA Aging timeout
- *
- * @hal_soc: Opaque HAL SOC handle
- * @ac: Access category
- * @value: window size to get
- */
-void hal_get_ba_aging_timeout_be(hal_soc_handle_t hal_soc_hdl, uint8_t ac,
-				 uint32_t *value)
-{
-	struct hal_soc *soc = (struct hal_soc *)hal_soc_hdl;
-
-	switch (ac) {
-	case WME_AC_BE:
-		*value = HAL_REG_READ(soc,
-				      HWIO_REO_R0_AGING_THRESHOLD_IX_0_ADDR(
-				      REO_REG_REG_BASE)) / 1000;
-		break;
-	case WME_AC_BK:
-		*value = HAL_REG_READ(soc,
-				      HWIO_REO_R0_AGING_THRESHOLD_IX_1_ADDR(
-				      REO_REG_REG_BASE)) / 1000;
-		break;
-	case WME_AC_VI:
-		*value = HAL_REG_READ(soc,
-				      HWIO_REO_R0_AGING_THRESHOLD_IX_2_ADDR(
-				      REO_REG_REG_BASE)) / 1000;
-		break;
-	case WME_AC_VO:
-		*value = HAL_REG_READ(soc,
-				      HWIO_REO_R0_AGING_THRESHOLD_IX_3_ADDR(
-				      REO_REG_REG_BASE)) / 1000;
-		break;
-	default:
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-			  "Invalid AC: %d\n", ac);
-	}
-}
-qdf_export_symbol(hal_get_ba_aging_timeout_be);
-
-/**
- * hal_set_ba_aging_timeout_be - Set BA Aging timeout
- *
- * @hal_soc: Opaque HAL SOC handle
- * @ac: Access category
- * ac: 0 - Background, 1 - Best Effort, 2 - Video, 3 - Voice
- * @value: Input value to set
- */
-void hal_set_ba_aging_timeout_be(hal_soc_handle_t hal_soc_hdl, uint8_t ac,
-				 uint32_t value)
-{
-	struct hal_soc *soc = (struct hal_soc *)hal_soc_hdl;
-
-	switch (ac) {
-	case WME_AC_BE:
-		HAL_REG_WRITE(soc,
-			      HWIO_REO_R0_AGING_THRESHOLD_IX_0_ADDR(
-			      REO_REG_REG_BASE),
-			      value * 1000);
-		break;
-	case WME_AC_BK:
-		HAL_REG_WRITE(soc,
-			      HWIO_REO_R0_AGING_THRESHOLD_IX_1_ADDR(
-			      REO_REG_REG_BASE),
-			      value * 1000);
-		break;
-	case WME_AC_VI:
-		HAL_REG_WRITE(soc,
-			      HWIO_REO_R0_AGING_THRESHOLD_IX_2_ADDR(
-			      REO_REG_REG_BASE),
-			      value * 1000);
-		break;
-	case WME_AC_VO:
-		HAL_REG_WRITE(soc,
-			      HWIO_REO_R0_AGING_THRESHOLD_IX_3_ADDR(
-			      REO_REG_REG_BASE),
-			      value * 1000);
-		break;
-	default:
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-			  "Invalid AC: %d\n", ac);
-	}
-}
-qdf_export_symbol(hal_set_ba_aging_timeout_be);
-
-static inline void
+static void
 hal_reo_cmd_set_descr_addr_be(uint32_t *reo_desc,
 			      enum hal_reo_cmd_type type,
 			      uint32_t paddr_lo,
 			      uint8_t paddr_hi)
 {
+	struct reo_get_queue_stats *reo_get_queue_stats;
+	struct reo_flush_queue *reo_flush_queue;
+	struct reo_flush_cache *reo_flush_cache;
+	struct reo_update_rx_reo_queue *reo_update_rx_reo_queue;
+
 	switch (type) {
 	case CMD_GET_QUEUE_STATS:
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_GET_QUEUE_STATS,
-				      RX_REO_QUEUE_DESC_ADDR_31_0, paddr_lo);
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_GET_QUEUE_STATS,
-				      RX_REO_QUEUE_DESC_ADDR_39_32, paddr_hi);
+		reo_get_queue_stats = (struct reo_get_queue_stats *)reo_desc;
+		reo_get_queue_stats->rx_reo_queue_desc_addr_31_0 = paddr_lo;
+		reo_get_queue_stats->rx_reo_queue_desc_addr_39_32 = paddr_hi;
 		break;
 	case CMD_FLUSH_QUEUE:
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_QUEUE,
-				      FLUSH_DESC_ADDR_31_0, paddr_lo);
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_QUEUE,
-				      FLUSH_DESC_ADDR_39_32, paddr_hi);
+		reo_flush_queue = (struct reo_flush_queue *)reo_desc;
+		reo_flush_queue->flush_desc_addr_31_0 = paddr_lo;
+		reo_flush_queue->flush_desc_addr_39_32 = paddr_hi;
 		break;
 	case CMD_FLUSH_CACHE:
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-				      FLUSH_ADDR_31_0, paddr_lo);
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-				      FLUSH_ADDR_39_32, paddr_hi);
+		reo_flush_cache = (struct reo_flush_cache *)reo_desc;
+		reo_flush_cache->flush_addr_31_0 = paddr_lo;
+		reo_flush_cache->flush_addr_39_32 = paddr_hi;
 		break;
 	case CMD_UPDATE_RX_REO_QUEUE:
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-				      RX_REO_QUEUE_DESC_ADDR_31_0, paddr_lo);
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-				      RX_REO_QUEUE_DESC_ADDR_39_32, paddr_hi);
+		reo_update_rx_reo_queue =
+				(struct reo_update_rx_reo_queue *)reo_desc;
+		reo_update_rx_reo_queue->rx_reo_queue_desc_addr_31_0 = paddr_lo;
+		reo_update_rx_reo_queue->rx_reo_queue_desc_addr_39_32 =
+								paddr_hi;
 		break;
 	default:
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_ERROR,
@@ -321,20 +229,20 @@ hal_reo_cmd_set_descr_addr_be(uint32_t *reo_desc,
 	}
 }
 
-static inline int
+static int
 hal_reo_cmd_queue_stats_be(hal_ring_handle_t  hal_ring_hdl,
 			   hal_soc_handle_t hal_soc_hdl,
 			   struct hal_reo_cmd_params *cmd)
 {
 	uint32_t *reo_desc, val;
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+	struct reo_get_queue_stats *reo_get_queue_stats;
 
 	hal_srng_access_start(hal_soc_hdl, hal_ring_hdl);
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
+		hal_warn_rl("Out of cmd ring entries");
 		return -EBUSY;
 	}
 
@@ -350,46 +258,38 @@ hal_reo_cmd_queue_stats_be(hal_ring_handle_t  hal_ring_hdl,
 		     sizeof(struct reo_get_queue_stats) -
 		     (NUM_OF_DWORDS_UNIFORM_REO_CMD_HEADER << 2));
 
-	HAL_DESC_64_SET_FIELD(reo_desc, UNIFORM_REO_CMD_HEADER,
-			      REO_STATUS_REQUIRED, cmd->std.need_status);
+	reo_get_queue_stats = (struct reo_get_queue_stats *)reo_desc;
+	reo_get_queue_stats->cmd_header.reo_status_required =
+							cmd->std.need_status;
 
 	hal_reo_cmd_set_descr_addr_be(reo_desc, CMD_GET_QUEUE_STATS,
 				      cmd->std.addr_lo,
 				      cmd->std.addr_hi);
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_GET_QUEUE_STATS, CLEAR_STATS,
-			      cmd->u.stats_params.clear);
+	reo_get_queue_stats->clear_stats = cmd->u.stats_params.clear;
 
-	if (hif_pm_runtime_get(hal_soc->hif_handle,
-			       RTPM_ID_HAL_REO_CMD, true) == 0) {
-		hal_srng_access_end(hal_soc_hdl, hal_ring_hdl);
-		hif_pm_runtime_put(hal_soc->hif_handle,
-				   RTPM_ID_HAL_REO_CMD);
-	} else {
-		hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-		hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-		hal_srng_inc_flush_cnt(hal_ring_hdl);
-	}
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER, REO_CMD_NUMBER,
 				     val);
 }
 
-static inline int
+static int
 hal_reo_cmd_flush_queue_be(hal_ring_handle_t hal_ring_hdl,
 			   hal_soc_handle_t hal_soc_hdl,
 			   struct hal_reo_cmd_params *cmd)
 {
 	uint32_t *reo_desc, val;
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+	struct reo_flush_queue *reo_flush_queue;
 
 	hal_srng_access_start(hal_soc_hdl, hal_ring_hdl);
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
+		hal_warn_rl("Out of cmd ring entries");
 		return -EBUSY;
 	}
 
@@ -405,29 +305,28 @@ hal_reo_cmd_flush_queue_be(hal_ring_handle_t hal_ring_hdl,
 		     sizeof(struct reo_flush_queue) -
 		     (NUM_OF_DWORDS_UNIFORM_REO_CMD_HEADER << 2));
 
-	HAL_DESC_64_SET_FIELD(reo_desc, UNIFORM_REO_CMD_HEADER,
-			      REO_STATUS_REQUIRED, cmd->std.need_status);
+	reo_flush_queue = (struct reo_flush_queue *)reo_desc;
+	reo_flush_queue->cmd_header.reo_status_required = cmd->std.need_status;
 
 	hal_reo_cmd_set_descr_addr_be(reo_desc, CMD_FLUSH_QUEUE,
 				      cmd->std.addr_lo, cmd->std.addr_hi);
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_QUEUE,
-			      BLOCK_DESC_ADDR_USAGE_AFTER_FLUSH,
-			      cmd->u.fl_queue_params.block_use_after_flush);
+	reo_flush_queue->block_desc_addr_usage_after_flush =
+				cmd->u.fl_queue_params.block_use_after_flush;
 
-	if (cmd->u.fl_queue_params.block_use_after_flush) {
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_QUEUE,
-				      BLOCK_RESOURCE_INDEX,
-				      cmd->u.fl_queue_params.index);
-	}
+	if (cmd->u.fl_queue_params.block_use_after_flush)
+		reo_flush_queue->block_resource_index =
+						cmd->u.fl_queue_params.index;
 
-	hal_srng_access_end(hal_soc, hal_ring_hdl);
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
+
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER, REO_CMD_NUMBER,
 				     val);
 }
 
-static inline int
+static int
 hal_reo_cmd_flush_cache_be(hal_ring_handle_t hal_ring_hdl,
 			   hal_soc_handle_t hal_soc_hdl,
 			   struct hal_reo_cmd_params *cmd)
@@ -436,6 +335,7 @@ hal_reo_cmd_flush_cache_be(hal_ring_handle_t hal_ring_hdl,
 	struct hal_reo_cmd_flush_cache_params *cp;
 	uint8_t index = 0;
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+	struct reo_flush_cache *reo_flush_cache;
 
 	cp = &cmd->u.fl_cache_params;
 
@@ -448,8 +348,8 @@ hal_reo_cmd_flush_cache_be(hal_ring_handle_t hal_ring_hdl,
 	if (cp->block_use_after_flush) {
 		index = hal_find_zero_bit(hal_soc->reo_res_bitmap);
 		if (index > 3) {
-			qdf_print("No blocking resource available!");
-			hal_srng_access_end(hal_soc, hal_ring_hdl);
+			hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
+			hal_warn_rl("No blocking resource available!");
 			return -EBUSY;
 		}
 		hal_soc->index = index;
@@ -457,7 +357,7 @@ hal_reo_cmd_flush_cache_be(hal_ring_handle_t hal_ring_hdl,
 
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
 		hal_srng_dump(hal_ring_handle_to_hal_srng(hal_ring_hdl));
 		return -EBUSY;
 	}
@@ -474,53 +374,37 @@ hal_reo_cmd_flush_cache_be(hal_ring_handle_t hal_ring_hdl,
 		     sizeof(struct reo_flush_cache) -
 		     (NUM_OF_DWORDS_UNIFORM_REO_CMD_HEADER << 2));
 
-	HAL_DESC_64_SET_FIELD(reo_desc, UNIFORM_REO_CMD_HEADER,
-			      REO_STATUS_REQUIRED, cmd->std.need_status);
+	reo_flush_cache = (struct reo_flush_cache *)reo_desc;
+	reo_flush_cache->cmd_header.reo_status_required = cmd->std.need_status;
 
 	hal_reo_cmd_set_descr_addr_be(reo_desc, CMD_FLUSH_CACHE,
 				      cmd->std.addr_lo, cmd->std.addr_hi);
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-			      FORWARD_ALL_MPDUS_IN_QUEUE,
-			      cp->fwd_mpdus_in_queue);
+	reo_flush_cache->forward_all_mpdus_in_queue = cp->fwd_mpdus_in_queue;
 
 	/* set it to 0 for now */
 	cp->rel_block_index = 0;
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-			      RELEASE_CACHE_BLOCK_INDEX, cp->rel_block_index);
+	reo_flush_cache->release_cache_block_index = cp->rel_block_index;
 
 	if (cp->block_use_after_flush) {
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-				      CACHE_BLOCK_RESOURCE_INDEX, index);
+		reo_flush_cache->cache_block_resource_index = index;
 	}
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-			      FLUSH_WITHOUT_INVALIDATE, cp->flush_no_inval);
+	reo_flush_cache->flush_without_invalidate = cp->flush_no_inval;
+	reo_flush_cache->flush_queue_1k_desc = cp->flush_q_1k_desc;
+	reo_flush_cache->block_cache_usage_after_flush =
+						cp->block_use_after_flush;
+	reo_flush_cache->flush_entire_cache = cp->flush_entire_cache;
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE,
-			      BLOCK_CACHE_USAGE_AFTER_FLUSH,
-			      cp->block_use_after_flush);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_CACHE, FLUSH_ENTIRE_CACHE,
-			      cp->flush_entire_cache);
-
-	if (hif_pm_runtime_get(hal_soc->hif_handle,
-			       RTPM_ID_HAL_REO_CMD, true) == 0) {
-		hal_srng_access_end(hal_soc_hdl, hal_ring_hdl);
-		hif_pm_runtime_put(hal_soc->hif_handle,
-				   RTPM_ID_HAL_REO_CMD);
-	} else {
-		hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-		hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-		hal_srng_inc_flush_cnt(hal_ring_hdl);
-	}
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER, REO_CMD_NUMBER,
 				     val);
 }
 
-static inline int
+static int
 hal_reo_cmd_unblock_cache_be(hal_ring_handle_t hal_ring_hdl,
 			     hal_soc_handle_t hal_soc_hdl,
 			     struct hal_reo_cmd_params *cmd)
@@ -529,6 +413,7 @@ hal_reo_cmd_unblock_cache_be(hal_ring_handle_t hal_ring_hdl,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	uint32_t *reo_desc, val;
 	uint8_t index = 0;
+	struct reo_unblock_cache *reo_unblock_cache;
 
 	hal_srng_access_start(hal_soc_hdl, hal_ring_hdl);
 
@@ -543,9 +428,8 @@ hal_reo_cmd_unblock_cache_be(hal_ring_handle_t hal_ring_hdl,
 
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
+		hal_warn_rl("Out of cmd ring entries");
 		return -EBUSY;
 	}
 
@@ -561,17 +445,14 @@ hal_reo_cmd_unblock_cache_be(hal_ring_handle_t hal_ring_hdl,
 		     sizeof(struct reo_unblock_cache) -
 		     (NUM_OF_DWORDS_UNIFORM_REO_CMD_HEADER << 2));
 
-	HAL_DESC_64_SET_FIELD(reo_desc, UNIFORM_REO_CMD_HEADER,
-			      REO_STATUS_REQUIRED, cmd->std.need_status);
+	reo_unblock_cache = (struct reo_unblock_cache *)reo_desc;
+	reo_unblock_cache->cmd_header.reo_status_required =
+							cmd->std.need_status;
+	reo_unblock_cache->unblock_type = cmd->u.unblk_cache_params.type;
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UNBLOCK_CACHE,
-			      UNBLOCK_TYPE, cmd->u.unblk_cache_params.type);
-
-	if (cmd->u.unblk_cache_params.type == UNBLOCK_RES_INDEX) {
-		HAL_DESC_64_SET_FIELD(reo_desc, REO_UNBLOCK_CACHE,
-				      CACHE_BLOCK_RESOURCE_INDEX,
-				      cmd->u.unblk_cache_params.index);
-	}
+	if (cmd->u.unblk_cache_params.type == UNBLOCK_RES_INDEX)
+		reo_unblock_cache->cache_block_resource_index =
+						cmd->u.unblk_cache_params.index;
 
 	hal_srng_access_end(hal_soc, hal_ring_hdl);
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
@@ -579,20 +460,20 @@ hal_reo_cmd_unblock_cache_be(hal_ring_handle_t hal_ring_hdl,
 				     val);
 }
 
-static inline int
+static int
 hal_reo_cmd_flush_timeout_list_be(hal_ring_handle_t hal_ring_hdl,
 				  hal_soc_handle_t hal_soc_hdl,
 				  struct hal_reo_cmd_params *cmd)
 {
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	uint32_t *reo_desc, val;
+	struct reo_flush_timeout_list *reo_flush_timeout_list;
 
 	hal_srng_access_start(hal_soc_hdl, hal_ring_hdl);
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
+		hal_warn_rl("Out of cmd ring entries");
 		return -EBUSY;
 	}
 
@@ -608,19 +489,15 @@ hal_reo_cmd_flush_timeout_list_be(hal_ring_handle_t hal_ring_hdl,
 		     sizeof(struct reo_flush_timeout_list) -
 		     (NUM_OF_DWORDS_UNIFORM_REO_CMD_HEADER << 2));
 
-	HAL_DESC_64_SET_FIELD(reo_desc, UNIFORM_REO_CMD_HEADER,
-			      REO_STATUS_REQUIRED, cmd->std.need_status);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_TIMEOUT_LIST, AC_TIMOUT_LIST,
-			      cmd->u.fl_tim_list_params.ac_list);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_TIMEOUT_LIST,
-			      MINIMUM_RELEASE_DESC_COUNT,
-			      cmd->u.fl_tim_list_params.min_rel_desc);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_FLUSH_TIMEOUT_LIST,
-			      MINIMUM_FORWARD_BUF_COUNT,
-			      cmd->u.fl_tim_list_params.min_fwd_buf);
+	reo_flush_timeout_list = (struct reo_flush_timeout_list *)reo_desc;
+	reo_flush_timeout_list->cmd_header.reo_status_required =
+							cmd->std.need_status;
+	reo_flush_timeout_list->ac_timout_list =
+					cmd->u.fl_tim_list_params.ac_list;
+	reo_flush_timeout_list->minimum_release_desc_count =
+					cmd->u.fl_tim_list_params.min_rel_desc;
+	reo_flush_timeout_list->minimum_forward_buf_count =
+					cmd->u.fl_tim_list_params.min_fwd_buf;
 
 	hal_srng_access_end(hal_soc, hal_ring_hdl);
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
@@ -628,7 +505,7 @@ hal_reo_cmd_flush_timeout_list_be(hal_ring_handle_t hal_ring_hdl,
 				     val);
 }
 
-static inline int
+static int
 hal_reo_cmd_update_rx_queue_be(hal_ring_handle_t hal_ring_hdl,
 			       hal_soc_handle_t hal_soc_hdl,
 			       struct hal_reo_cmd_params *cmd)
@@ -636,15 +513,15 @@ hal_reo_cmd_update_rx_queue_be(hal_ring_handle_t hal_ring_hdl,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	uint32_t *reo_desc, val;
 	struct hal_reo_cmd_update_queue_params *p;
+	struct reo_update_rx_reo_queue *reo_update_rx_reo_queue;
 
 	p = &cmd->u.upd_queue_params;
 
 	hal_srng_access_start(hal_soc_hdl, hal_ring_hdl);
 	reo_desc = hal_srng_src_get_next(hal_soc, hal_ring_hdl);
 	if (!reo_desc) {
-		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Out of cmd ring entries", __func__);
-		hal_srng_access_end(hal_soc, hal_ring_hdl);
+		hal_srng_access_end_reap(hal_soc, hal_ring_hdl);
+		hal_warn_rl("Out of cmd ring entries");
 		return -EBUSY;
 	}
 
@@ -660,137 +537,62 @@ hal_reo_cmd_update_rx_queue_be(hal_ring_handle_t hal_ring_hdl,
 		     sizeof(struct reo_update_rx_reo_queue) -
 		     (NUM_OF_DWORDS_UNIFORM_REO_CMD_HEADER << 2));
 
-	HAL_DESC_64_SET_FIELD(reo_desc, UNIFORM_REO_CMD_HEADER,
-			      REO_STATUS_REQUIRED, cmd->std.need_status);
+	reo_update_rx_reo_queue = (struct reo_update_rx_reo_queue *)reo_desc;
+	reo_update_rx_reo_queue->cmd_header.reo_status_required =
+							cmd->std.need_status;
 
 	hal_reo_cmd_set_descr_addr_be(reo_desc, CMD_UPDATE_RX_REO_QUEUE,
 				      cmd->std.addr_lo, cmd->std.addr_hi);
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_RECEIVE_QUEUE_NUMBER,
-			      p->update_rx_queue_num);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE, UPDATE_VLD,
-			      p->update_vld);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_ASSOCIATED_LINK_DESCRIPTOR_COUNTER,
-			      p->update_assoc_link_desc);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_DISABLE_DUPLICATE_DETECTION,
-			      p->update_disable_dup_detect);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_DISABLE_DUPLICATE_DETECTION,
-			      p->update_disable_dup_detect);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_SOFT_REORDER_ENABLE,
-			      p->update_soft_reorder_enab);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_AC, p->update_ac);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_BAR, p->update_bar);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_BAR, p->update_bar);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_RTY, p->update_rty);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_CHK_2K_MODE, p->update_chk_2k_mode);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_OOR_MODE, p->update_oor_mode);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_BA_WINDOW_SIZE, p->update_ba_window_size);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN_CHECK_NEEDED,
-			      p->update_pn_check_needed);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN_SHALL_BE_EVEN, p->update_pn_even);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN_SHALL_BE_UNEVEN, p->update_pn_uneven);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN_HANDLING_ENABLE,
-			      p->update_pn_hand_enab);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN_SIZE, p->update_pn_size);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_IGNORE_AMPDU_FLAG, p->update_ignore_ampdu);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_SVLD, p->update_svld);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_SSN, p->update_ssn);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_SEQ_2K_ERROR_DETECTED_FLAG,
-			      p->update_seq_2k_err_detect);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN_VALID, p->update_pn_valid);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      UPDATE_PN, p->update_pn);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      RECEIVE_QUEUE_NUMBER, p->rx_queue_num);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      VLD, p->vld);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      ASSOCIATED_LINK_DESCRIPTOR_COUNTER,
-			      p->assoc_link_desc);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      DISABLE_DUPLICATE_DETECTION,
-			      p->disable_dup_detect);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      SOFT_REORDER_ENABLE, p->soft_reorder_enab);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE, AC, p->ac);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      BAR, p->bar);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      CHK_2K_MODE, p->chk_2k_mode);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      RTY, p->rty);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      OOR_MODE, p->oor_mode);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_CHECK_NEEDED, p->pn_check_needed);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_SHALL_BE_EVEN, p->pn_even);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_SHALL_BE_UNEVEN, p->pn_uneven);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_HANDLING_ENABLE, p->pn_hand_enab);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      IGNORE_AMPDU_FLAG, p->ignore_ampdu);
+	reo_update_rx_reo_queue->update_receive_queue_number =
+							p->update_rx_queue_num;
+	reo_update_rx_reo_queue->update_vld = p->update_vld;
+	reo_update_rx_reo_queue->update_associated_link_descriptor_counter =
+						p->update_assoc_link_desc;
+	reo_update_rx_reo_queue->update_disable_duplicate_detection =
+						p->update_disable_dup_detect;
+	reo_update_rx_reo_queue->update_soft_reorder_enable =
+						p->update_soft_reorder_enab;
+	reo_update_rx_reo_queue->update_ac = p->update_ac;
+	reo_update_rx_reo_queue->update_bar = p->update_bar;
+	reo_update_rx_reo_queue->update_rty = p->update_rty;
+	reo_update_rx_reo_queue->update_chk_2k_mode = p->update_chk_2k_mode;
+	reo_update_rx_reo_queue->update_oor_mode = p->update_oor_mode;
+	reo_update_rx_reo_queue->update_ba_window_size =
+						p->update_ba_window_size;
+	reo_update_rx_reo_queue->update_pn_check_needed =
+						p->update_pn_check_needed;
+	reo_update_rx_reo_queue->update_pn_shall_be_even = p->update_pn_even;
+	reo_update_rx_reo_queue->update_pn_shall_be_uneven =
+							p->update_pn_uneven;
+	reo_update_rx_reo_queue->update_pn_handling_enable =
+							p->update_pn_hand_enab;
+	reo_update_rx_reo_queue->update_pn_size = p->update_pn_size;
+	reo_update_rx_reo_queue->update_ignore_ampdu_flag =
+							p->update_ignore_ampdu;
+	reo_update_rx_reo_queue->update_svld = p->update_svld;
+	reo_update_rx_reo_queue->update_ssn = p->update_ssn;
+	reo_update_rx_reo_queue->update_seq_2k_error_detected_flag =
+						p->update_seq_2k_err_detect;
+	reo_update_rx_reo_queue->update_pn_valid = p->update_pn_valid;
+	reo_update_rx_reo_queue->update_pn = p->update_pn;
+	reo_update_rx_reo_queue->receive_queue_number = p->rx_queue_num;
+	reo_update_rx_reo_queue->vld = p->vld;
+	reo_update_rx_reo_queue->associated_link_descriptor_counter =
+							p->assoc_link_desc;
+	reo_update_rx_reo_queue->disable_duplicate_detection =
+							p->disable_dup_detect;
+	reo_update_rx_reo_queue->soft_reorder_enable = p->soft_reorder_enab;
+	reo_update_rx_reo_queue->ac = p->ac;
+	reo_update_rx_reo_queue->bar = p->bar;
+	reo_update_rx_reo_queue->chk_2k_mode = p->chk_2k_mode;
+	reo_update_rx_reo_queue->rty = p->rty;
+	reo_update_rx_reo_queue->oor_mode = p->oor_mode;
+	reo_update_rx_reo_queue->pn_check_needed = p->pn_check_needed;
+	reo_update_rx_reo_queue->pn_shall_be_even = p->pn_even;
+	reo_update_rx_reo_queue->pn_shall_be_uneven = p->pn_uneven;
+	reo_update_rx_reo_queue->pn_handling_enable = p->pn_hand_enab;
+	reo_update_rx_reo_queue->ignore_ampdu_flag = p->ignore_ampdu;
 
 	if (p->ba_window_size < 1)
 		p->ba_window_size = 1;
@@ -801,53 +603,21 @@ hal_reo_cmd_update_rx_queue_be(hal_ring_handle_t hal_ring_hdl,
 	 */
 	if (p->ba_window_size == 1)
 		p->ba_window_size++;
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      BA_WINDOW_SIZE, p->ba_window_size - 1);
 
-	if (p->pn_size == 24)
-		p->pn_size = PN_SIZE_24;
-	else if (p->pn_size == 48)
-		p->pn_size = PN_SIZE_48;
-	else if (p->pn_size == 128)
-		p->pn_size = PN_SIZE_128;
+	reo_update_rx_reo_queue->ba_window_size = p->ba_window_size - 1;
+	reo_update_rx_reo_queue->pn_size = p->pn_size;
+	reo_update_rx_reo_queue->svld = p->svld;
+	reo_update_rx_reo_queue->ssn = p->ssn;
+	reo_update_rx_reo_queue->seq_2k_error_detected_flag =
+							p->seq_2k_err_detect;
+	reo_update_rx_reo_queue->pn_error_detected_flag = p->pn_err_detect;
+	reo_update_rx_reo_queue->pn_31_0 = p->pn_31_0;
+	reo_update_rx_reo_queue->pn_63_32 = p->pn_63_32;
+	reo_update_rx_reo_queue->pn_95_64 = p->pn_95_64;
+	reo_update_rx_reo_queue->pn_127_96 = p->pn_127_96;
 
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_SIZE, p->pn_size);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      SVLD, p->svld);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      SSN, p->ssn);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      SEQ_2K_ERROR_DETECTED_FLAG, p->seq_2k_err_detect);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_ERROR_DETECTED_FLAG, p->pn_err_detect);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_31_0, p->pn_31_0);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_63_32, p->pn_63_32);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_95_64, p->pn_95_64);
-
-	HAL_DESC_64_SET_FIELD(reo_desc, REO_UPDATE_RX_REO_QUEUE,
-			      PN_127_96, p->pn_127_96);
-
-	if (hif_pm_runtime_get(hal_soc->hif_handle,
-			       RTPM_ID_HAL_REO_CMD, false) == 0) {
-		hal_srng_access_end(hal_soc_hdl, hal_ring_hdl);
-		hif_pm_runtime_put(hal_soc->hif_handle,
-				   RTPM_ID_HAL_REO_CMD);
-	} else {
-		hal_srng_access_end_reap(hal_soc_hdl, hal_ring_hdl);
-		hal_srng_set_event(hal_ring_hdl, HAL_SRNG_FLUSH_EVENT);
-		hal_srng_inc_flush_cnt(hal_ring_hdl);
-	}
+	hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl,
+			       HIF_RTPM_ID_HAL_REO_CMD);
 
 	val = reo_desc[CMD_HEADER_DW_OFFSET];
 	return HAL_GET_FIELD(UNIFORM_REO_CMD_HEADER, REO_CMD_NUMBER,
@@ -905,191 +675,191 @@ hal_reo_queue_stats_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_queue_status *st =
 		(struct hal_reo_queue_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
-	uint64_t val;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
+	reo_sts_block_size_t val;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc, HAL_REO_QUEUE_STATS_STATUS_TLV,
 				  &(st->header), hal_soc);
 
 	/* SSN */
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS, SSN)];
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS, SSN)];
 	st->ssn = HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS, SSN, val);
 
 	/* current index */
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 CURRENT_INDEX)];
 	st->curr_idx =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      CURRENT_INDEX, val);
 
 	/* PN bits */
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 PN_31_0)];
 	st->pn_31_0 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      PN_31_0, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 PN_63_32)];
 	st->pn_63_32 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      PN_63_32, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 PN_95_64)];
 	st->pn_95_64 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      PN_95_64, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 PN_127_96)];
 	st->pn_127_96 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      PN_127_96, val);
 
 	/* timestamps */
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 LAST_RX_ENQUEUE_TIMESTAMP)];
 	st->last_rx_enq_tstamp =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      LAST_RX_ENQUEUE_TIMESTAMP, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 LAST_RX_DEQUEUE_TIMESTAMP)];
 	st->last_rx_deq_tstamp =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      LAST_RX_DEQUEUE_TIMESTAMP, val);
 
 	/* rx bitmap */
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_31_0)];
 	st->rx_bitmap_31_0 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_31_0, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_63_32)];
 	st->rx_bitmap_63_32 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_63_32, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_95_64)];
 	st->rx_bitmap_95_64 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_95_64, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_127_96)];
 	st->rx_bitmap_127_96 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_127_96, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_159_128)];
 	st->rx_bitmap_159_128 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_159_128, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_191_160)];
 	st->rx_bitmap_191_160 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_191_160, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_223_192)];
 	st->rx_bitmap_223_192 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_223_192, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 RX_BITMAP_255_224)];
 	st->rx_bitmap_255_224 =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      RX_BITMAP_255_224, val);
 
 	/* various counts */
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 CURRENT_MPDU_COUNT)];
 	st->curr_mpdu_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      CURRENT_MPDU_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 CURRENT_MSDU_COUNT)];
 	st->curr_msdu_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      CURRENT_MSDU_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 TIMEOUT_COUNT)];
 	st->fwd_timeout_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      TIMEOUT_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 FORWARD_DUE_TO_BAR_COUNT)];
 	st->fwd_bar_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      FORWARD_DUE_TO_BAR_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 DUPLICATE_COUNT)];
 	st->dup_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      DUPLICATE_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 FRAMES_IN_ORDER_COUNT)];
 	st->frms_in_order_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      FRAMES_IN_ORDER_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 BAR_RECEIVED_COUNT)];
 	st->bar_rcvd_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      BAR_RECEIVED_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 MPDU_FRAMES_PROCESSED_COUNT)];
 	st->mpdu_frms_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      MPDU_FRAMES_PROCESSED_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 MSDU_FRAMES_PROCESSED_COUNT)];
 	st->msdu_frms_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      MSDU_FRAMES_PROCESSED_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 TOTAL_PROCESSED_BYTE_COUNT)];
 	st->total_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      TOTAL_PROCESSED_BYTE_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 LATE_RECEIVE_MPDU_COUNT)];
 	st->late_recv_mpdu_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      LATE_RECEIVE_MPDU_COUNT, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 WINDOW_JUMP_2K)];
 	st->win_jump_2k =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
 			      WINDOW_JUMP_2K, val);
 
-	val = reo_desc[HAL_OFFSET_QW(REO_GET_QUEUE_STATS_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_GET_QUEUE_STATS_STATUS,
 					 HOLE_COUNT)];
 	st->hole_cnt =
 		HAL_GET_FIELD(REO_GET_QUEUE_STATS_STATUS,
@@ -1104,22 +874,22 @@ hal_reo_flush_queue_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_flush_queue_status *st =
 			(struct hal_reo_flush_queue_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
-	uint64_t val;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
+	reo_sts_block_size_t val;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc, HAL_REO_FLUSH_QUEUE_STATUS_TLV,
 				  &(st->header), hal_soc);
 
 	/* error bit */
-	val = reo_desc[HAL_OFFSET(REO_FLUSH_QUEUE_STATUS,
-					 ERROR_DETECTED)];
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_QUEUE_STATUS,
+					  ERROR_DETECTED)];
 	st->error = HAL_GET_FIELD(REO_FLUSH_QUEUE_STATUS, ERROR_DETECTED,
 				  val);
 }
@@ -1132,27 +902,27 @@ hal_reo_flush_cache_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_flush_cache_status *st =
 			(struct hal_reo_flush_cache_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
-	uint64_t val;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
+	reo_sts_block_size_t val;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc, HAL_REO_FLUSH_CACHE_STATUS_TLV,
 				  &(st->header), hal_soc);
 
 	/* error bit */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_CACHE_STATUS,
 					 ERROR_DETECTED)];
 	st->error = HAL_GET_FIELD(REO_FLUSH_QUEUE_STATUS, ERROR_DETECTED,
 				  val);
 
 	/* block error */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_CACHE_STATUS,
 					 BLOCK_ERROR_DETAILS)];
 	st->block_error = HAL_GET_FIELD(REO_FLUSH_CACHE_STATUS,
 					BLOCK_ERROR_DETAILS,
@@ -1162,14 +932,14 @@ hal_reo_flush_cache_status_be(hal_ring_desc_t ring_desc,
 			    (unsigned long *)&hal_soc->reo_res_bitmap);
 
 	/* cache flush status */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_CACHE_STATUS,
 					 CACHE_CONTROLLER_FLUSH_STATUS_HIT)];
 	st->cache_flush_status = HAL_GET_FIELD(REO_FLUSH_CACHE_STATUS,
 					CACHE_CONTROLLER_FLUSH_STATUS_HIT,
 					val);
 
 	/* cache flush descriptor type */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_CACHE_STATUS,
 				  CACHE_CONTROLLER_FLUSH_STATUS_DESC_TYPE)];
 	st->cache_flush_status_desc_type =
 		HAL_GET_FIELD(REO_FLUSH_CACHE_STATUS,
@@ -1177,7 +947,7 @@ hal_reo_flush_cache_status_be(hal_ring_desc_t ring_desc,
 			      val);
 
 	/* cache flush count */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_CACHE_STATUS,
 				  CACHE_CONTROLLER_FLUSH_COUNT)];
 	st->cache_flush_cnt =
 		HAL_GET_FIELD(REO_FLUSH_CACHE_STATUS,
@@ -1193,28 +963,28 @@ hal_reo_unblock_cache_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_unblk_cache_status *st =
 			(struct hal_reo_unblk_cache_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
-	uint64_t val;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
+	reo_sts_block_size_t val;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc, HAL_REO_UNBLK_CACHE_STATUS_TLV,
 				  &st->header, hal_soc);
 
 	/* error bit */
-	val = reo_desc[HAL_OFFSET_QW(REO_UNBLOCK_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_UNBLOCK_CACHE_STATUS,
 				  ERROR_DETECTED)];
 	st->error = HAL_GET_FIELD(REO_UNBLOCK_CACHE_STATUS,
 				  ERROR_DETECTED,
 				  val);
 
 	/* unblock type */
-	val = reo_desc[HAL_OFFSET_QW(REO_UNBLOCK_CACHE_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_UNBLOCK_CACHE_STATUS,
 				  UNBLOCK_TYPE)];
 	st->unblock_type = HAL_GET_FIELD(REO_UNBLOCK_CACHE_STATUS,
 					 UNBLOCK_TYPE,
@@ -1232,42 +1002,42 @@ void hal_reo_flush_timeout_list_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_flush_timeout_list_status *st =
 			(struct hal_reo_flush_timeout_list_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
-	uint64_t val;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
+	reo_sts_block_size_t val;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc, HAL_REO_TIMOUT_LIST_STATUS_TLV,
 				  &(st->header), hal_soc);
 
 	/* error bit */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_TIMEOUT_LIST_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_TIMEOUT_LIST_STATUS,
 					 ERROR_DETECTED)];
 	st->error = HAL_GET_FIELD(REO_FLUSH_TIMEOUT_LIST_STATUS,
 				  ERROR_DETECTED,
 				  val);
 
 	/* list empty */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_TIMEOUT_LIST_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_TIMEOUT_LIST_STATUS,
 					 TIMOUT_LIST_EMPTY)];
 	st->list_empty = HAL_GET_FIELD(REO_FLUSH_TIMEOUT_LIST_STATUS,
 				       TIMOUT_LIST_EMPTY,
 				       val);
 
 	/* release descriptor count */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_TIMEOUT_LIST_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_TIMEOUT_LIST_STATUS,
 					 RELEASE_DESC_COUNT)];
 	st->rel_desc_cnt = HAL_GET_FIELD(REO_FLUSH_TIMEOUT_LIST_STATUS,
 					 RELEASE_DESC_COUNT,
 					 val);
 
 	/* forward buf count */
-	val = reo_desc[HAL_OFFSET_QW(REO_FLUSH_TIMEOUT_LIST_STATUS,
+	val = reo_desc[HAL_REO_STS_OFFSET(REO_FLUSH_TIMEOUT_LIST_STATUS,
 					 FORWARD_BUF_COUNT)];
 	st->fwd_buf_cnt = HAL_GET_FIELD(REO_FLUSH_TIMEOUT_LIST_STATUS,
 					FORWARD_BUF_COUNT,
@@ -1281,14 +1051,14 @@ void hal_reo_desc_thres_reached_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_desc_thres_reached_status *st =
 			(struct hal_reo_desc_thres_reached_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
-	uint64_t val;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
+	reo_sts_block_size_t val;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc,
@@ -1296,7 +1066,7 @@ void hal_reo_desc_thres_reached_status_be(hal_ring_desc_t ring_desc,
 				  &(st->header), hal_soc);
 
 	/* threshold index */
-	val = reo_desc[HAL_OFFSET_QW(
+	val = reo_desc[HAL_REO_STS_OFFSET(
 				 REO_DESCRIPTOR_THRESHOLD_REACHED_STATUS,
 				 THRESHOLD_INDEX)];
 	st->thres_index = HAL_GET_FIELD(
@@ -1305,7 +1075,7 @@ void hal_reo_desc_thres_reached_status_be(hal_ring_desc_t ring_desc,
 				val);
 
 	/* link desc counters */
-	val = reo_desc[HAL_OFFSET_QW(
+	val = reo_desc[HAL_REO_STS_OFFSET(
 				 REO_DESCRIPTOR_THRESHOLD_REACHED_STATUS,
 				 LINK_DESCRIPTOR_COUNTER0)];
 	st->link_desc_counter0 = HAL_GET_FIELD(
@@ -1313,7 +1083,7 @@ void hal_reo_desc_thres_reached_status_be(hal_ring_desc_t ring_desc,
 				LINK_DESCRIPTOR_COUNTER0,
 				val);
 
-	val = reo_desc[HAL_OFFSET_QW(
+	val = reo_desc[HAL_REO_STS_OFFSET(
 				 REO_DESCRIPTOR_THRESHOLD_REACHED_STATUS,
 				 LINK_DESCRIPTOR_COUNTER1)];
 	st->link_desc_counter1 = HAL_GET_FIELD(
@@ -1321,7 +1091,7 @@ void hal_reo_desc_thres_reached_status_be(hal_ring_desc_t ring_desc,
 				LINK_DESCRIPTOR_COUNTER1,
 				val);
 
-	val = reo_desc[HAL_OFFSET_QW(
+	val = reo_desc[HAL_REO_STS_OFFSET(
 				 REO_DESCRIPTOR_THRESHOLD_REACHED_STATUS,
 				 LINK_DESCRIPTOR_COUNTER2)];
 	st->link_desc_counter2 = HAL_GET_FIELD(
@@ -1329,7 +1099,7 @@ void hal_reo_desc_thres_reached_status_be(hal_ring_desc_t ring_desc,
 				LINK_DESCRIPTOR_COUNTER2,
 				val);
 
-	val = reo_desc[HAL_OFFSET_QW(
+	val = reo_desc[HAL_REO_STS_OFFSET(
 				 REO_DESCRIPTOR_THRESHOLD_REACHED_STATUS,
 				 LINK_DESCRIPTOR_COUNTER_SUM)];
 	st->link_desc_counter_sum = HAL_GET_FIELD(
@@ -1346,13 +1116,13 @@ hal_reo_rx_update_queue_status_be(hal_ring_desc_t ring_desc,
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 	struct hal_reo_update_rx_queue_status *st =
 			(struct hal_reo_update_rx_queue_status *)st_handle;
-	uint64_t *reo_desc = (uint64_t *)ring_desc;
+	reo_sts_block_size_t *reo_desc = (reo_sts_block_size_t *)ring_desc;
 
 	/*
 	 * Offsets of descriptor fields defined in HW headers start
 	 * from the field after TLV header
 	 */
-	reo_desc += HAL_GET_NUM_QWORDS(sizeof(struct tlv_32_hdr));
+	reo_desc += HAL_REO_STS_DESC_OFFSET(sizeof(struct tlv_32_hdr));
 
 	/* header */
 	hal_reo_status_get_header(ring_desc,

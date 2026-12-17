@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -34,6 +34,7 @@
 #include "reg_build_chan_list.h"
 #include "reg_host_11d.h"
 #include "reg_callbacks.h"
+#include "wlan_utility.h"
 #ifdef CONFIG_AFC_SUPPORT
 #include <cfg_ucfg_api.h>
 #endif
@@ -84,33 +85,12 @@ reg_set_5dot9_ghz_chan_in_master_mode(struct wlan_regulatory_psoc_priv_obj
 {
 	soc_reg_obj->enable_5dot9_ghz_chan_in_master_mode = false;
 }
-
-static void
-reg_init_indoor_channel_list(struct wlan_regulatory_pdev_priv_obj
-			     *pdev_priv_obj)
-{
-	struct indoor_concurrency_list *list;
-	uint8_t i;
-
-	list = pdev_priv_obj->indoor_list;
-	for (i = 0; i < MAX_INDOOR_LIST_SIZE; i++, list++) {
-		list->freq = 0;
-		list->vdev_id = INVALID_VDEV_ID;
-		list->chan_range = NULL;
-	}
-}
 #else
 static void
 reg_set_5dot9_ghz_chan_in_master_mode(struct wlan_regulatory_psoc_priv_obj
 				      *soc_reg_obj)
 {
 	soc_reg_obj->enable_5dot9_ghz_chan_in_master_mode = true;
-}
-
-static void
-reg_init_indoor_channel_list(struct wlan_regulatory_pdev_priv_obj
-			     *pdev_priv_obj)
-{
 }
 #endif
 
@@ -124,7 +104,7 @@ QDF_STATUS wlan_regulatory_psoc_obj_created_notification(
 	uint8_t i;
 	uint8_t phy_cnt;
 
-	soc_reg_obj = qdf_mem_malloc(sizeof(*soc_reg_obj));
+	soc_reg_obj = qdf_mem_common_alloc(sizeof(*soc_reg_obj));
 	if (!soc_reg_obj)
 		return QDF_STATUS_E_NOMEM;
 
@@ -136,7 +116,6 @@ QDF_STATUS wlan_regulatory_psoc_obj_created_notification(
 	soc_reg_obj->enable_11d_supp = false;
 	soc_reg_obj->indoor_chan_enabled = true;
 	soc_reg_obj->force_ssc_disable_indoor_channel = false;
-	soc_reg_obj->master_vdev_cnt = 0;
 	soc_reg_obj->vdev_cnt_11d = 0;
 	soc_reg_obj->vdev_id_for_11d_scan = INVALID_VDEV_ID;
 	soc_reg_obj->restart_beaconing = CH_AVOID_RULE_RESTART;
@@ -147,6 +126,9 @@ QDF_STATUS wlan_regulatory_psoc_obj_created_notification(
 	soc_reg_obj->retain_nol_across_regdmn_update = false;
 	soc_reg_obj->is_ext_tpc_supported = false;
 	soc_reg_obj->sta_sap_scc_on_indoor_channel = true;
+	soc_reg_obj->set_fcc_channel = false;
+	soc_reg_obj->p2p_indoor_ch_support = false;
+	soc_reg_obj->disable_unii_1_2a = false;
 
 	for (i = 0; i < MAX_STA_VDEV_CNT; i++)
 		soc_reg_obj->vdev_ids_11d[i] = INVALID_VDEV_ID;
@@ -171,12 +153,13 @@ QDF_STATUS wlan_regulatory_psoc_obj_created_notification(
 			QDF_STATUS_SUCCESS);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		qdf_spinlock_destroy(&soc_reg_obj->cbk_list_lock);
-		qdf_mem_free(soc_reg_obj);
+		qdf_mem_common_free(soc_reg_obj);
 		reg_err("Obj attach failed");
 		return status;
 	}
 
 	reg_debug("reg psoc obj created with status %d", status);
+	qdf_minidump_log(soc_reg_obj, sizeof(*soc_reg_obj), "psoc_regulatory");
 
 	return status;
 }
@@ -203,8 +186,10 @@ QDF_STATUS wlan_regulatory_psoc_obj_destroyed_notification(
 		reg_err_rl("psoc_priv_obj private obj detach failed");
 
 	reg_debug("reg psoc obj detached");
+	qdf_minidump_remove(psoc_priv_obj, sizeof(*psoc_priv_obj),
+			    "psoc_regulatory");
 
-	qdf_mem_free(psoc_priv_obj);
+	qdf_mem_common_free(psoc_priv_obj);
 
 	return status;
 }
@@ -261,7 +246,7 @@ reg_init_def_client_type(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
 static void
 reg_init_6g_vars(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
 {
-	pdev_priv_obj->reg_cur_6g_ap_pwr_type = REG_INDOOR_AP;
+	reg_set_ap_pwr_type(pdev_priv_obj);
 	pdev_priv_obj->reg_rnr_tpe_usable = false;
 	pdev_priv_obj->reg_unspecified_ap_usable = false;
 	reg_init_def_client_type(pdev_priv_obj);
@@ -287,11 +272,19 @@ reg_destroy_afc_cb_spinlock(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
 }
 
 static void
-reg_init_afc_vars(struct wlan_objmgr_psoc *psoc,
+reg_init_afc_vars(struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj,
 		  struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
 {
 	pdev_priv_obj->is_reg_noaction_on_afc_pwr_evt =
-			cfg_get(psoc, CFG_OL_AFC_REG_NO_ACTION);
+			psoc_priv_obj->is_afc_reg_noaction;
+}
+
+static inline void
+reg_set_pdev_afc_dev_type(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			  struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj)
+{
+	pdev_priv_obj->reg_afc_dev_deployment_type =
+		psoc_priv_obj->reg_afc_dev_type;
 }
 #else
 static inline void
@@ -305,8 +298,14 @@ reg_destroy_afc_cb_spinlock(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
 }
 
 static void
-reg_init_afc_vars(struct wlan_objmgr_psoc *psoc,
+reg_init_afc_vars(struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj,
 		  struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
+{
+}
+
+static inline void
+reg_set_pdev_afc_dev_type(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			  struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj)
 {
 }
 #endif
@@ -324,16 +323,19 @@ QDF_STATUS wlan_regulatory_pdev_obj_created_notification(
 	uint32_t range_2g_low, range_2g_high;
 	uint32_t range_5g_low, range_5g_high;
 	QDF_STATUS status;
-	struct reg_rule_info *psoc_reg_rules;
 	struct wlan_lmac_if_reg_tx_ops *tx_ops;
+	enum direction dir;
+	wlan_objmgr_ref_dbgid dbg_id;
 
-	pdev_priv_obj = qdf_mem_malloc(sizeof(*pdev_priv_obj));
+	pdev_priv_obj = qdf_mem_common_alloc(sizeof(*pdev_priv_obj));
 	if (!pdev_priv_obj)
 		return QDF_STATUS_E_NOMEM;
 
 	parent_psoc = wlan_pdev_get_psoc(pdev);
 	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
 	tx_ops = reg_get_psoc_tx_ops(parent_psoc);
+	if (!tx_ops)
+		return QDF_STATUS_E_FAILURE;
 
 	if (tx_ops->get_phy_id_from_pdev_id)
 		tx_ops->get_phy_id_from_pdev_id(parent_psoc, pdev_id, &phy_id);
@@ -343,16 +345,20 @@ QDF_STATUS wlan_regulatory_pdev_obj_created_notification(
 	psoc_priv_obj = reg_get_psoc_obj(parent_psoc);
 	if (!psoc_priv_obj) {
 		reg_err("reg psoc private obj is NULL");
-		qdf_mem_free(pdev_priv_obj);
+		qdf_mem_common_free(pdev_priv_obj);
 		return QDF_STATUS_E_FAULT;
 	}
 
 	pdev_priv_obj->pdev_ptr = pdev;
 	pdev_priv_obj->dfs_enabled = psoc_priv_obj->dfs_enabled;
-	pdev_priv_obj->set_fcc_channel = false;
+	pdev_priv_obj->set_fcc_channel = psoc_priv_obj->set_fcc_channel;
 	pdev_priv_obj->band_capability = psoc_priv_obj->band_capability;
 	pdev_priv_obj->indoor_chan_enabled =
 		psoc_priv_obj->indoor_chan_enabled;
+	reg_set_keep_6ghz_sta_cli_connection(pdev, false);
+
+	reg_set_pdev_afc_dev_type(pdev_priv_obj, psoc_priv_obj);
+
 	pdev_priv_obj->en_chan_144 = true;
 	reg_reset_unii_5g_bitmap(pdev_priv_obj);
 
@@ -364,10 +370,12 @@ QDF_STATUS wlan_regulatory_pdev_obj_created_notification(
 		psoc_priv_obj->force_ssc_disable_indoor_channel;
 	pdev_priv_obj->sta_sap_scc_on_indoor_channel =
 		psoc_priv_obj->sta_sap_scc_on_indoor_channel;
+	pdev_priv_obj->p2p_indoor_ch_support =
+		psoc_priv_obj->p2p_indoor_ch_support;
 
 	for (cnt = 0; cnt < PSOC_MAX_PHY_REG_CAP; cnt++) {
 		if (!reg_cap_ptr) {
-			qdf_mem_free(pdev_priv_obj);
+			qdf_mem_common_free(pdev_priv_obj);
 			reg_err("reg cap ptr is NULL");
 			return QDF_STATUS_E_FAULT;
 		}
@@ -378,7 +386,7 @@ QDF_STATUS wlan_regulatory_pdev_obj_created_notification(
 	}
 
 	if (cnt == PSOC_MAX_PHY_REG_CAP) {
-		qdf_mem_free(pdev_priv_obj);
+		qdf_mem_common_free(pdev_priv_obj);
 		reg_err("extended capabilities not found for pdev");
 		return QDF_STATUS_E_FAULT;
 	}
@@ -394,34 +402,40 @@ QDF_STATUS wlan_regulatory_pdev_obj_created_notification(
 	pdev_priv_obj->range_5g_high = range_5g_high;
 	pdev_priv_obj->wireless_modes = reg_cap_ptr->wireless_modes;
 	reg_init_6g_vars(pdev_priv_obj);
-
-	reg_init_pdev_mas_chan_list(pdev_priv_obj,
-				    &psoc_priv_obj->mas_chan_params[phy_id]);
-
-	psoc_reg_rules = &psoc_priv_obj->mas_chan_params[phy_id].reg_rules;
-	reg_save_reg_rules_to_pdev(psoc_reg_rules, pdev_priv_obj);
 	pdev_priv_obj->chan_list_recvd =
 		psoc_priv_obj->chan_list_recvd[phy_id];
-
-	reg_init_indoor_channel_list(pdev_priv_obj);
+	pdev_priv_obj->disable_unii_1_2a =
+		psoc_priv_obj->disable_unii_1_2a;
 
 	status = wlan_objmgr_pdev_component_obj_attach(
 			pdev, WLAN_UMAC_COMP_REGULATORY, pdev_priv_obj,
 			QDF_STATUS_SUCCESS);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		reg_err("Obj attach failed");
-		qdf_mem_free(pdev_priv_obj);
+		qdf_mem_common_free(pdev_priv_obj);
 		return status;
 	}
 
-	reg_compute_pdev_current_chan_list(pdev_priv_obj);
+	if (psoc_priv_obj->offload_enabled) {
+		dbg_id = WLAN_REGULATORY_NB_ID;
+		dir = NORTHBOUND;
+	} else {
+		dbg_id = WLAN_REGULATORY_SB_ID;
+		dir = SOUTHBOUND;
+	}
 
-	reg_init_afc_vars(parent_psoc, pdev_priv_obj);
+	wlan_objmgr_pdev_get_ref(pdev, dbg_id);
+	reg_propagate_mas_chan_list_to_pdev(parent_psoc, pdev, &dir);
+	wlan_objmgr_pdev_release_ref(pdev, dbg_id);
+
+	reg_init_afc_vars(psoc_priv_obj, pdev_priv_obj);
 
 	if (!psoc_priv_obj->is_11d_offloaded)
 		reg_11d_host_scan_init(parent_psoc);
 
 	reg_debug("reg pdev obj created with status %d", status);
+	wlan_minidump_log(pdev_priv_obj, sizeof(*pdev_priv_obj), parent_psoc,
+			  WLAN_MD_OBJMGR_PDEV_AFC_REG, "pdev_regulatory");
 
 	return status;
 }
@@ -469,6 +483,7 @@ reg_free_afc_pwr_info(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
 		qdf_mem_free(power_info->afc_chan_info);
 
 	qdf_mem_free(power_info);
+	pdev_priv_obj->power_info = NULL;
 }
 #endif
 
@@ -479,6 +494,7 @@ QDF_STATUS wlan_regulatory_pdev_obj_destroyed_notification(
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
 	uint32_t pdev_id;
+	struct wlan_objmgr_psoc *psoc;
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 
@@ -498,6 +514,11 @@ QDF_STATUS wlan_regulatory_pdev_obj_destroyed_notification(
 	if (!psoc_priv_obj->is_11d_offloaded)
 		reg_11d_host_scan_deinit(wlan_pdev_get_psoc(pdev));
 
+	psoc = wlan_pdev_get_psoc(pdev);
+	wlan_minidump_remove(pdev_priv_obj, sizeof(*pdev_priv_obj),
+			     psoc, WLAN_MD_OBJMGR_PDEV_AFC_REG,
+			     "pdev_regulatory");
+
 	reg_free_afc_pwr_info(pdev_priv_obj);
 	pdev_priv_obj->pdev_ptr = NULL;
 
@@ -516,7 +537,7 @@ QDF_STATUS wlan_regulatory_pdev_obj_destroyed_notification(
 	reg_destroy_afc_cb_spinlock(pdev_priv_obj);
 	qdf_spinlock_destroy(&pdev_priv_obj->reg_rules_lock);
 
-	qdf_mem_free(pdev_priv_obj);
+	qdf_mem_common_free(pdev_priv_obj);
 
 	return status;
 }

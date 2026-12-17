@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -56,8 +56,11 @@ void
 dp_handle_tx_capture(struct dp_soc *soc, struct dp_pdev *pdev,
 		     qdf_nbuf_t mon_mpdu)
 {
+	uint8_t mac_id = 0;
 	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
-	struct hal_rx_ppdu_info *ppdu_info = &mon_pdev->ppdu_info;
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, mac_id);
+	struct hal_rx_ppdu_info *ppdu_info = &mon_mac->ppdu_info;
+
 
 	if (mon_pdev->tx_capture_enabled
 	    == CDP_TX_ENH_CAPTURE_DISABLED)
@@ -74,11 +77,13 @@ dp_handle_tx_capture(struct dp_soc *soc, struct dp_pdev *pdev,
 static void
 dp_tx_capture_get_user_id(struct dp_pdev *dp_pdev, void *rx_desc_tlv)
 {
+	uint8_t mac_id = 0;
 	struct dp_mon_pdev *mon_pdev = dp_pdev->monitor_pdev;
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(dp_pdev, mac_id);
 
 	if (mon_pdev->tx_capture_enabled
 	    != CDP_TX_ENH_CAPTURE_DISABLED)
-		mon_pdev->ppdu_info.rx_info.user_id =
+		mon_mac->ppdu_info.rx_info.user_id =
 			hal_rx_hw_desc_mpdu_user_id(dp_pdev->soc->hal_soc,
 						    rx_desc_tlv);
 }
@@ -97,13 +102,14 @@ dp_tx_capture_get_user_id(struct dp_pdev *dp_pdev, void *rx_desc_tlv)
  *
  * @dp_pdev: core txrx pdev context
  * @buf_addr_info: void pointer to monitor link descriptor buf addr info
+ * @mac_id: mac_id for which the link desc is released.
+ *
  * Return: QDF_STATUS
  */
 QDF_STATUS
 dp_rx_mon_link_desc_return(struct dp_pdev *dp_pdev,
 	hal_buff_addrinfo_t buf_addr_info, int mac_id)
 {
-	struct dp_srng *dp_srng;
 	hal_ring_handle_t hal_ring_hdl;
 	hal_soc_handle_t hal_soc;
 	QDF_STATUS status = QDF_STATUS_E_FAILURE;
@@ -111,8 +117,7 @@ dp_rx_mon_link_desc_return(struct dp_pdev *dp_pdev,
 
 	hal_soc = dp_pdev->soc->hal_soc;
 
-	dp_srng = &dp_pdev->soc->rxdma_mon_desc_ring[mac_id];
-	hal_ring_hdl = dp_srng->hal_srng;
+	hal_ring_hdl = dp_monitor_get_link_desc_ring(dp_pdev->soc, mac_id);
 
 	qdf_assert(hal_ring_hdl);
 
@@ -171,7 +176,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	union dp_rx_desc_list_elem_t **tail)
 {
 	struct dp_pdev *dp_pdev = dp_get_pdev_for_lmac_id(soc, mac_id);
-	void *rx_desc_tlv;
+	void *rx_desc_tlv, *first_rx_desc_tlv = NULL;
 	void *rx_msdu_link_desc;
 	qdf_nbuf_t msdu;
 	qdf_nbuf_t last;
@@ -191,6 +196,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	uint32_t rx_link_buf_info[HAL_RX_BUFFINFO_NUM_DWORDS];
 	struct cdp_mon_status *rs;
 	struct dp_mon_pdev *mon_pdev;
+	struct dp_mon_mac *mon_mac;
 
 	if (qdf_unlikely(!dp_pdev)) {
 		dp_rx_mon_dest_debug("%pK: pdev is null for mac_id = %d", soc, mac_id);
@@ -198,6 +204,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	}
 
 	mon_pdev = dp_pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(dp_pdev, mac_id);
 	msdu = 0;
 
 	last = NULL;
@@ -205,7 +212,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	hal_rx_reo_ent_buf_paddr_get(soc->hal_soc, rxdma_dst_ring_desc,
 				     &buf_info, &msdu_cnt);
 
-	rs = &mon_pdev->rx_mon_recv_status;
+	rs = &mon_mac->rx_mon_recv_status;
 	rs->cdp_rs_rxdma_err = false;
 	if ((hal_rx_reo_ent_rxdma_push_reason_get(rxdma_dst_ring_desc) ==
 		HAL_RX_WBM_RXDMA_PSH_RSN_ERROR)) {
@@ -219,7 +226,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 		   (rxdma_err == HAL_RXDMA_ERR_FCS &&
 		    mon_pdev->rx_pktlog_cbf))) {
 			drop_mpdu = true;
-			mon_pdev->rx_mon_stats.dest_mpdu_drop++;
+			mon_mac->rx_mon_stats.dest_mpdu_drop++;
 		}
 		rs->cdp_rs_rxdma_err = true;
 	}
@@ -228,16 +235,21 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 	is_first_msdu = true;
 
 	do {
+		if (!msdu_cnt) {
+			drop_mpdu = true;
+			DP_STATS_INC(dp_pdev, invalid_msdu_cnt, 1);
+		}
+
 		/* WAR for duplicate link descriptors received from HW */
-		if (qdf_unlikely(mon_pdev->mon_last_linkdesc_paddr ==
+		if (qdf_unlikely(mon_mac->mon_last_linkdesc_paddr ==
 		    buf_info.paddr)) {
-			mon_pdev->rx_mon_stats.dup_mon_linkdesc_cnt++;
+			mon_mac->rx_mon_stats.dup_mon_linkdesc_cnt++;
 			return rx_bufs_used;
 		}
 
 		rx_msdu_link_desc =
 			dp_rx_cookie_2_mon_link_desc(dp_pdev,
-						     buf_info, mac_id);
+						     &buf_info, mac_id);
 
 		qdf_assert_always(rx_msdu_link_desc);
 
@@ -258,7 +270,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 			buf_paddr = dp_rx_mon_get_paddr_from_desc(rx_desc);
 
 			/* WAR for duplicate buffers received from HW */
-			if (qdf_unlikely(mon_pdev->mon_last_buf_cookie ==
+			if (qdf_unlikely(mon_mac->mon_last_buf_cookie ==
 				msdu_list.sw_cookie[i] ||
 				DP_RX_MON_IS_BUFFER_ADDR_NULL(rx_desc) ||
 				msdu_list.paddr[i] != buf_paddr ||
@@ -267,8 +279,8 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 				 * buffers in this MPDU
 				 */
 				drop_mpdu = true;
-				mon_pdev->rx_mon_stats.dup_mon_buf_cnt++;
-				mon_pdev->mon_last_linkdesc_paddr =
+				mon_mac->rx_mon_stats.dup_mon_buf_cnt++;
+				mon_mac->mon_last_linkdesc_paddr =
 					buf_info.paddr;
 				continue;
 			}
@@ -286,13 +298,13 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 						     rx_desc->pool_id)) {
 				drop_mpdu = true;
 				msdu = NULL;
-				mon_pdev->mon_last_linkdesc_paddr =
+				mon_mac->mon_last_linkdesc_paddr =
 					buf_info.paddr;
 				goto next_msdu;
 			}
 
 			if (drop_mpdu) {
-				mon_pdev->mon_last_linkdesc_paddr =
+				mon_mac->mon_last_linkdesc_paddr =
 					buf_info.paddr;
 				dp_rx_mon_buffer_free(rx_desc);
 				msdu = NULL;
@@ -312,15 +324,14 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 					drop_mpdu = true;
 					dp_rx_mon_buffer_free(rx_desc);
 					msdu = NULL;
-					mon_pdev->mon_last_linkdesc_paddr =
+					mon_mac->mon_last_linkdesc_paddr =
 						buf_info.paddr;
 					goto next_msdu;
 				}
 
-				msdu_ppdu_id = hal_rx_hw_desc_get_ppduid_get(
-						soc->hal_soc,
-						rx_desc_tlv,
-						rxdma_dst_ring_desc);
+				msdu_ppdu_id = hal_rx_reo_ent_phy_ppdu_id_get(
+							soc->hal_soc,
+							rxdma_dst_ring_desc);
 				is_first_msdu = false;
 
 				dp_rx_mon_dest_debug("%pK: msdu_ppdu_id=%x",
@@ -347,12 +358,12 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 							  rx_desc_tlv);
 
 				if (*ppdu_id == msdu_ppdu_id)
-					mon_pdev->rx_mon_stats.ppdu_id_match++;
+					mon_mac->rx_mon_stats.ppdu_id_match++;
 				else
-					mon_pdev->rx_mon_stats.ppdu_id_mismatch
+					mon_mac->rx_mon_stats.ppdu_id_mismatch
 						++;
 
-				mon_pdev->mon_last_linkdesc_paddr =
+				mon_mac->mon_last_linkdesc_paddr =
 					buf_info.paddr;
 
 				if (dp_rx_mon_alloc_parent_buffer(head_msdu)
@@ -371,7 +382,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 						      rx_desc_tlv))
 				hal_rx_mon_hw_desc_get_mpdu_status(soc->hal_soc,
 					rx_desc_tlv,
-					&mon_pdev->ppdu_info.rx_status);
+					&mon_mac->ppdu_info.rx_status);
 
 			dp_rx_mon_parse_desc_buffer(soc,
 						    &(msdu_list.msdu_info[i]),
@@ -380,22 +391,23 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 						    &frag_len,
 						    &l2_hdr_offset,
 						    rx_desc_tlv,
+						    &first_rx_desc_tlv,
 						    &is_frag_non_raw, data);
-			if (!is_frag)
+			if (!is_frag && msdu_cnt)
 				msdu_cnt--;
 
 			dp_rx_mon_dest_debug("total_len %u frag_len %u flags %u",
 					     total_frag_len, frag_len,
 				      msdu_list.msdu_info[i].msdu_flags);
 
-			rx_pkt_offset = soc->rx_mon_pkt_tlv_size;
+			rx_pkt_offset = dp_rx_mon_get_rx_pkt_tlv_size(soc);
 
 			rx_buf_size = rx_pkt_offset + l2_hdr_offset
 					+ frag_len;
 
 			dp_rx_mon_buffer_set_pktlen(msdu, rx_buf_size);
 #if 0
-			/* Disble it.see packet on msdu done set to 0 */
+			/* Disable it.see packet on msdu done set to 0 */
 			/*
 			 * Check if DMA completed -- msdu_done is the
 			 * last bit to be written
@@ -431,7 +443,7 @@ dp_rx_mon_mpdu_pop(struct dp_soc *soc, uint32_t mac_id,
 			}
 
 next_msdu:
-			mon_pdev->mon_last_buf_cookie = msdu_list.sw_cookie[i];
+			mon_mac->mon_last_buf_cookie = msdu_list.sw_cookie[i];
 			rx_bufs_used++;
 			dp_rx_add_to_free_desc_list(head,
 				tail, rx_desc);
@@ -454,13 +466,332 @@ next_msdu:
 						   bm_action)
 						   != QDF_STATUS_SUCCESS)
 			dp_err_rl("monitor link desc return failed");
-	} while (buf_info.paddr && msdu_cnt);
+	} while (buf_info.paddr);
 
 	dp_rx_mon_init_tail_msdu(head_msdu, msdu, last, tail_msdu);
-	dp_rx_mon_remove_raw_frame_fcs_len(soc, head_msdu, tail_msdu);
+	dp_rx_mon_remove_raw_frame_fcs_len(soc,
+					   mon_pdev,
+					   &mon_mac->ppdu_info,
+					   head_msdu, tail_msdu);
 
 	return rx_bufs_used;
 }
+
+#if !defined(DISABLE_MON_CONFIG) && \
+	(defined(MON_ENABLE_DROP_FOR_NON_MON_PMAC) || \
+	 defined(MON_ENABLE_DROP_FOR_MAC))
+/**
+ * dp_rx_mon_drop_one_mpdu() - Drop one mpdu from one rxdma monitor destination
+ *			       ring.
+ * @pdev: DP pdev handle
+ * @mac_id: MAC id which is being currently processed
+ * @rxdma_dst_ring_desc: RXDMA monitor destination ring entry
+ * @head: HEAD if the rx_desc list to be freed
+ * @tail: TAIL of the rx_desc list to be freed
+ *
+ * Return: Number of msdus which are dropped.
+ */
+static int dp_rx_mon_drop_one_mpdu(struct dp_pdev *pdev,
+				   uint32_t mac_id,
+				   hal_rxdma_desc_t rxdma_dst_ring_desc,
+				   union dp_rx_desc_list_elem_t **head,
+				   union dp_rx_desc_list_elem_t **tail)
+{
+	struct dp_soc *soc = pdev->soc;
+	hal_soc_handle_t hal_soc = soc->hal_soc;
+	struct hal_buf_info buf_info;
+	uint32_t msdu_count = 0;
+	uint32_t rx_bufs_used = 0;
+	void *rx_msdu_link_desc;
+	struct hal_rx_msdu_list msdu_list;
+	uint16_t num_msdus;
+	qdf_nbuf_t nbuf;
+	uint32_t i;
+	uint8_t bm_action = HAL_BM_ACTION_PUT_IN_IDLE_LIST;
+	uint32_t rx_link_buf_info[HAL_RX_BUFFINFO_NUM_DWORDS];
+	struct rx_desc_pool *rx_desc_pool;
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, mac_id);
+
+	rx_desc_pool = dp_rx_get_mon_desc_pool(soc, mac_id, pdev->pdev_id);
+	hal_rx_reo_ent_buf_paddr_get(hal_soc, rxdma_dst_ring_desc,
+				     &buf_info, &msdu_count);
+
+	do {
+		rx_msdu_link_desc = dp_rx_cookie_2_mon_link_desc(pdev,
+								 &buf_info,
+								 mac_id);
+		if (qdf_unlikely(!rx_msdu_link_desc)) {
+			mon_mac->rx_mon_stats.mon_link_desc_invalid++;
+			return rx_bufs_used;
+		}
+
+		hal_rx_msdu_list_get(soc->hal_soc, rx_msdu_link_desc,
+				     &msdu_list, &num_msdus);
+
+		for (i = 0; i < num_msdus; i++) {
+			struct dp_rx_desc *rx_desc;
+			qdf_dma_addr_t buf_paddr;
+
+			rx_desc = dp_rx_get_mon_desc(soc,
+						     msdu_list.sw_cookie[i]);
+
+			if (qdf_unlikely(!rx_desc)) {
+				mon_mac->rx_mon_stats.
+						mon_rx_desc_invalid++;
+				continue;
+			}
+
+			nbuf = DP_RX_MON_GET_NBUF_FROM_DESC(rx_desc);
+			buf_paddr =
+				 dp_rx_mon_get_paddr_from_desc(rx_desc);
+
+			if (qdf_unlikely(!rx_desc->in_use || !nbuf ||
+					 msdu_list.paddr[i] !=
+					 buf_paddr)) {
+				mon_mac->rx_mon_stats.
+						mon_nbuf_sanity_err++;
+				continue;
+			}
+			rx_bufs_used++;
+
+			if (!rx_desc->unmapped) {
+				dp_rx_mon_buffer_unmap(soc, rx_desc,
+						       rx_desc_pool->buf_size);
+				rx_desc->unmapped = 1;
+			}
+
+			qdf_nbuf_free(nbuf);
+			dp_rx_add_to_free_desc_list(head, tail, rx_desc);
+
+			if (!(msdu_list.msdu_info[i].msdu_flags &
+			      HAL_MSDU_F_MSDU_CONTINUATION))
+				msdu_count--;
+		}
+
+		/*
+		 * Store the current link buffer into to the local
+		 * structure to be  used for release purpose.
+		 */
+		hal_rxdma_buff_addr_info_set(soc->hal_soc,
+					     rx_link_buf_info,
+					     buf_info.paddr,
+					     buf_info.sw_cookie,
+					     buf_info.rbm);
+
+		hal_rx_mon_next_link_desc_get(soc->hal_soc,
+					      rx_msdu_link_desc,
+					      &buf_info);
+		if (dp_rx_monitor_link_desc_return(pdev,
+						   (hal_buff_addrinfo_t)
+						   rx_link_buf_info,
+						   mac_id, bm_action) !=
+		    QDF_STATUS_SUCCESS)
+			dp_info_rl("monitor link desc return failed");
+	} while (buf_info.paddr && msdu_count);
+
+	return rx_bufs_used;
+}
+#endif
+
+#if !defined(DISABLE_MON_CONFIG) && defined(MON_ENABLE_DROP_FOR_NON_MON_PMAC)
+/**
+ * dp_rx_mon_check_n_drop_mpdu() - Check if the current MPDU is not from the
+ *				   PMAC which is being currently processed, and
+ *				   if yes, drop the MPDU.
+ * @pdev: DP pdev handle
+ * @mac_id: MAC id which is being currently processed
+ * @rxdma_dst_ring_desc: RXDMA monitor destination ring entry
+ * @head: HEAD if the rx_desc list to be freed
+ * @tail: TAIL of the rx_desc list to be freed
+ * @rx_bufs_dropped: Number of msdus dropped
+ * @ctx: dropping context
+ *
+ * Return: QDF_STATUS_SUCCESS, if the mpdu was to be dropped
+ *	   QDF_STATUS_E_INVAL/QDF_STATUS_E_FAILURE, if the mpdu was not dropped
+ */
+static QDF_STATUS
+dp_rx_mon_check_n_drop_mpdu(struct dp_pdev *pdev, uint32_t mac_id,
+			    hal_rxdma_desc_t rxdma_dst_ring_desc,
+			    union dp_rx_desc_list_elem_t **head,
+			    union dp_rx_desc_list_elem_t **tail,
+			    uint32_t *rx_bufs_dropped,
+			    enum dp_rx_mon_drop_ctx ctx)
+{
+	struct dp_soc *soc = pdev->soc;
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	uint8_t src_link_id;
+	QDF_STATUS status;
+	struct dp_mon_mac *dst_entry_mon_mac;
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, mac_id);
+
+	if (mon_pdev && mon_pdev->mon_dst_filter_reset)
+		goto drop_mpdu;
+
+	status = hal_rx_reo_ent_get_src_link_id(soc->hal_soc,
+						rxdma_dst_ring_desc,
+						&src_link_id);
+	if (QDF_IS_STATUS_ERROR(status))
+		return QDF_STATUS_E_INVAL;
+
+	dst_entry_mon_mac = dp_get_mon_mac(pdev, src_link_id);
+	if (ctx == DP_MON_DST_ENTRY_DROP_SCHEDULED_TIMER &&
+	    dst_entry_mon_mac->mon_chan_band != REG_BAND_UNKNOWN)
+		return QDF_STATUS_E_INVAL;
+	else if (ctx == DP_MON_DST_ENTRY_DROP_SCHEDULED_PROCESSING &&
+		 src_link_id == mon_mac->mac_id)
+		return QDF_STATUS_E_INVAL;
+
+drop_mpdu:
+	*rx_bufs_dropped = dp_rx_mon_drop_one_mpdu(pdev, mac_id,
+						   rxdma_dst_ring_desc,
+						   head, tail);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+dp_rx_mon_check_n_drop_mpdu(struct dp_pdev *pdev, uint32_t mac_id,
+			    hal_rxdma_desc_t rxdma_dst_ring_desc,
+			    union dp_rx_desc_list_elem_t **head,
+			    union dp_rx_desc_list_elem_t **tail,
+			    uint32_t *rx_bufs_dropped,
+			    enum dp_rx_mon_drop_ctx ctx)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+#endif
+
+#ifdef WLAN_FEATURE_DP_MON_DEST_RING_HISTORY
+static inline QDF_STATUS
+dp_rx_mon_add_mismatch_entry(struct dp_soc *soc, uint32_t ppdu_id,
+			     hal_rxdma_desc_t rxdma_dst_ring_desc,
+			     uint32_t mac_id)
+{
+	uint32_t idx, msdu_cnt;
+	void *old_link_desc;
+	void *current_link_desc;
+	struct hal_rx_msdu_list msdu_list;
+	uint16_t num_msdus;
+	qdf_nbuf_t nbuf;
+	union dp_rx_desc_list_elem_t *head = NULL;
+	union dp_rx_desc_list_elem_t *tail = NULL;
+	struct hal_buf_info buf_info;
+	struct dp_pdev *pdev = dp_get_pdev_for_lmac_id(soc, mac_id);
+	int count = 0, i;
+	struct dp_rx_desc *rx_desc;
+	struct dp_mon_dest_stats_record *record;
+	struct rx_desc_pool *rx_desc_pool;
+	struct dp_mon_dest_ring_history *mon_dest_history;
+
+	mon_dest_history = soc->mon_dest_ring_history[mac_id];
+	if (qdf_unlikely(!mon_dest_history))
+		return QDF_STATUS_E_FAILURE;
+
+	hal_rx_reo_ent_buf_paddr_get(soc->hal_soc,
+				     rxdma_dst_ring_desc,
+				     &buf_info, &msdu_cnt);
+	current_link_desc = dp_rx_cookie_2_mon_link_desc(pdev,
+							 &buf_info,
+							 mac_id);
+	if (!current_link_desc) {
+		dp_err_rl("invalid link desc");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	idx = dp_history_get_next_index(&mon_dest_history->index, 32);
+	record = &mon_dest_history->entry[idx];
+	old_link_desc = record->link_desc_va;
+	if (!old_link_desc)
+		goto fill_entry;
+
+	hal_rx_msdu_list_get(soc->hal_soc, old_link_desc,
+			     &msdu_list, &num_msdus);
+	for (i = 0; i < num_msdus; i++) {
+		rx_desc = dp_rx_get_mon_desc(soc,
+					     msdu_list.sw_cookie[i]);
+		if (!rx_desc) {
+			dp_err_rl("invalid rx desc");
+			continue;
+		}
+
+		if (rx_desc->unmapped == 0) {
+			rx_desc_pool = dp_rx_get_mon_desc_pool(soc,
+							       mac_id,
+							       pdev->pdev_id);
+			dp_rx_mon_buffer_unmap(soc, rx_desc,
+					       rx_desc_pool->buf_size);
+			rx_desc->unmapped = 1;
+		}
+
+		nbuf = DP_RX_MON_GET_NBUF_FROM_DESC(rx_desc);
+		qdf_nbuf_free(nbuf);
+		count++;
+		dp_rx_add_to_free_desc_list(&head, &tail, rx_desc);
+	}
+
+	dp_rx_buffers_replenish(soc, mac_id,
+				dp_rxdma_get_mon_buf_ring(pdev,
+							  mac_id),
+				dp_rx_get_mon_desc_pool(soc, mac_id,
+							pdev->pdev_id),
+				count, &head, &tail, false);
+
+fill_entry:
+	record->link_desc_va = current_link_desc;
+	record->ppdu_id = ppdu_id;
+	record->timestamp = qdf_get_log_timestamp();
+	qdf_mem_copy(record->ppdu_list,
+		     mon_dest_history->current_ppdu_list,
+		     sizeof(mon_dest_history->current_ppdu_list));
+	qdf_atomic_set(&mon_dest_history->ppdu_index, 0);
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+void dp_rx_mon_add_ppdu_id_list(struct dp_soc *soc, uint32_t ppdu_id,
+				uint32_t mac_id)
+{
+	struct dp_mon_dest_ring_history *dest_ring_hist;
+	int idx;
+
+	dest_ring_hist = soc->mon_dest_ring_history[mac_id];
+	idx = qdf_atomic_read(
+			&dest_ring_hist->ppdu_index);
+	dest_ring_hist->current_ppdu_list[idx] = ppdu_id;
+	qdf_atomic_inc(&dest_ring_hist->ppdu_index);
+	if (qdf_atomic_read(&dest_ring_hist->ppdu_index) >
+	    MON_DEST_RING_STUCK_MAX_CNT)
+		qdf_atomic_set(&dest_ring_hist->ppdu_index, 0);
+}
+
+static inline
+void dp_rx_mon_reset_ppdu_id_list(struct dp_soc *soc, uint32_t mac_id)
+{
+	struct dp_mon_dest_ring_history *dest_ring_hist;
+
+	dest_ring_hist = soc->mon_dest_ring_history[mac_id];
+	qdf_atomic_set(&dest_ring_hist->ppdu_index, 0);
+}
+#else
+static inline QDF_STATUS
+dp_rx_mon_add_mismatch_entry(struct dp_soc *soc, uint32_t ppdu_id,
+			     hal_rxdma_desc_t rxdma_dst_ring_desc,
+			     uint32_t mac_id)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline
+void dp_rx_mon_add_ppdu_id_list(struct dp_soc *soc, uint32_t ppdu_id,
+				uint32_t mac_id)
+{
+}
+
+static inline
+void dp_rx_mon_reset_ppdu_id_list(struct dp_soc *soc, uint32_t mac_id)
+{
+}
+#endif
 
 void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 			    uint32_t mac_id, uint32_t quota)
@@ -478,6 +809,8 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 	int mac_for_pdev = mac_id;
 	struct cdp_pdev_mon_stats *rx_mon_stats;
 	struct dp_mon_pdev *mon_pdev;
+	struct dp_mon_mac *mon_mac;
+	QDF_STATUS status;
 
 	if (!pdev) {
 		dp_rx_mon_dest_debug("%pK: pdev is null for mac_id = %d", soc, mac_id);
@@ -485,6 +818,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 	}
 
 	mon_pdev = pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
 	mon_dst_srng = dp_rxdma_get_mon_dst_ring(pdev, mac_for_pdev);
 
 	if (!mon_dst_srng || !hal_srng_initialized(mon_dst_srng)) {
@@ -497,28 +831,43 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 
 	qdf_assert((hal_soc && pdev));
 
-	qdf_spin_lock_bh(&mon_pdev->mon_lock);
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
 
 	if (qdf_unlikely(dp_srng_access_start(int_ctx, soc, mon_dst_srng))) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_ERROR,
 			  "%s %d : HAL Mon Dest Ring access Failed -- %pK",
 			  __func__, __LINE__, mon_dst_srng);
-		qdf_spin_unlock_bh(&mon_pdev->mon_lock);
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		return;
 	}
 
 	pdev_id = pdev->pdev_id;
-	ppdu_id = mon_pdev->ppdu_info.com_info.ppdu_id;
+	ppdu_id = mon_mac->ppdu_info.com_info.ppdu_id;
 	rx_bufs_used = 0;
-	rx_mon_stats = &mon_pdev->rx_mon_stats;
+	rx_mon_stats = &mon_mac->rx_mon_stats;
 
 	while (qdf_likely(rxdma_dst_ring_desc =
 		hal_srng_dst_peek(hal_soc, mon_dst_srng))) {
 		qdf_nbuf_t head_msdu, tail_msdu;
 		uint32_t npackets;
+		uint32_t rx_bufs_dropped;
 
+		rx_bufs_dropped = 0;
 		head_msdu = (qdf_nbuf_t)NULL;
 		tail_msdu = (qdf_nbuf_t)NULL;
+
+		if (QDF_STATUS_SUCCESS ==
+		    dp_rx_mon_check_n_drop_mpdu(
+				pdev, mac_id,
+				rxdma_dst_ring_desc,
+				&head, &tail,
+				&rx_bufs_dropped,
+				DP_MON_DST_ENTRY_DROP_SCHEDULED_PROCESSING)) {
+			/* Increment stats */
+			rx_bufs_used += rx_bufs_dropped;
+			hal_srng_dst_get_next(hal_soc, mon_dst_srng);
+			continue;
+		}
 
 		mpdu_rx_bufs_used =
 			dp_rx_mon_mpdu_pop(soc, mac_id,
@@ -528,37 +877,50 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 					   &head, &tail);
 
 		rx_bufs_used += mpdu_rx_bufs_used;
+		if (mpdu_rx_bufs_used) {
+			mon_mac->mon_dest_ring_stuck_cnt = 0;
+			dp_rx_mon_reset_ppdu_id_list(soc, mac_id);
+		} else {
+			mon_mac->mon_dest_ring_stuck_cnt++;
+			dp_rx_mon_add_ppdu_id_list(
+				soc,
+				mon_mac->ppdu_info.com_info.ppdu_id,
+				mac_id);
+		}
 
-		if (mpdu_rx_bufs_used)
-			mon_pdev->mon_dest_ring_stuck_cnt = 0;
-		else
-			mon_pdev->mon_dest_ring_stuck_cnt++;
-
-		if (mon_pdev->mon_dest_ring_stuck_cnt >
+		if (mon_mac->mon_dest_ring_stuck_cnt >
 		    MON_DEST_RING_STUCK_MAX_CNT) {
 			dp_info("destination ring stuck");
 			dp_info("ppdu_id status=%d dest=%d",
-				mon_pdev->ppdu_info.com_info.ppdu_id, ppdu_id);
+				mon_mac->ppdu_info.com_info.ppdu_id, ppdu_id);
 			rx_mon_stats->mon_rx_dest_stuck++;
-			mon_pdev->ppdu_info.com_info.ppdu_id = ppdu_id;
+			mon_mac->ppdu_info.com_info.ppdu_id = ppdu_id;
+			status = dp_rx_mon_add_mismatch_entry(
+							soc, ppdu_id,
+							rxdma_dst_ring_desc,
+							mac_id);
+			if (status == QDF_STATUS_SUCCESS) {
+				hal_srng_dst_get_next(hal_soc,
+						      mon_dst_srng);
+				mon_mac->mon_dest_ring_stuck_cnt = 0;
+				break;
+			}
+
 			continue;
 		}
 
-		if (ppdu_id != mon_pdev->ppdu_info.com_info.ppdu_id) {
+		if (ppdu_id != mon_mac->ppdu_info.com_info.ppdu_id) {
 			rx_mon_stats->stat_ring_ppdu_id_hist[
 				rx_mon_stats->ppdu_id_hist_idx] =
-				mon_pdev->ppdu_info.com_info.ppdu_id;
+				mon_mac->ppdu_info.com_info.ppdu_id;
 			rx_mon_stats->dest_ring_ppdu_id_hist[
 				rx_mon_stats->ppdu_id_hist_idx] = ppdu_id;
 			rx_mon_stats->ppdu_id_hist_idx =
 				(rx_mon_stats->ppdu_id_hist_idx + 1) &
 					(MAX_PPDU_ID_HIST - 1);
-			mon_pdev->mon_ppdu_status = DP_PPDU_STATUS_START;
-			qdf_mem_zero(&mon_pdev->ppdu_info.rx_status,
-				     sizeof(mon_pdev->ppdu_info.rx_status));
 			dp_rx_mon_dest_debug("%pK: ppdu_id %x != ppdu_info.com_info.ppdu_id %x",
 					     soc, ppdu_id,
-					     mon_pdev->ppdu_info.com_info.ppdu_id);
+					     mon_mac->ppdu_info.com_info.ppdu_id);
 			break;
 		}
 
@@ -574,7 +936,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 
 	dp_srng_access_end(int_ctx, soc, mon_dst_srng);
 
-	qdf_spin_unlock_bh(&mon_pdev->mon_lock);
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 
 	if (rx_bufs_used) {
 		rx_mon_stats->dest_ppdu_done++;
@@ -583,7 +945,7 @@ void dp_rx_mon_dest_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 								  mac_for_pdev),
 					dp_rx_get_mon_desc_pool(soc, mac_id,
 								pdev_id),
-					rx_bufs_used, &head, &tail);
+					rx_bufs_used, &head, &tail, false);
 	}
 }
 
@@ -628,7 +990,7 @@ dp_rx_pdev_mon_buf_buffers_alloc(struct dp_pdev *pdev, uint32_t mac_id,
 						 rx_desc_pool,
 						 num_entries,
 						 &desc_list,
-						 &tail);
+						 &tail, false);
 	}
 
 	return status;
@@ -644,7 +1006,7 @@ dp_rx_pdev_mon_buf_desc_pool_init(struct dp_pdev *pdev, uint32_t mac_id)
 	struct rx_desc_pool *rx_desc_pool;
 	uint32_t rx_desc_pool_size;
 	struct wlan_cfg_dp_soc_ctxt *soc_cfg_ctx = soc->wlan_cfg_ctx;
-	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, mac_id);
 
 	mon_buf_ring = &soc->rxdma_mon_buf_ring[mac_id];
 
@@ -670,9 +1032,9 @@ dp_rx_pdev_mon_buf_desc_pool_init(struct dp_pdev *pdev, uint32_t mac_id)
 
 	dp_rx_desc_pool_init(soc, mac_id, rx_desc_pool_size, rx_desc_pool);
 
-	mon_pdev->mon_last_linkdesc_paddr = 0;
+	mon_mac->mon_last_linkdesc_paddr = 0;
 
-	mon_pdev->mon_last_buf_cookie = DP_RX_DESC_COOKIE_MAX + 1;
+	mon_mac->mon_last_buf_cookie = DP_RX_DESC_COOKIE_MAX + 1;
 
 	/* Attach full monitor mode resources */
 	dp_full_mon_attach(pdev);
@@ -722,7 +1084,7 @@ void dp_rx_pdev_mon_buf_buffers_free(struct dp_pdev *pdev, uint32_t mac_id)
 	if (rx_desc_pool->rx_mon_dest_frag_enable)
 		dp_rx_desc_frag_free(soc, rx_desc_pool);
 	else
-		dp_rx_desc_nbuf_free(soc, rx_desc_pool);
+		dp_rx_desc_nbuf_free(soc, rx_desc_pool, true);
 }
 
 QDF_STATUS
@@ -756,7 +1118,8 @@ dp_rx_pdev_mon_buf_desc_pool_alloc(struct dp_pdev *pdev, uint32_t mac_id)
 
 #if !defined(DISABLE_MON_CONFIG) && defined(MON_ENABLE_DROP_FOR_MAC)
 uint32_t
-dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
+dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id,
+			      bool force_flush)
 {
 	struct dp_soc *soc = pdev->soc;
 	hal_rxdma_desc_t rxdma_dst_ring_desc;
@@ -765,18 +1128,12 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 	union dp_rx_desc_list_elem_t *head = NULL;
 	union dp_rx_desc_list_elem_t *tail = NULL;
 	uint32_t rx_bufs_used = 0;
-	void *rx_msdu_link_desc;
-	uint32_t msdu_count = 0;
-	uint16_t num_msdus;
-	struct hal_buf_info buf_info;
-	struct hal_rx_msdu_list msdu_list;
-	qdf_nbuf_t nbuf;
-	uint32_t i;
-	uint8_t bm_action = HAL_BM_ACTION_PUT_IN_IDLE_LIST;
-	uint32_t rx_link_buf_info[HAL_RX_BUFFINFO_NUM_DWORDS];
 	struct rx_desc_pool *rx_desc_pool;
 	uint32_t reap_cnt = 0;
+	uint32_t rx_bufs_dropped;
 	struct dp_mon_pdev *mon_pdev;
+	bool is_rxdma_dst_ring_common;
+	struct dp_mon_mac *mon_mac;
 
 	if (qdf_unlikely(!soc || !soc->hal_soc))
 		return reap_cnt;
@@ -788,29 +1145,125 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 
 	hal_soc = soc->hal_soc;
 	mon_pdev = pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
 
-	qdf_spin_lock_bh(&mon_pdev->mon_lock);
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
 
 	if (qdf_unlikely(hal_srng_access_start(hal_soc, mon_dst_srng))) {
-		qdf_spin_unlock_bh(&mon_pdev->mon_lock);
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
 		return reap_cnt;
 	}
 
 	rx_desc_pool = dp_rx_get_mon_desc_pool(soc, mac_id, pdev->pdev_id);
+	is_rxdma_dst_ring_common = dp_is_rxdma_dst_ring_common(pdev);
 
 	while ((rxdma_dst_ring_desc =
 		hal_srng_dst_peek(hal_soc, mon_dst_srng)) &&
-		reap_cnt < MON_DROP_REAP_LIMIT) {
+		(reap_cnt < MON_DROP_REAP_LIMIT || force_flush)) {
+		if (is_rxdma_dst_ring_common && !force_flush) {
+			if (QDF_STATUS_SUCCESS ==
+			    dp_rx_mon_check_n_drop_mpdu(
+				    pdev, mac_id,
+				    rxdma_dst_ring_desc,
+				    &head, &tail,
+				    &rx_bufs_dropped,
+				    DP_MON_DST_ENTRY_DROP_SCHEDULED_TIMER)) {
+				/* Increment stats */
+				rx_bufs_used += rx_bufs_dropped;
+			} else {
+				/*
+				 * If the mpdu was not dropped, we need to
+				 * wait for the entry to be processed, along
+				 * with the status ring entry for the other
+				 * mac. Hence we bail out here.
+				 */
+				break;
+			}
+		} else {
+			rx_bufs_used += dp_rx_mon_drop_one_mpdu(pdev, mac_id,
+								rxdma_dst_ring_desc,
+								&head, &tail);
+		}
+		reap_cnt++;
+		rxdma_dst_ring_desc = hal_srng_dst_get_next(hal_soc,
+							    mon_dst_srng);
+	}
 
-		hal_rx_reo_ent_buf_paddr_get(hal_soc, rxdma_dst_ring_desc,
-					     &buf_info, &msdu_count);
+	hal_srng_access_end(hal_soc, mon_dst_srng);
+
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
+
+	if (rx_bufs_used) {
+		dp_rx_buffers_replenish(soc, mac_id,
+					dp_rxdma_get_mon_buf_ring(pdev, mac_id),
+					rx_desc_pool,
+					rx_bufs_used, &head, &tail, false);
+	}
+
+	return reap_cnt;
+}
+#else
+#if defined(QCA_SUPPORT_FULL_MON) && defined(WIFI_MONITOR_SUPPORT)
+uint32_t
+dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
+{
+	struct dp_soc *soc = pdev->soc;
+	hal_rxdma_desc_t rxdma_dst_ring_desc;
+	hal_soc_handle_t hal_soc;
+	void *mon_dst_srng;
+	union dp_rx_desc_list_elem_t *head = NULL;
+	union dp_rx_desc_list_elem_t *tail = NULL;
+	uint32_t rx_bufs_used = 0;
+	void *rx_msdu_link_desc;
+	uint16_t num_msdus;
+	struct hal_rx_msdu_list msdu_list;
+	qdf_nbuf_t nbuf = NULL;
+	uint32_t i;
+	uint8_t bm_action = HAL_BM_ACTION_PUT_IN_IDLE_LIST;
+	uint32_t rx_link_buf_info[HAL_RX_BUFFINFO_NUM_DWORDS];
+	struct rx_desc_pool *rx_desc_pool = NULL;
+	uint32_t reap_cnt = 0;
+	struct dp_mon_pdev *mon_pdev;
+	struct hal_rx_mon_desc_info *desc_info;
+	struct dp_mon_mac *mon_mac;
+
+	if (qdf_unlikely(!soc || !soc->hal_soc))
+		return reap_cnt;
+
+	mon_dst_srng = dp_rxdma_get_mon_dst_ring(pdev, mac_id);
+
+	if (qdf_unlikely(!mon_dst_srng || !hal_srng_initialized(mon_dst_srng)))
+		return reap_cnt;
+
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
+	hal_soc = soc->hal_soc;
+	mon_pdev = pdev->monitor_pdev;
+	desc_info = mon_pdev->mon_desc;
+
+	rx_desc_pool = dp_rx_get_mon_desc_pool(soc, mac_id, pdev->pdev_id);
+
+	while ((rxdma_dst_ring_desc =
+		hal_srng_dst_peek(hal_soc, mon_dst_srng))) {
+		qdf_mem_zero(desc_info, sizeof(struct hal_rx_mon_desc_info));
+		hal_rx_sw_mon_desc_info_get((struct hal_soc *)soc->hal_soc,
+					    (void *)rxdma_dst_ring_desc,
+					    (void *)desc_info);
+
+		if (desc_info->end_of_ppdu) {
+			rxdma_dst_ring_desc =
+				hal_srng_dst_get_next(hal_soc, mon_dst_srng);
+			continue;
+		}
 
 		do {
-			rx_msdu_link_desc = dp_rx_cookie_2_mon_link_desc(pdev,
-							      buf_info, mac_id);
+			rx_msdu_link_desc =
+				dp_rx_cookie_2_mon_link_desc(pdev,
+							     &desc_info->
+							     link_desc,
+							     mac_id);
 
 			if (qdf_unlikely(!rx_msdu_link_desc)) {
-				mon_pdev->rx_mon_stats.mon_link_desc_invalid++;
+				mon_mac->rx_mon_stats.mon_link_desc_invalid++;
 				goto next_entry;
 			}
 
@@ -821,11 +1274,12 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 				struct dp_rx_desc *rx_desc;
 				qdf_dma_addr_t buf_paddr;
 
-				rx_desc = dp_rx_get_mon_desc(soc,
-							msdu_list.sw_cookie[i]);
+				rx_desc =
+					dp_rx_get_mon_desc(soc, msdu_list.
+							   sw_cookie[i]);
 
 				if (qdf_unlikely(!rx_desc)) {
-					mon_pdev->rx_mon_stats.
+					mon_mac->rx_mon_stats.
 							mon_rx_desc_invalid++;
 					continue;
 				}
@@ -837,7 +1291,7 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 				if (qdf_unlikely(!rx_desc->in_use || !nbuf ||
 						 msdu_list.paddr[i] !=
 						 buf_paddr)) {
-					mon_pdev->rx_mon_stats.
+					mon_mac->rx_mon_stats.
 							mon_nbuf_sanity_err++;
 					continue;
 				}
@@ -845,17 +1299,18 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 
 				if (!rx_desc->unmapped) {
 					dp_rx_mon_buffer_unmap(soc, rx_desc,
-							rx_desc_pool->buf_size);
+							       rx_desc_pool->
+							       buf_size);
 					rx_desc->unmapped = 1;
 				}
 
-				qdf_nbuf_free(nbuf);
+				dp_rx_mon_buffer_free(rx_desc);
 				dp_rx_add_to_free_desc_list(&head, &tail,
 							    rx_desc);
 
 				if (!(msdu_list.msdu_info[i].msdu_flags &
 				      HAL_MSDU_F_MSDU_CONTINUATION))
-					msdu_count--;
+					desc_info->msdu_count--;
 			}
 
 			/*
@@ -864,20 +1319,21 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 			 */
 			hal_rxdma_buff_addr_info_set(soc->hal_soc,
 						     rx_link_buf_info,
-						     buf_info.paddr,
-						     buf_info.sw_cookie,
-						     buf_info.rbm);
+						     desc_info->link_desc.paddr,
+						     desc_info->link_desc.
+						     sw_cookie,
+						     desc_info->link_desc.rbm);
 
 			hal_rx_mon_next_link_desc_get(soc->hal_soc,
 						      rx_msdu_link_desc,
-						      &buf_info);
+						      &desc_info->link_desc);
 			if (dp_rx_monitor_link_desc_return(pdev,
 							   (hal_buff_addrinfo_t)
 							   rx_link_buf_info,
 							   mac_id, bm_action) !=
 			    QDF_STATUS_SUCCESS)
 				dp_info_rl("monitor link desc return failed");
-		} while (buf_info.paddr && msdu_count);
+		} while (desc_info->link_desc.paddr);
 
 next_entry:
 		reap_cnt++;
@@ -885,19 +1341,22 @@ next_entry:
 							    mon_dst_srng);
 	}
 
-	hal_srng_access_end(hal_soc, mon_dst_srng);
-
-	qdf_spin_unlock_bh(&mon_pdev->mon_lock);
-
 	if (rx_bufs_used) {
 		dp_rx_buffers_replenish(soc, mac_id,
 					dp_rxdma_get_mon_buf_ring(pdev, mac_id),
 					rx_desc_pool,
-					rx_bufs_used, &head, &tail);
+					rx_bufs_used, &head, &tail, false);
 	}
 
 	return reap_cnt;
 }
+#else
+uint32_t
+dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
+{
+	return 0;
+}
+#endif
 #endif
 
 static void
@@ -930,7 +1389,7 @@ dp_rx_pdev_mon_dest_desc_pool_init(struct dp_pdev *pdev, uint32_t mac_for_pdev)
 		return;
 
 	dp_rx_pdev_mon_buf_desc_pool_init(pdev, mac_for_pdev);
-	dp_link_desc_ring_replenish(soc, mac_for_pdev);
+	dp_link_desc_ring_replenish(soc, mac_for_pdev, true);
 }
 
 static void
@@ -1036,6 +1495,121 @@ dp_mon_dest_srng_drop_for_mac(struct dp_pdev *pdev, uint32_t mac_id)
 	return 0;
 }
 #endif
+
+#if !defined(DISABLE_MON_CONFIG) && defined(MON_ENABLE_DROP_FOR_NON_MON_PMAC)
+static QDF_STATUS
+dp_rx_mon_check_n_drop_mpdu(struct dp_pdev *pdev, uint32_t mac_id,
+			    hal_rxdma_desc_t rxdma_dst_ring_desc,
+			    union dp_rx_desc_list_elem_t **head,
+			    union dp_rx_desc_list_elem_t **tail,
+			    uint32_t *rx_bufs_dropped,
+			    enum dp_rx_mon_drop_ctx ctx)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+#endif
+#endif
+
+#ifdef WLAN_SOFTUMAC_SUPPORT
+static void dp_mon_hw_link_desc_bank_free(struct dp_soc *soc, uint32_t mac_id)
+{
+	struct qdf_mem_multi_page_t *pages;
+
+	pages = dp_monitor_get_link_desc_pages(soc, mac_id);
+	if (!pages) {
+		dp_err("can not get mon link desc pages");
+		QDF_ASSERT(0);
+		return;
+	}
+
+	if (pages->dma_pages) {
+		wlan_minidump_remove((void *)
+				     pages->dma_pages->page_v_addr_start,
+				     pages->num_pages * pages->page_size,
+				     soc->ctrl_psoc,
+				     WLAN_MD_DP_SRNG_SW2RXDMA_LINK_RING,
+				     "mon hw_link_desc_bank");
+		dp_desc_multi_pages_mem_free(soc, QDF_DP_HW_LINK_DESC_TYPE,
+					     pages, 0, false);
+	}
+}
+
+static QDF_STATUS
+dp_mon_hw_link_desc_bank_alloc(struct dp_soc *soc, uint32_t mac_id)
+{
+	struct qdf_mem_multi_page_t *pages;
+	uint32_t *total_link_descs, total_mem_size;
+	uint32_t num_entries;
+	uint32_t max_alloc_size = wlan_cfg_max_alloc_size(soc->wlan_cfg_ctx);
+	int link_desc_size = hal_get_link_desc_size(soc->hal_soc);
+	int link_desc_align = hal_get_link_desc_align(soc->hal_soc);
+	uint8_t minidump_str[MINIDUMP_STR_SIZE];
+
+	pages = dp_monitor_get_link_desc_pages(soc, mac_id);
+	if (!pages) {
+		dp_err("can not get mon link desc pages");
+		QDF_ASSERT(0);
+		return QDF_STATUS_E_FAULT;
+	}
+
+	/* If link descriptor banks are allocated, return from here */
+	if (pages->num_pages)
+		return QDF_STATUS_SUCCESS;
+
+	num_entries = dp_monitor_get_num_link_desc_ring_entries(soc, mac_id);
+	total_link_descs = dp_monitor_get_total_link_descs(soc, mac_id);
+	qdf_str_lcopy(minidump_str, "mon_link_desc_bank",
+		      MINIDUMP_STR_SIZE);
+
+	/* Round up to power of 2 */
+	*total_link_descs = 1;
+	while (*total_link_descs < num_entries)
+		*total_link_descs <<= 1;
+
+	dp_init_info("%pK: total_link_descs: %u, link_desc_size: %d",
+		     soc, *total_link_descs, link_desc_size);
+
+	total_mem_size =  *total_link_descs * link_desc_size;
+	total_mem_size += link_desc_align;
+
+	dp_init_info("%pK: total_mem_size: %d", soc, total_mem_size);
+
+	dp_set_max_page_size(pages, max_alloc_size);
+	dp_desc_multi_pages_mem_alloc(soc, QDF_DP_HW_LINK_DESC_TYPE,
+				      pages, link_desc_size,
+				      *total_link_descs, 0, false);
+
+	if (!pages->num_pages) {
+		dp_err("Multi page alloc fail for mon hw link desc pool");
+		return QDF_STATUS_E_FAULT;
+	}
+
+	wlan_minidump_log(pages->dma_pages->page_v_addr_start,
+			  pages->num_pages * pages->page_size,
+			  soc->ctrl_psoc,
+			  WLAN_MD_DP_SRNG_SW2RXDMA_LINK_RING,
+			  "mon hw_link_desc_bank");
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void
+dp_mon_link_desc_ring_replenish(struct dp_soc *soc, int mac_id)
+{
+	dp_link_desc_ring_replenish(soc, mac_id, true);
+}
+#else
+static QDF_STATUS
+dp_mon_hw_link_desc_bank_alloc(struct dp_soc *soc, uint32_t mac_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static void
+dp_mon_hw_link_desc_bank_free(struct dp_soc *soc, uint32_t mac_id) {}
+
+static void
+dp_mon_link_desc_ring_replenish(struct dp_soc *soc, int mac_id) {}
 #endif
 
 static void
@@ -1046,6 +1620,7 @@ dp_rx_pdev_mon_cmn_desc_pool_free(struct dp_pdev *pdev, int mac_id)
 	int mac_for_pdev = dp_get_lmac_id_for_pdev_id(soc, mac_id, pdev_id);
 
 	dp_rx_pdev_mon_status_desc_pool_free(pdev, mac_for_pdev);
+	dp_mon_hw_link_desc_bank_free(soc, mac_for_pdev);
 	dp_rx_pdev_mon_dest_desc_pool_free(pdev, mac_for_pdev);
 }
 
@@ -1053,7 +1628,7 @@ void dp_rx_pdev_mon_desc_pool_free(struct dp_pdev *pdev)
 {
 	int mac_id;
 
-	for (mac_id = 0; mac_id < NUM_RXDMA_RINGS_PER_PDEV; mac_id++)
+	for (mac_id = 0; mac_id < NUM_RXDMA_STATUS_RINGS_PER_PDEV; mac_id++)
 		dp_rx_pdev_mon_cmn_desc_pool_free(pdev, mac_id);
 }
 
@@ -1069,16 +1644,6 @@ dp_rx_pdev_mon_cmn_desc_pool_deinit(struct dp_pdev *pdev, int mac_id)
 	dp_rx_pdev_mon_dest_desc_pool_deinit(pdev, mac_for_pdev);
 }
 
-void
-dp_rx_pdev_mon_desc_pool_deinit(struct dp_pdev *pdev)
-{
-	int mac_id;
-
-	for (mac_id = 0; mac_id < NUM_RXDMA_RINGS_PER_PDEV; mac_id++)
-		dp_rx_pdev_mon_cmn_desc_pool_deinit(pdev, mac_id);
-	qdf_spinlock_destroy(&pdev->monitor_pdev->mon_lock);
-}
-
 static void
 dp_rx_pdev_mon_cmn_desc_pool_init(struct dp_pdev *pdev, int mac_id)
 {
@@ -1087,8 +1652,47 @@ dp_rx_pdev_mon_cmn_desc_pool_init(struct dp_pdev *pdev, int mac_id)
 
 	mac_for_pdev = dp_get_lmac_id_for_pdev_id(soc, mac_id, pdev->pdev_id);
 	dp_rx_pdev_mon_status_desc_pool_init(pdev, mac_for_pdev);
+	dp_mon_link_desc_ring_replenish(soc, mac_for_pdev);
 
 	dp_rx_pdev_mon_dest_desc_pool_init(pdev, mac_for_pdev);
+}
+
+#ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
+static inline void
+dp_rx_lpc_lock_create(struct dp_mon_mac *mon_mac)
+{
+	qdf_spinlock_create(&mon_mac->lpc_lock);
+}
+
+static inline void
+dp_rx_lpc_lock_destroy(struct dp_mon_mac *mon_mac)
+{
+	qdf_spinlock_destroy(&mon_mac->lpc_lock);
+}
+#else
+static inline void
+dp_rx_lpc_lock_create(struct dp_mon_mac *mon_mac)
+{
+}
+
+static inline void
+dp_rx_lpc_lock_destroy(struct dp_mon_mac *mon_mac)
+{
+}
+#endif
+
+#if defined(FEATURE_ML_MONITOR_MODE_SUPPORT) || \
+	defined(FEATURE_ML_LOCAL_PKT_CAPTURE)
+void
+dp_rx_pdev_mon_desc_pool_deinit(struct dp_pdev *pdev)
+{
+	int mac_id;
+
+	for (mac_id = 0; mac_id < NUM_RXDMA_STATUS_RINGS_PER_PDEV; mac_id++) {
+		dp_rx_pdev_mon_cmn_desc_pool_deinit(pdev, mac_id);
+		qdf_spinlock_destroy(&pdev->monitor_pdev->mon_mac[mac_id].mon_lock);
+		dp_rx_lpc_lock_destroy(&pdev->monitor_pdev->mon_mac[mac_id]);
+	}
 }
 
 void
@@ -1096,30 +1700,57 @@ dp_rx_pdev_mon_desc_pool_init(struct dp_pdev *pdev)
 {
 	int mac_id;
 
-	for (mac_id = 0; mac_id < NUM_RXDMA_RINGS_PER_PDEV; mac_id++)
+	for (mac_id = 0; mac_id < NUM_RXDMA_STATUS_RINGS_PER_PDEV; mac_id++) {
 		dp_rx_pdev_mon_cmn_desc_pool_init(pdev, mac_id);
-	qdf_spinlock_create(&pdev->monitor_pdev->mon_lock);
+		qdf_spinlock_create(&pdev->monitor_pdev->mon_mac[mac_id].mon_lock);
+		dp_rx_lpc_lock_create(&pdev->monitor_pdev->mon_mac[mac_id]);
+	}
 }
-
-static void
-dp_rx_pdev_mon_cmn_buffers_free(struct dp_pdev *pdev, int mac_id)
+#else
+void
+dp_rx_pdev_mon_desc_pool_deinit(struct dp_pdev *pdev)
 {
-	uint8_t pdev_id = pdev->pdev_id;
-	int mac_for_pdev;
+	int mac_id;
 
-	mac_for_pdev = dp_get_lmac_id_for_pdev_id(pdev->soc, mac_id, pdev_id);
-	dp_rx_pdev_mon_status_buffers_free(pdev, mac_for_pdev);
-
-	dp_rx_pdev_mon_dest_buffers_free(pdev, mac_for_pdev);
+	for (mac_id = 0; mac_id < NUM_RXDMA_STATUS_RINGS_PER_PDEV; mac_id++)
+		dp_rx_pdev_mon_cmn_desc_pool_deinit(pdev, mac_id);
+	qdf_spinlock_destroy(&pdev->monitor_pdev->mon_mac.mon_lock);
+	dp_rx_lpc_lock_destroy(&pdev->monitor_pdev->mon_mac);
 }
+
+void
+dp_rx_pdev_mon_desc_pool_init(struct dp_pdev *pdev)
+{
+	int mac_id;
+
+	for (mac_id = 0; mac_id < NUM_RXDMA_STATUS_RINGS_PER_PDEV; mac_id++)
+		dp_rx_pdev_mon_cmn_desc_pool_init(pdev, mac_id);
+	qdf_spinlock_create(&pdev->monitor_pdev->mon_mac.mon_lock);
+	dp_rx_lpc_lock_create(&pdev->monitor_pdev->mon_mac);
+}
+#endif
 
 void
 dp_rx_pdev_mon_buffers_free(struct dp_pdev *pdev)
 {
 	int mac_id;
+	int mac_for_pdev;
+	uint8_t pdev_id = pdev->pdev_id;
+	struct wlan_cfg_dp_soc_ctxt *soc_cfg_ctx = pdev->soc->wlan_cfg_ctx;
 
-	for (mac_id = 0; mac_id < NUM_RXDMA_RINGS_PER_PDEV; mac_id++)
-		dp_rx_pdev_mon_cmn_buffers_free(pdev, mac_id);
+	for (mac_id = 0; mac_id < soc_cfg_ctx->num_rxdma_status_rings_per_pdev;
+	     mac_id++) {
+		mac_for_pdev = dp_get_lmac_id_for_pdev_id(pdev->soc, mac_id,
+							  pdev_id);
+		dp_rx_pdev_mon_status_buffers_free(pdev, mac_for_pdev);
+	}
+
+	for (mac_id = 0; mac_id < soc_cfg_ctx->num_rxdma_dst_rings_per_pdev;
+	     mac_id++) {
+		mac_for_pdev = dp_get_lmac_id_for_pdev_id(pdev->soc, mac_id,
+							  pdev_id);
+		dp_rx_pdev_mon_dest_buffers_free(pdev, mac_for_pdev);
+	}
 	pdev->monitor_pdev->pdev_mon_init = 0;
 }
 
@@ -1178,12 +1809,23 @@ dp_rx_pdev_mon_cmn_desc_pool_alloc(struct dp_pdev *pdev, int mac_id)
 		goto fail;
 	}
 
+	/* Allocate hw link desc bank for monitor mode for
+	 * SOFTUMAC architecture.
+	 */
+	status = dp_mon_hw_link_desc_bank_alloc(soc, mac_for_pdev);
+	if (!QDF_IS_STATUS_SUCCESS(status)) {
+		dp_err("dp_mon_hw_link_desc_bank_alloc() failed");
+		goto mon_status_dealloc;
+	}
+
 	status = dp_rx_pdev_mon_dest_desc_pool_alloc(pdev, mac_for_pdev);
 	if (!QDF_IS_STATUS_SUCCESS(status))
-		goto mon_status_dealloc;
+		goto link_desc_bank_free;
 
 	return status;
 
+link_desc_bank_free:
+	dp_mon_hw_link_desc_bank_free(soc, mac_for_pdev);
 mon_status_dealloc:
 	dp_rx_pdev_mon_status_desc_pool_free(pdev, mac_for_pdev);
 fail:
@@ -1196,10 +1838,10 @@ dp_rx_pdev_mon_desc_pool_alloc(struct dp_pdev *pdev)
 	QDF_STATUS status;
 	int mac_id, count;
 
-	for (mac_id = 0; mac_id < NUM_RXDMA_RINGS_PER_PDEV; mac_id++) {
+	for (mac_id = 0; mac_id < NUM_RXDMA_STATUS_RINGS_PER_PDEV; mac_id++) {
 		status = dp_rx_pdev_mon_cmn_desc_pool_alloc(pdev, mac_id);
 		if (!QDF_IS_STATUS_SUCCESS(status)) {
-			dp_rx_mon_dest_err("%pK: %d failed\n",
+			dp_rx_mon_dest_err("%pK: %d failed",
 					   pdev->soc, mac_id);
 
 			for (count = 0; count < mac_id; count++)
@@ -1211,15 +1853,59 @@ dp_rx_pdev_mon_desc_pool_alloc(struct dp_pdev *pdev)
 	return status;
 }
 
+#ifdef QCA_WIFI_MONITOR_MODE_NO_MSDU_START_TLV_SUPPORT
+static inline void
+hal_rx_populate_buf_info(struct dp_soc *soc,
+			 struct hal_rx_mon_dest_buf_info *buf_info,
+			 void *rx_desc)
+{
+	hal_rx_priv_info_get_from_tlv(soc->hal_soc, rx_desc,
+				      (uint8_t *)buf_info,
+				      sizeof(*buf_info));
+}
+
+static inline uint8_t
+hal_rx_frag_msdu_get_l2_hdr_offset(struct dp_soc *soc,
+				   struct hal_rx_mon_dest_buf_info *buf_info,
+				   void *rx_desc, bool is_first_frag)
+{
+	if (is_first_frag)
+		return buf_info->l2_hdr_pad;
+	else
+		return DP_RX_MON_RAW_L2_HDR_PAD_BYTE;
+}
+#else
+static inline void
+hal_rx_populate_buf_info(struct dp_soc *soc,
+			 struct hal_rx_mon_dest_buf_info *buf_info,
+			 void *rx_desc)
+{
+	if (hal_rx_tlv_decap_format_get(soc->hal_soc, rx_desc) ==
+	    HAL_HW_RX_DECAP_FORMAT_RAW)
+		buf_info->is_decap_raw = 1;
+
+	if (hal_rx_tlv_mpdu_len_err_get(soc->hal_soc, rx_desc))
+		buf_info->mpdu_len_err = 1;
+}
+
+static inline uint8_t
+hal_rx_frag_msdu_get_l2_hdr_offset(struct dp_soc *soc,
+				   struct hal_rx_mon_dest_buf_info *buf_info,
+				   void *rx_desc, bool is_first_frag)
+{
+	return hal_rx_msdu_end_l3_hdr_padding_get(soc->hal_soc, rx_desc);
+}
+#endif
+
 static inline
-void dp_rx_msdus_set_payload(struct dp_soc *soc, qdf_nbuf_t msdu)
+void dp_rx_msdus_set_payload(struct dp_soc *soc, qdf_nbuf_t msdu,
+			     uint8_t l2_hdr_offset)
 {
 	uint8_t *data;
-	uint32_t rx_pkt_offset, l2_hdr_offset;
+	uint32_t rx_pkt_offset;
 
 	data = qdf_nbuf_data(msdu);
-	rx_pkt_offset = soc->rx_mon_pkt_tlv_size;
-	l2_hdr_offset = hal_rx_msdu_end_l3_hdr_padding_get(soc->hal_soc, data);
+	rx_pkt_offset = dp_rx_mon_get_rx_pkt_tlv_size(soc);
 	qdf_nbuf_pull_head(msdu, rx_pkt_offset + l2_hdr_offset);
 }
 
@@ -1231,7 +1917,8 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 				   struct cdp_mon_status *rx_status)
 {
 	qdf_nbuf_t msdu, mpdu_buf, prev_buf, msdu_orig, head_frag_list;
-	uint32_t decap_format, wifi_hdr_len, sec_hdr_len, msdu_llc_len,
+	qdf_nbuf_t first_rx_msdu;
+	uint32_t wifi_hdr_len, sec_hdr_len, msdu_llc_len,
 		mpdu_buf_len, decap_hdr_pull_bytes, frag_list_sum_len, dir,
 		is_amsdu, is_first_frag, amsdu_pad;
 	void *rx_desc;
@@ -1241,6 +1928,9 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	struct ieee80211_qoscntl *qos;
 	struct dp_pdev *dp_pdev = dp_get_pdev_for_lmac_id(soc, mac_id);
 	struct dp_mon_pdev *mon_pdev;
+	struct hal_rx_mon_dest_buf_info buf_info;
+	uint8_t l2_hdr_offset;
+	struct dp_mon_mac *mon_mac;
 
 	head_frag_list = NULL;
 	mpdu_buf = NULL;
@@ -1252,6 +1942,7 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	}
 
 	mon_pdev = dp_pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(dp_pdev, mac_id);
 
 	/* The nbuf has been pulled just beyond the status and points to the
 	 * payload
@@ -1260,10 +1951,13 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 		goto mpdu_stitch_fail;
 
 	msdu_orig = head_msdu;
+	first_rx_msdu = DP_RX_MON_FIRST_RX_MSDU_IN_LIST(head_msdu);
 
-	rx_desc = qdf_nbuf_data(msdu_orig);
+	rx_desc = qdf_nbuf_data(first_rx_msdu);
+	qdf_mem_zero(&buf_info, sizeof(buf_info));
+	hal_rx_populate_buf_info(soc, &buf_info, rx_desc);
 
-	if (hal_rx_tlv_mpdu_len_err_get(soc->hal_soc, rx_desc)) {
+	if (buf_info.mpdu_len_err) {
 		/* It looks like there is some issue on MPDU len err */
 		/* Need further investigate if drop the packet */
 		DP_STATS_INC(dp_pdev, dropped.mon_rx_drop, 1);
@@ -1274,50 +1968,41 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 
 	rx_status->cdp_rs_fcs_err = hal_rx_tlv_mpdu_fcs_err_get(soc->hal_soc,
 								rx_desc);
-	mon_pdev->ppdu_info.rx_status.rs_fcs_err = rx_status->cdp_rs_fcs_err;
+	mon_mac->ppdu_info.rx_status.rs_fcs_err = rx_status->cdp_rs_fcs_err;
 
 	/* Fill out the rx_status from the PPDU start and end fields */
 	/*   HAL_RX_GET_PPDU_STATUS(soc, mac_id, rx_status); */
 
-	rx_desc = qdf_nbuf_data(head_msdu);
-
-	decap_format = hal_rx_tlv_decap_format_get(soc->hal_soc, rx_desc);
+	rx_desc = qdf_nbuf_data(first_rx_msdu);
 
 	/* Easy case - The MSDU status indicates that this is a non-decapped
 	 * packet in RAW mode.
 	 */
-	if (decap_format == HAL_HW_RX_DECAP_FORMAT_RAW) {
+	if (buf_info.is_decap_raw) {
 		/* Note that this path might suffer from headroom unavailabilty
 		 * - but the RX status is usually enough
 		 */
-
-		dp_rx_msdus_set_payload(soc, head_msdu);
-
-			dp_rx_mon_dest_debug("%pK: decap format raw head %pK head->next %pK last_msdu %pK last_msdu->next %pK",
-					     soc, head_msdu, head_msdu->next,
-					     last_msdu, last_msdu->next);
-
 		mpdu_buf = head_msdu;
 
-		prev_buf = mpdu_buf;
-
 		frag_list_sum_len = 0;
-		msdu = qdf_nbuf_next(head_msdu);
+		msdu = first_rx_msdu;
 		is_first_frag = 1;
 
 		while (msdu) {
+			l2_hdr_offset = hal_rx_frag_msdu_get_l2_hdr_offset(
+							soc, &buf_info,
+							rx_desc, false);
+			dp_rx_msdus_set_payload(soc, msdu, l2_hdr_offset);
 
-			dp_rx_msdus_set_payload(soc, msdu);
-
-			if (is_first_frag) {
+			/* Find the 1st msdu to append in mpdu_buf->frag_list */
+			if (msdu != head_msdu && is_first_frag) {
 				is_first_frag = 0;
 				head_frag_list  = msdu;
 			}
 
-			frag_list_sum_len += qdf_nbuf_len(msdu);
-
-			/* Maintain the linking of the cloned MSDUS */
-			qdf_nbuf_set_next_ext(prev_buf, msdu);
+			/* calculate frag_list length */
+			if (!is_first_frag)
+				frag_list_sum_len += qdf_nbuf_len(msdu);
 
 			/* Move to the next */
 			prev_buf = msdu;
@@ -1350,6 +2035,9 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	rx_desc = qdf_nbuf_data(head_msdu);
 
 	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
+
+	if (!hdr_desc)
+		goto mpdu_stitch_fail;
 
 	dp_rx_mon_dest_debug("%pK: decap format not raw", soc);
 
@@ -1386,6 +2074,11 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	}
 	wifi_hdr_len += sec_hdr_len;
 
+	/*Calculate +HTC/ORDER header length based on 'Order'
+	 */
+	if (wh->i_fc[1] & IEEE80211_FC1_ORDER)
+		wifi_hdr_len += 4;
+
 	/* MSDU related stuff LLC - AMSDU subframe header etc */
 	msdu_llc_len = is_amsdu ? (14 + 8) : 8;
 
@@ -1396,7 +2089,7 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 
 	/* Allocate a new nbuf for holding the 802.11 header retrieved from the
 	 * status of the now decapped first msdu. Leave enough headroom for
-	 * accomodating any radio-tap /prism like PHY header
+	 * accommodating any radio-tap /prism like PHY header
 	 */
 	mpdu_buf = qdf_nbuf_alloc(soc->osdev,
 				  MAX_MONITOR_HEADER + mpdu_buf_len,
@@ -1463,7 +2156,11 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
 		dest += amsdu_pad;
 		qdf_mem_copy(dest, hdr_desc, msdu_llc_len);
 
-		dp_rx_msdus_set_payload(soc, msdu);
+		l2_hdr_offset = hal_rx_frag_msdu_get_l2_hdr_offset(soc,
+								   &buf_info,
+								   rx_desc,
+								   true);
+		dp_rx_msdus_set_payload(soc, msdu, l2_hdr_offset);
 
 		/* Push the MSDU buffer beyond the decap header */
 		qdf_nbuf_pull_head(msdu, decap_hdr_pull_bytes);
@@ -1518,7 +2215,7 @@ mpdu_stitch_done:
 	return mpdu_buf;
 
 mpdu_stitch_fail:
-	if ((mpdu_buf) && (decap_format != HAL_HW_RX_DECAP_FORMAT_RAW)) {
+	if ((mpdu_buf) && !buf_info.is_decap_raw) {
 		dp_rx_mon_dest_err("%pK: mpdu_stitch_fail mpdu_buf %pK",
 				   soc, mpdu_buf);
 		/* Free the head buffer */
@@ -1538,7 +2235,7 @@ mpdu_stitch_fail:
  */
 void dp_rx_mon_fraglist_prepare(qdf_nbuf_t head_msdu, qdf_nbuf_t tail_msdu)
 {
-	qdf_nbuf_t msdu, mpdu_buf, prev_buf, head_frag_list;
+	qdf_nbuf_t msdu, mpdu_buf, head_frag_list;
 	uint32_t frag_list_sum_len;
 
 	dp_err("[%s][%d] decap format raw head %pK head->next %pK last_msdu %pK last_msdu->next %pK",
@@ -1550,7 +2247,6 @@ void dp_rx_mon_fraglist_prepare(qdf_nbuf_t head_msdu, qdf_nbuf_t tail_msdu)
 		return;
 
 	mpdu_buf = head_msdu;
-	prev_buf = mpdu_buf;
 	frag_list_sum_len = 0;
 
 	msdu = qdf_nbuf_next(head_msdu);
@@ -1561,7 +2257,6 @@ void dp_rx_mon_fraglist_prepare(qdf_nbuf_t head_msdu, qdf_nbuf_t tail_msdu)
 
 	while (msdu) {
 		frag_list_sum_len += qdf_nbuf_len(msdu);
-		prev_buf = msdu;
 		msdu = qdf_nbuf_next(msdu);
 	}
 
@@ -1606,6 +2301,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	qdf_nbuf_t msdu_curr;
 	uint16_t rx_mon_tlv_size = soc->rx_mon_pkt_tlv_size;
 	struct dp_mon_pdev *mon_pdev;
+	struct dp_mon_mac *mon_mac;
 
 	if (qdf_unlikely(!dp_pdev)) {
 		dp_rx_mon_dest_debug("%pK: pdev is null for mac_id = %d",
@@ -1614,6 +2310,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	}
 
 	mon_pdev = dp_pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(dp_pdev, mac_id);
 	qdf_mem_zero(&buf_info, sizeof(struct hal_rx_mon_dest_buf_info));
 
 	if (!head_msdu || !tail_msdu)
@@ -1634,7 +2331,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 				rx_mon_tlv_size;
 	rx_status->cdp_rs_fcs_err = hal_rx_tlv_mpdu_fcs_err_get(soc->hal_soc,
 								rx_desc);
-	mon_pdev->ppdu_info.rx_status.rs_fcs_err = rx_status->cdp_rs_fcs_err;
+	mon_mac->ppdu_info.rx_status.rs_fcs_err = rx_status->cdp_rs_fcs_err;
 
 	rx_desc = qdf_nbuf_get_frag_addr(head_msdu, 0) - rx_mon_tlv_size;
 	hal_rx_priv_info_get_from_tlv(soc->hal_soc, rx_desc,
@@ -1645,6 +2342,15 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	 * packet in RAW mode.
 	 */
 	if (buf_info.is_decap_raw == 1) {
+		if (qdf_unlikely(mon_mac->ppdu_info.rx_status.rs_fcs_err)) {
+			hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
+			wh = (struct ieee80211_frame *)hdr_desc;
+			if ((wh->i_fc[0] & QDF_IEEE80211_FC0_VERSION_MASK) !=
+			    QDF_IEEE80211_FC0_VERSION_0) {
+				DP_STATS_INC(dp_pdev, dropped.mon_ver_err, 1);
+				return NULL;
+			}
+		}
 		dp_rx_mon_fraglist_prepare(head_msdu, tail_msdu);
 		goto mpdu_stitch_done;
 	}
@@ -1693,6 +2399,11 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	}
 	wifi_hdr_len += sec_hdr_len;
 
+	/*Calculate +HTC/ORDER header length based on 'Order'
+	 */
+	if (wh->i_fc[1] & IEEE80211_FC1_ORDER)
+		wifi_hdr_len += 4;
+
 	/* MSDU related stuff LLC - AMSDU subframe header etc */
 	msdu_llc_len = is_amsdu ? (14 + 8) : 8;
 
@@ -1737,7 +2448,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	 *  ------------------------------------------------------------
 	 */
 	pad_byte_pholder =
-		(RX_MONITOR_BUFFER_SIZE - soc->rx_pkt_tlv_size) - frag_size;
+		(RX_MONITOR_BUFFER_SIZE - soc->rx_mon_pkt_tlv_size) - frag_size;
 	/* Construct destination address
 	 *  --------------------------------------------------------------
 	 * | RX_PKT_TLV | L2_HDR_PAD   |   Decap HDR   |      Payload     |
@@ -1769,7 +2480,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 	frag_size = qdf_nbuf_get_frag_size_by_idx(head_msdu, 0);
 
 	if (buf_info.first_buffer && buf_info.last_buffer) {
-		/* MSDU with single bufffer */
+		/* MSDU with single buffer */
 		amsdu_pad = frag_size & 0x3;
 		amsdu_pad = amsdu_pad ? (4 - amsdu_pad) : 0;
 		if (amsdu_pad && (amsdu_pad <= pad_byte_pholder)) {
@@ -1866,7 +2577,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 			 * to accommodate amsdu pad byte
 			 */
 			pad_byte_pholder =
-				(RX_MONITOR_BUFFER_SIZE - soc->rx_pkt_tlv_size)
+				(RX_MONITOR_BUFFER_SIZE - soc->rx_mon_pkt_tlv_size)
 				- frag_size;
 			/*
 			 * We will come here only only three condition:
@@ -1944,7 +2655,7 @@ dp_rx_mon_frag_restitch_mpdu_from_msdus(struct dp_soc *soc,
 			amsdu_pad = tot_msdu_len & 0x3;
 			amsdu_pad = amsdu_pad ? (4 - amsdu_pad) : 0;
 
-			/* Create placeholder if current bufer can
+			/* Create placeholder if current buffer can
 			 * accommodate padding.
 			 */
 			if (amsdu_pad && (amsdu_pad <= pad_byte_pholder)) {
@@ -2016,7 +2727,7 @@ void dp_rx_mon_update_pf_tag_to_buf_headroom(struct dp_soc *soc,
 	qdf_nbuf_t ext_list;
 
 	if (qdf_unlikely(!soc)) {
-		dp_err("Soc[%pK] Null. Can't update pftag to nbuf headroom\n",
+		dp_err("Soc[%pK] Null. Can't update pftag to nbuf headroom",
 		       soc);
 		qdf_assert_always(0);
 	}
@@ -2034,7 +2745,8 @@ void dp_rx_mon_update_pf_tag_to_buf_headroom(struct dp_soc *soc,
 	/* Headroom must be double of PF_TAG_SIZE as we copy it 1stly to head */
 	if (qdf_unlikely(qdf_nbuf_headroom(nbuf) < (DP_RX_MON_TOT_PF_TAG_LEN * 2))) {
 		dp_err("Nbuf avail Headroom[%d] < 2 * DP_RX_MON_PF_TAG_TOT_LEN[%lu]",
-		       qdf_nbuf_headroom(nbuf), DP_RX_MON_TOT_PF_TAG_LEN);
+		       qdf_nbuf_headroom(nbuf),
+		       (unsigned long int)DP_RX_MON_TOT_PF_TAG_LEN);
 		return;
 	}
 
@@ -2051,7 +2763,7 @@ void dp_rx_mon_update_pf_tag_to_buf_headroom(struct dp_soc *soc,
 		if (qdf_unlikely(qdf_nbuf_headroom(ext_list) < (DP_RX_MON_TOT_PF_TAG_LEN * 2))) {
 			dp_err("Fraglist Nbuf avail Headroom[%d] < 2 * DP_RX_MON_PF_TAG_TOT_LEN[%lu]",
 			       qdf_nbuf_headroom(ext_list),
-			       DP_RX_MON_TOT_PF_TAG_LEN);
+			       (unsigned long int)DP_RX_MON_TOT_PF_TAG_LEN);
 			ext_list = qdf_nbuf_queue_next(ext_list);
 			continue;
 		}

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -138,6 +138,32 @@ ucfg_twt_ac_pdev_param_send(struct wlan_objmgr_psoc *psoc,
 			    enum twt_traffic_ac twt_ac);
 
 /**
+ * ucfg_twt_send_unavailability_mode() - Send unavailability mode
+ * @psoc: Pointer to PSOC object
+ * @vdev: Pointer to vdev object
+ * @unavailability_mode: unavailability_mode
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_send_unavailability_mode(struct wlan_objmgr_psoc *psoc,
+				  struct wlan_objmgr_vdev *vdev,
+				  bool unavailability_mode);
+
+/**
+ * ucfg_twt_send_unavailability_mode() - Send unavailability mode
+ * @psoc: Pointer to PSOC object
+ * @vdev: Pointer to vdev object
+ * @unavailability_mode: unavailability_mode
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_send_unavailability_mode(struct wlan_objmgr_psoc *psoc,
+				  struct wlan_objmgr_vdev *vdev,
+				  bool unavailability_mode);
+
+/**
  * ucfg_twt_is_max_sessions_reached() - Check if the maximum number of
  * TWT sessions reached or not excluding the given dialog_id
  * @psoc: Pointer to global PSOC object
@@ -168,6 +194,14 @@ bool ucfg_twt_is_max_sessions_reached(struct wlan_objmgr_psoc *psoc,
 bool ucfg_twt_is_setup_in_progress(struct wlan_objmgr_psoc *psoc,
 				   struct qdf_mac_addr *peer_mac,
 				   uint8_t dialog_id);
+
+/**
+ * ucfg_twt_cfg_is_twt_enabled() - Get if TWT is enabled
+ * @psoc: PSOC pointer
+ *
+ * Return: True if TWT is enabled
+ */
+bool ucfg_twt_cfg_is_twt_enabled(struct wlan_objmgr_psoc *psoc);
 
 /**
  * ucfg_twt_set_command_in_progress() - Set TWT command is in progress
@@ -273,14 +307,18 @@ bool ucfg_twt_is_command_in_progress(struct wlan_objmgr_psoc *psoc,
 /**
  * ucfg_twt_set_work_params() - Set TWT work params
  * @vdev: Vdev pointer
- * @params: TWT params
+ * @peer_mac: peer mac address
+ * @dialog_id: dialog_id
+ * @is_ps_disabled: Whether Power saave is disabled or not
  * @twt_next_action: Set TWT next action to do before work schedule
  *
  * Return: None
  */
 void ucfg_twt_set_work_params(
 		struct wlan_objmgr_vdev *vdev,
-		struct twt_add_dialog_complete_event_param *params,
+		struct qdf_mac_addr *peer_mac,
+		uint8_t dialog_id,
+		bool is_ps_disabled,
 		uint32_t twt_next_action);
 
 /**
@@ -294,6 +332,100 @@ void ucfg_twt_set_work_params(
 void ucfg_twt_get_work_params(struct wlan_objmgr_vdev *vdev,
 			      struct twt_work_params *params,
 			      uint32_t *next_action);
+
+/**
+ * ucfg_twt_cfg_set_requestor() - Set TWT requestor capability
+ * @psoc: Pointer to global PSOC object
+ * @val: pointer to value to be set
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_cfg_set_requestor(struct wlan_objmgr_psoc *psoc, bool val);
+
+/**
+ * ucfg_twt_cfg_set_responder() - Set TWT responder capability
+ * @psoc: Pointer to global PSOC object
+ * @val: pointer to value to be set
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_cfg_set_responder(struct wlan_objmgr_psoc *psoc, uint8_t val);
+
+/**
+ * ucfg_twt_cfg_reset_responder() - Reset cfg responder
+ * @psoc: psoc
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_twt_cfg_reset_responder(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_twt_get_responder_support_for_ht_vht_mode() - Get twt_responder support
+ * for ht/vht mode
+ * @psoc: global psoc object
+ * @val: output variable to store the value
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_get_responder_support_for_ht_vht_mode(struct wlan_objmgr_psoc *psoc,
+					       bool *val);
+
+/**
+ * ucfg_twt_get_pmo_allowed() - Get twt allowed
+ * @psoc: psoc handler
+ *
+ * Return: QDF_STATUS_SUCCESS
+ */
+bool ucfg_twt_get_pmo_allowed(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_twt_set_requestor_enable_cmd_in_progress() - Set TWT requestor enable
+ * command is in progress
+ * @psoc: Pointer to psoc object
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_twt_set_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_twt_reset_requestor_enable_cmd_in_progress() - Reset TWT requestor enable
+ * command is in progress
+ * @psoc: Pointer to psoc object
+ *
+ * Return: None
+ */
+void
+ucfg_twt_reset_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_twt_resp_check_bit() - check TWT responder INI bit for provided mode.
+ *
+ * @psoc: Pointer to psoc object
+ * @vdev_id: VDEV ID
+ * @mode: device mode
+ * @twt_resp_cfg: TWT responder INI parameter
+ *
+ * Return: true if TWT responder INI bit is set for provided device mode,
+ * otherwise false
+ */
+bool ucfg_twt_resp_check_bit(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+			     enum QDF_OPMODE mode, uint8_t twt_resp_cfg);
+
+/**
+ * ucfg_twt_send_responder_disable_per_vdev() - This API is wrapper for
+ * function "wlan_twt_send_responder_disable_per_vdev"
+ * @psoc: Pointer to psoc object
+ * @vdev_id: VDEV ID
+ *
+ * Return: QDF status
+ */
+QDF_STATUS
+ucfg_twt_send_responder_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id);
 #else
 static inline
 QDF_STATUS ucfg_twt_psoc_open(struct wlan_objmgr_psoc *psoc)
@@ -387,7 +519,9 @@ ucfg_twt_is_command_in_progress(struct wlan_objmgr_psoc *psoc,
 static inline void
 ucfg_twt_set_work_params(
 		struct wlan_objmgr_vdev *vdev,
-		struct twt_add_dialog_complete_event_param *params,
+		struct qdf_mac_addr *peer_mac,
+		uint8_t dialog_id,
+		bool is_ps_disabled,
 		uint32_t twt_next_action)
 {
 }
@@ -398,6 +532,70 @@ ucfg_twt_get_work_params(
 		struct twt_work_params *params,
 		uint32_t *next_action)
 {
+}
+
+static inline
+QDF_STATUS ucfg_twt_cfg_set_requestor(struct wlan_objmgr_psoc *psoc, bool val)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+ucfg_twt_cfg_set_responder(struct wlan_objmgr_psoc *psoc, uint8_t val)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS ucfg_twt_cfg_reset_responder(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS
+ucfg_twt_get_responder_support_for_ht_vht_mode(struct wlan_objmgr_psoc *psoc,
+					       bool *val)
+{
+	*val = false;
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+bool ucfg_twt_cfg_is_twt_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline
+bool ucfg_twt_get_pmo_allowed(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline QDF_STATUS
+ucfg_twt_set_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void
+ucfg_twt_reset_requestor_enable_cmd_in_progress(struct wlan_objmgr_psoc *psoc)
+{
+}
+
+static inline bool
+ucfg_twt_resp_check_bit(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+			enum QDF_OPMODE mode, uint8_t twt_resp_cfg)
+{
+	return false;
+}
+
+static inline QDF_STATUS
+ucfg_twt_send_responder_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id)
+{
+	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif
 #endif
