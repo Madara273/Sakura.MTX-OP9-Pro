@@ -3731,6 +3731,11 @@ void tp_shutdown(struct touchpanel_data *ts)
 	if (ts->esd_handle_support) {
 		esd_handle_switch(&ts->esd_info, false);
 	}
+	/* Drain touch I/O before power-off can suspend the parent I2C adapter. */
+	if (ts->irq > 0)
+		disable_irq(ts->irq);
+	WRITE_ONCE(ts->bus_ready, false);
+
 	oplus_gpio_suspend(ts);
 	/*step1 :free the hw resource*/
 	ts->ts_ops->power_control(ts->chip_data, false);
