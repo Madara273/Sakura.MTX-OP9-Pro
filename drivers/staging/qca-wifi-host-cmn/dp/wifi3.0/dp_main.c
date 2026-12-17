@@ -2212,6 +2212,40 @@ budget_done:
  * Return:
  *
  */
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+static void dp_monitor_poll_tx_completions(struct dp_soc *soc)
+{
+	u32 quota = 64, done;
+	int ctx, ring;
+
+	if (soc->intr_mode != DP_INTR_POLL ||
+	    !soc->cdp_soc.ol_ops->get_con_mode ||
+	    soc->cdp_soc.ol_ops->get_con_mode() != QDF_GLOBAL_MONITOR_MODE)
+		return;
+	for (ctx = 0; ctx < wlan_cfg_get_num_contexts(soc->wlan_cfg_ctx); ctx++) {
+		struct dp_intr *intr = &soc->intr_ctx[ctx];
+
+		for (ring = 0; ring < MAX_TCL_DATA_RINGS; ring++) {
+			if (!(intr->tx_ring_mask & BIT(ring)) ||
+			    !soc->tx_comp_ring[ring].hal_srng)
+				continue;
+			done = dp_tx_comp_handler(intr, soc,
+						soc->tx_comp_ring[ring].hal_srng,
+						ring, quota);
+			if (done)
+				intr->intr_stats.num_tx_ring_masks[ring]++;
+			if (done >= quota)
+				return;
+			quota -= done;
+		}
+	}
+}
+#else
+static inline void dp_monitor_poll_tx_completions(struct dp_soc *soc)
+{
+}
+#endif
+
 static void dp_interrupt_timer(void *arg)
 {
 	struct dp_soc *soc = (struct dp_soc *) arg;
@@ -2244,15 +2278,20 @@ static void dp_interrupt_timer(void *arg)
 
 	if (!qdf_atomic_read(&soc->cmn_init_done))
 		return;
+	dp_monitor_poll_tx_completions(soc);
 
 	if (pdev->mon_chan_band != REG_BAND_UNKNOWN) {
 		lmac_id = pdev->ch_band_lmac_id_mapping[pdev->mon_chan_band];
 		if (qdf_likely(lmac_id != DP_MON_INVALID_LMAC_ID)) {
 			dp_intr_id = soc->mon_intr_id_lmac_map[lmac_id];
+			if (dp_intr_id >= wlan_cfg_get_num_contexts(soc->wlan_cfg_ctx))
+				dp_intr_id = 0;
 			dp_srng_record_timer_entry(soc, dp_intr_id);
 		}
 	}
 
+	if (dp_intr_id >= wlan_cfg_get_num_contexts(soc->wlan_cfg_ctx))
+		dp_intr_id = 0;
 	start_time = qdf_get_log_timestamp();
 	dp_is_hw_dbs_enable(soc, &max_mac_rings);
 

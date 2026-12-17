@@ -33,6 +33,14 @@
 #include <wlan_cfg80211_spectral.h>
 
 struct hdd_context;
+struct iw_freq;
+
+#if defined(CONFIG_WIRELESS_EXT) && defined(FEATURE_FRAME_INJECTION_SUPPORT) && \
+    defined(FEATURE_MONITOR_MODE_SUPPORT)
+int wlan_hdd_monitor_wext_set_freq(struct net_device *dev,
+				 const struct iw_freq *freq);
+int wlan_hdd_monitor_wext_get_freq(struct net_device *dev, struct iw_freq *freq);
+#endif
 
 /* QCA_NL80211_VENDOR_SUBCMD_ROAM policy */
 extern const struct nla_policy wlan_hdd_set_roam_param_policy[
