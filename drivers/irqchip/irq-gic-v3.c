@@ -2299,7 +2299,8 @@ static int __init gic_of_init(struct device_node *node, struct device_node *pare
 	gic_enable_of_quirks(node, gic_quirks, &gic_data);
 
 	/* SPI pending writes can stall the Lahaina GIC under the hypervisor. */
-	if (of_machine_is_compatible("oneplus,lemonadep")) {
+	if (of_machine_is_compatible("oneplus,lemonadep") ||
+	    of_machine_is_compatible("oneplus,lemonade")) {
 		gic_data.flags |= FLAGS_WORKAROUND_SPI_RESEND;
 		pr_info("Using software resend for shared peripheral interrupts\n");
 	}

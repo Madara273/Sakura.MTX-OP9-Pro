@@ -2426,7 +2426,8 @@ static int qcom_bwmon_driver_probe(struct platform_device *pdev)
 		kobject_put(&node->kobj);
 		goto err_sysfs;
 	}
-	if (of_machine_is_compatible("oneplus,lemonadep") &&
+	if ((of_machine_is_compatible("oneplus,lemonadep") ||
+	     of_machine_is_compatible("oneplus,lemonade")) &&
 	    (m->hw.dcvs_hw == DCVS_LLCC || m->hw.dcvs_hw == DCVS_DDR)) {
 		ret = bwmon_legacy_add(dev, node, m->hw.dcvs_hw == DCVS_LLCC);
 		if (ret)

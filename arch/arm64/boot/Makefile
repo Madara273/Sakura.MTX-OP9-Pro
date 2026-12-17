@@ -23,7 +23,7 @@ lemonadev-dts := $(obj)/dts/vendor/oplus/lemonadev
 # Keep the base DTB and overlay indices expected by the bootloader.
 lemonadep-dtbs := $(addprefix $(lemonadev-dts)/,lahaina-v2.1.dtb lahaina.dtb lahaina-v2.dtb)
 lemonadep-dtbos := $(addprefix $(lemonadev-dts)/,lemonadep-early-overlay.dtbo \
-	lemonadep-t0-early-overlay.dtbo)
+	lemonadep-t0-early-overlay.dtbo lemonade-early-overlay.dtbo)
 
 quiet_cmd_lemonadep_dtb = DTBIMG  $@
       cmd_lemonadep_dtb = cat $(real-prereqs) > $@.tmp && mv $@.tmp $@

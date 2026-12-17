@@ -852,7 +852,7 @@ static fw_check_state sec_fw_check(void *chip_data, struct resolution_info *reso
 
 			snprintf(dev_version, MAX_DEVICE_VERSION_LENGTH,
 					"%X", panel_data->tp_fw);
-			strlcpy(&panel_data->manufacture_info.version[ver_len],
+			strscpy(&panel_data->manufacture_info.version[ver_len],
 					dev_version, MAX_DEVICE_VERSION_LENGTH - ver_len);
 		}
 	}
@@ -3245,7 +3245,7 @@ static void sec_init_oplus_apk_op(struct touchpanel_data *ts)
 
 
 /*********** Start of I2C Driver and Implementation of it's callbacks*************************/
-static int sec_tp_probe(struct i2c_client *client, const struct i2c_device_id *id)
+static int sec_tp_probe(struct i2c_client *client)
 {
 	struct chip_data_s6sy792 *chip_info = NULL;
 	struct touchpanel_data *ts = NULL;
@@ -3343,7 +3343,7 @@ static void sec_tp_shutdown(struct i2c_client *client)
 	tp_shutdown(ts);
 }
 
-static int sec_tp_remove(struct i2c_client *client)
+static void sec_tp_remove(struct i2c_client *client)
 {
 	struct touchpanel_data *ts = i2c_get_clientdata(client);
 
@@ -3355,7 +3355,6 @@ static int sec_tp_remove(struct i2c_client *client)
 		ts = NULL;
 	}
 
-	return 0;
 }
 
 static int sec_i2c_suspend(struct device *dev)

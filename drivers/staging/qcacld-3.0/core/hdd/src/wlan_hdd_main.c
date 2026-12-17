@@ -17413,7 +17413,8 @@ struct hdd_context *hdd_context_create(struct device *dev)
 		goto err_free_hdd_context;
 	}
 
-	if (of_machine_is_compatible("oneplus,lemonadep"))
+	if (of_machine_is_compatible("oneplus,lemonadep") ||
+	    of_machine_is_compatible("oneplus,lemonade"))
 		ini_path = "wlan/qca_cld/WCNSS_qcom_cfg.ini";
 	status = cfg_parse(ini_path);
 	if (QDF_IS_STATUS_ERROR(status)) {

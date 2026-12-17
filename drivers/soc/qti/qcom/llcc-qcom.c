@@ -3180,10 +3180,11 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	}
 
 	/*
-	 * The OnePlus 9 Pro firmware leaves the ECC interrupt asserted without
-	 * a pending bank error. Use the polling path from the board's 5.4 DT.
+	 * The ECC IRQ can stay asserted without a bank error on OnePlus 9 Pro.
+	 * Use the polling path from the 5.4 DT on both OnePlus 9 models.
 	 */
-	if (of_machine_is_compatible("oneplus,lemonadep"))
+	if (of_machine_is_compatible("oneplus,lemonadep") ||
+	    of_machine_is_compatible("oneplus,lemonade"))
 		drv_data->ecc_irq = -ENXIO;
 	else
 		drv_data->ecc_irq = platform_get_irq_optional(pdev, 0);

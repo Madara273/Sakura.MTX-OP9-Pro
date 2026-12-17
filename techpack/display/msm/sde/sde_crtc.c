@@ -627,7 +627,9 @@ static umode_t sde_crtc_attr_visible(struct kobject *kobj, struct attribute *att
 	struct drm_crtc *crtc = dev_get_drvdata(kobj_to_dev(kobj));
 
 	if (attr == &dev_attr_early_wakeup.attr &&
-	    (crtc->index != 0 || !of_machine_is_compatible("oneplus,lemonadep")))
+	    (crtc->index != 0 ||
+	     !(of_machine_is_compatible("oneplus,lemonadep") ||
+	       of_machine_is_compatible("oneplus,lemonade"))))
 		return 0;
 	return attr->mode;
 }
