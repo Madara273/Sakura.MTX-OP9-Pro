@@ -908,8 +908,8 @@ struct task_struct {
 
 	struct sched_statistics         stats;
 
-#ifdef CONFIG_PREEMPT_NOTIFIERS
-	/* List of struct preempt_notifier: */
+#if defined(CONFIG_PREEMPT_NOTIFIERS) || defined(CONFIG_ANDROID_KABI_RESERVE)
+	/* Keep the GKI layout when preemption notifiers are disabled. */
 	struct hlist_head		preempt_notifiers;
 #endif
 

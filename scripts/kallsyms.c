@@ -63,6 +63,7 @@ static struct sym_entry **table;
 static unsigned int table_size, table_cnt;
 static int all_symbols;
 static int absolute_percpu;
+static int omit_linker_records;
 
 static int token_profit[0x10000];
 
@@ -73,7 +74,8 @@ static unsigned char best_table_len[256];
 
 static void usage(void)
 {
-	fprintf(stderr, "Usage: kallsyms [--all-symbols] [--absolute-percpu] in.map > out.S\n");
+	fprintf(stderr,
+		"Usage: kallsyms [--all-symbols] [--absolute-percpu] [--omit-linker-records] in.map > out.S\n");
 	exit(1);
 }
 
@@ -204,6 +206,11 @@ static bool string_starts_with(const char *s, const char *prefix)
 static int symbol_valid(const struct sym_entry *s)
 {
 	const char *name = sym_name(s);
+
+	if (omit_linker_records &&
+	    ((s->sym[0] == 'r' && string_starts_with(name, "__ksymtab_")) ||
+	     (s->sym[0] == 'd' && string_starts_with(name, "__initcall__kmod_"))))
+		return 0;
 
 	/* if --all-symbols is not specified, then symbols outside the text
 	 * and inittext sections are discarded */
@@ -763,6 +770,7 @@ int main(int argc, char **argv)
 		static const struct option long_options[] = {
 			{"all-symbols",     no_argument, &all_symbols,     1},
 			{"absolute-percpu", no_argument, &absolute_percpu, 1},
+			{"omit-linker-records", no_argument, &omit_linker_records, 1},
 			{},
 		};
 
