@@ -410,9 +410,10 @@ sign_zip() {
 
 # ---- Package the built-in kernel ----
 generate_flashable() {
-	local archive signed
+	local kernel_version archive signed
 
-	archive="$AK3_PATH/Sakura-$CURRENT_TIME.zip"
+	kernel_version=$(make -s --no-print-directory -C "$KERNEL_DIR" kernelversion) || return 1
+	archive="$AK3_PATH/Sakura-Beyond-$kernel_version-$CURRENT_TIME.zip"
 	signed="${archive%.zip}-signed.zip"
 
 	echo -e "${YELLOW}------------------------------${NC}"
