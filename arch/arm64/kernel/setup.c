@@ -206,6 +206,51 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 	dump_stack_set_arch_desc("%s (DT)", name);
 }
 
+static void __init fix_lemonadep_charger_cmdline(void)
+{
+	static char parsed[COMMAND_LINE_SIZE] __initdata;
+	static char filtered[COMMAND_LINE_SIZE] __initdata;
+	bool charger = false, usb_charger = false, changed = false;
+	char *args, *dest = filtered;
+	size_t len = strlen(boot_command_line);
+
+	if (!of_flat_dt_is_compatible(of_get_flat_dt_root(), "oneplus,lemonadep"))
+		return;
+
+	/* Android init uses the first mode, but the ABL also passes normal. */
+	memcpy(parsed, boot_command_line, len + 1);
+	for (args = skip_spaces(parsed); *args;) {
+		char *start = args;
+		char *key, *value;
+
+		args = next_arg(args, &key, &value);
+		if (!value && !strcmp(key, "--"))
+			args = parsed + len;
+		if (value && !strcmp(key, "androidboot.mode")) {
+			if (!strcmp(value, "normal")) {
+				changed = true;
+				continue;
+			}
+			if (strcmp(value, "charger"))
+				return;
+			charger = true;
+		}
+		if (value && !strcmp(key, "androidboot.startupmode")) {
+			if (strcmp(value, "usb_charger"))
+				return;
+			usb_charger = true;
+		}
+		memcpy(dest, boot_command_line + (start - parsed), args - start);
+		dest += args - start;
+	}
+
+	if (charger && usb_charger && changed) {
+		*dest = '\0';
+		strscpy(boot_command_line, filtered, COMMAND_LINE_SIZE);
+		pr_info("lemonadep: kept charger mode for USB power-on\n");
+	}
+}
+
 static void __init request_standard_resources(void)
 {
 	struct memblock_region *region;
@@ -291,6 +336,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_ioremap_init();
 
 	setup_machine_fdt(__fdt_pointer);
+	fix_lemonadep_charger_cmdline();
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
