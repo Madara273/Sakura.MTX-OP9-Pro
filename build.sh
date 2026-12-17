@@ -296,11 +296,17 @@ check_tools(){
 make_defconfig(){
 	echo -e "${YELLOW}------------------------------${NC}"
 	echo -e "${YELLOW} Generating kernel configuration...${NC}"
+	local defconfig_file="$DEFCONFIG_PATH/$DEFCONFIG_NAME"
+	local defconfig_snapshot="$TARGET_OUT/.config.defconfig"
 	local config_target="$DEFCONFIG_NAME"
-	if [ -f "$TARGET_OUT/.config" ]; then
+	# olddefconfig preserves existing values, including stale defconfig defaults.
+	if [ -f "$TARGET_OUT/.config" ] && cmp -s "$defconfig_file" "$defconfig_snapshot"; then
 		config_target=olddefconfig
 	fi
 	make $FINAL_KERNEL_BUILD_PARA "$config_target" || { echo -e "${RED}Failed to prepare kernel configuration.${NC}"; exit 1; }
+	if [ "$config_target" = "$DEFCONFIG_NAME" ]; then
+		cp "$defconfig_file" "$defconfig_snapshot" || exit 1
+	fi
 	echo -e "${GREEN}Kernel configuration is ready.${NC}"
 	echo -e "${YELLOW}------------------------------${NC}"
 }
