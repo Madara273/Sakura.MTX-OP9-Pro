@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -277,7 +277,7 @@ wlan_cfg80211_coap_offload_fill_tx_ipv4(struct nlattr *attr_ipv4,
  * periodic transmitting
  * @vdev: pointer to vdev object
  * @req_id: request id
- * @attr_reply: pointer to CoAP offload periodic TX attribute
+ * @attr_periodic_tx: pointer to CoAP offload periodic TX attribute
  *
  * Return: 0 on success; error number otherwise
  */
@@ -329,7 +329,7 @@ wlan_cfg80211_coap_offload_periodic_tx_enable(struct wlan_objmgr_vdev *vdev,
 }
 
 /**
- * wlan_cfg80211_coap_offload_periodic_tx_enable() - disable CoAP offload
+ * wlan_cfg80211_coap_offload_periodic_tx_disable() - disable CoAP offload
  * periodic transmitting
  * @vdev: pointer to vdev object
  * @req_id: request id
@@ -464,6 +464,11 @@ wlan_cfg80211_coap_offload_cache_deliver(struct wiphy *wiphy,
 	}
 
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy, skb_len);
+	if (!skb) {
+		hdd_err("wlan_cfg80211_vendor_cmd_alloc_reply_skb failed");
+		return -ENOMEM;
+	}
+
 	attr = nla_nest_start(skb, COAP_ATTR(CACHES));
 	if (!attr) {
 		hdd_err("nla_nest_start failed");

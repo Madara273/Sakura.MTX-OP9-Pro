@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -28,8 +28,12 @@
 #include "wlan_dcs.h"
 #include <wlan_objmgr_psoc_obj_i.h>
 #include "wlan_utility.h"
-#ifdef WLAN_POLICY_MGR_ENABLE
+#include "wlan_ll_sap_api.h"
 #include "wlan_policy_mgr_api.h"
+#include "wlan_policy_mgr_ll_sap.h"
+#include <wlan_reg_services_api.h>
+#ifdef WLAN_FEATURE_VDEV_DCS
+#include "wlan_mlme_api.h"
 #endif
 
 struct dcs_pdev_priv_obj *
@@ -129,6 +133,7 @@ QDF_STATUS wlan_dcs_cmd_send(struct wlan_objmgr_psoc *psoc,
 
 	dcs_enable = dcs_pdev_priv->dcs_host_params.dcs_enable &
 			dcs_pdev_priv->dcs_host_params.dcs_enable_cfg;
+
 	dcs_tx_ops = target_if_dcs_get_tx_ops(psoc);
 
 	if (dcs_tx_ops && dcs_tx_ops->dcs_cmd_send) {
@@ -140,6 +145,133 @@ QDF_STATUS wlan_dcs_cmd_send(struct wlan_objmgr_psoc *psoc,
 	}
 
 	return QDF_STATUS_SUCCESS;
+}
+
+uint32_t
+dcs_get_trnsprt_switch_rjt_th_cu(struct wlan_objmgr_psoc *psoc,
+				 uint8_t pdev_id)
+{
+	struct dcs_pdev_priv_obj *dcs_pdev_priv;
+
+	dcs_pdev_priv = wlan_dcs_get_pdev_private_obj(psoc, pdev_id);
+	if (!dcs_pdev_priv) {
+		dcs_err("dcs pdev private object is null");
+		return 0;
+	}
+
+	return dcs_pdev_priv->dcs_host_params.dcs_trnsprt_rjt_threshold_cu;
+}
+
+#ifdef WLAN_FEATURE_VDEV_DCS
+/**
+ * wlan_get_dcs_mode() - Get SAP/Go DCS mode
+ * for provided ap policy
+ * @psoc: psoc object
+ * @vdev_id: vdev id
+ *
+ * Return: DCS mode
+ */
+static enum wlan_dcs_mode
+wlan_get_dcs_mode(struct wlan_objmgr_psoc *psoc, uint32_t vdev_id)
+{
+	struct wlan_objmgr_vdev *vdev;
+	enum QDF_OPMODE mode;
+	enum host_concurrent_ap_policy profile =
+					HOST_CONCURRENT_AP_POLICY_UNSPECIFIED;
+	enum wlan_dcs_mode dcs_mode;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						    WLAN_POLICY_MGR_ID);
+	if (!vdev) {
+		dcs_debug("Invalid vdev %d: ", vdev_id);
+		return MAX_DCS_MODE_NUM;
+	}
+
+	mode = wlan_vdev_mlme_get_opmode(vdev);
+	if (mode != QDF_SAP_MODE && mode != QDF_P2P_GO_MODE) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_POLICY_MGR_ID);
+		dcs_debug("Invalid vdev opmode %d", mode);
+		return MAX_DCS_MODE_NUM;
+	}
+
+	if (mode == QDF_P2P_GO_MODE)
+		dcs_mode = DCS_GO;
+
+	profile = wlan_mlme_get_ap_policy(vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_POLICY_MGR_ID);
+
+	if (profile == HOST_CONCURRENT_AP_POLICY_XR)
+		dcs_mode = DCS_XR;
+	else if (profile == HOST_CONCURRENT_AP_POLICY_GAMING_AUDIO ||
+		 profile ==
+		 HOST_CONCURRENT_AP_POLICY_LOSSLESS_AUDIO_STREAMING)
+		dcs_mode = DCS_XPAN;
+	else
+		dcs_mode = DCS_SAP;
+	dcs_debug("vdev id %d dcs mode %d", vdev_id, dcs_mode);
+
+	return dcs_mode;
+}
+
+QDF_STATUS wlan_send_dcs_cmd_for_vdev(struct wlan_objmgr_psoc *psoc,
+				      uint32_t mac_id,
+				      uint8_t vdev_id)
+{
+	struct wlan_target_if_dcs_tx_ops *dcs_tx_ops;
+	struct dcs_pdev_priv_obj *dcs_pdev_priv;
+	uint32_t dcs_enable;
+	QDF_STATUS status;
+	enum wlan_dcs_mode mode;
+
+	if (!psoc) {
+		dcs_err("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	dcs_pdev_priv = wlan_dcs_get_pdev_private_obj(psoc, mac_id);
+	if (!dcs_pdev_priv) {
+		dcs_err("dcs pdev private object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	mode = wlan_get_dcs_mode(psoc, vdev_id);
+	if (mode >= MAX_DCS_MODE_NUM) {
+		dcs_err("Invalid mode %d", mode);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	dcs_enable = dcs_pdev_priv->dcs_host_params.dcs_enable &
+		     dcs_pdev_priv->dcs_host_params.dcs_enable_cfg_per_mode[mode].val;
+
+	dcs_tx_ops = target_if_dcs_get_tx_ops(psoc);
+
+	if (!dcs_tx_ops || !dcs_tx_ops->dcs_cmd_send_for_vdev) {
+		dcs_err("dcs_cmd_send_for_vdev tx_ops is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	dcs_debug("vdev %d mode %d enable: %u pdev_id %u mode ini %d",
+		  vdev_id, mode, dcs_enable, mac_id,
+		  dcs_pdev_priv->dcs_host_params.dcs_enable_cfg_per_mode[mode].val);
+
+	status = dcs_tx_ops->dcs_cmd_send_for_vdev(psoc, vdev_id,
+						   dcs_enable);
+
+	return status;
+}
+#endif
+
+bool wlan_is_vdev_level_dcs_supported(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_target_if_dcs_tx_ops *dcs_tx_ops;
+
+	dcs_tx_ops = target_if_dcs_get_tx_ops(psoc);
+	if (!dcs_tx_ops || !dcs_tx_ops->dcs_vdev_support) {
+		dcs_err("dcs_vdev_support tx_ops is null");
+		return false;
+	}
+
+	return dcs_tx_ops->dcs_vdev_support(psoc);
 }
 
 /**
@@ -170,60 +302,44 @@ wlan_dcs_im_copy_stats(struct wlan_host_dcs_im_tgt_stats *prev_stats,
  * wlan_dcs_im_print_stats() - print current/previous dcs target im statistics
  * @prev_stats: previous statistics pointer
  * @curr_stats: current statistics pointer
+ * @vdev_id: vdev of measured
  *
  * Return: None
  */
 static void
 wlan_dcs_im_print_stats(struct wlan_host_dcs_im_tgt_stats *prev_stats,
-			struct wlan_host_dcs_im_tgt_stats *curr_stats)
+			struct wlan_host_dcs_im_tgt_stats *curr_stats,
+			uint8_t vdev_id)
 {
 	if (!prev_stats || !curr_stats) {
 		dcs_err("previous or current stats is null");
 		return;
 	}
 
-	/* Debug, dump all received stats first */
-	dcs_debug("tgt_curr/tsf: %u", curr_stats->reg_tsf32);
-	dcs_debug("tgt_curr/last_ack_rssi: %u", curr_stats->last_ack_rssi);
-	dcs_debug("tgt_curr/tx_waste_time: %u", curr_stats->tx_waste_time);
-	dcs_debug("tgt_curr/dcs_rx_time: %u", curr_stats->rx_time);
-	dcs_debug("tgt_curr/listen_time: %u",
-		  curr_stats->mib_stats.listen_time);
-	dcs_debug("tgt_curr/tx_frame_cnt: %u",
-		  curr_stats->mib_stats.reg_tx_frame_cnt);
-	dcs_debug("tgt_curr/rx_frame_cnt: %u",
-		  curr_stats->mib_stats.reg_rx_frame_cnt);
-	dcs_debug("tgt_curr/rxclr_cnt: %u",
-		  curr_stats->mib_stats.reg_rxclr_cnt);
-	dcs_debug("tgt_curr/reg_cycle_cnt: %u",
-		  curr_stats->mib_stats.reg_cycle_cnt);
-	dcs_debug("tgt_curr/rxclr_ext_cnt: %u",
-		  curr_stats->mib_stats.reg_rxclr_ext_cnt);
-	dcs_debug("tgt_curr/ofdm_phyerr_cnt: %u",
-		  curr_stats->mib_stats.reg_ofdm_phyerr_cnt);
-	dcs_debug("tgt_curr/cck_phyerr_cnt: %u",
-		  curr_stats->mib_stats.reg_cck_phyerr_cnt);
-
-	dcs_debug("tgt_prev/tsf: %u", prev_stats->reg_tsf32);
-	dcs_debug("tgt_prev/last_ack_rssi: %u", prev_stats->last_ack_rssi);
-	dcs_debug("tgt_prev/tx_waste_time: %u", prev_stats->tx_waste_time);
-	dcs_debug("tgt_prev/rx_time: %u", prev_stats->rx_time);
-	dcs_debug("tgt_prev/listen_time: %u",
-		  prev_stats->mib_stats.listen_time);
-	dcs_debug("tgt_prev/tx_frame_cnt: %u",
-		  prev_stats->mib_stats.reg_tx_frame_cnt);
-	dcs_debug("tgt_prev/rx_frame_cnt: %u",
-		  prev_stats->mib_stats.reg_rx_frame_cnt);
-	dcs_debug("tgt_prev/rxclr_cnt: %u",
-		  prev_stats->mib_stats.reg_rxclr_cnt);
-	dcs_debug("tgt_prev/reg_cycle_cnt: %u",
-		  prev_stats->mib_stats.reg_cycle_cnt);
-	dcs_debug("tgt_prev/rxclr_ext_cnt: %u",
-		  prev_stats->mib_stats.reg_rxclr_ext_cnt);
-	dcs_debug("tgt_prev/ofdm_phyerr_cnt: %u",
-		  prev_stats->mib_stats.reg_ofdm_phyerr_cnt);
-	dcs_debug("tgt_prev/cck_phyerr_cnt: %u",
+	dcs_debug("vdev %d: PREV:tsf %u Cnts:tx %u rx %u my_rx %u clr %u cyc %u clr_e %d ofdm %u cck %u",
+		  vdev_id, prev_stats->reg_tsf32,
+		  prev_stats->mib_stats.reg_tx_frame_cnt,
+		  prev_stats->mib_stats.reg_rx_frame_cnt,
+		  prev_stats->my_bss_rx_cycle_count,
+		  prev_stats->mib_stats.reg_rxclr_cnt,
+		  prev_stats->mib_stats.reg_cycle_cnt,
+		  prev_stats->mib_stats.reg_rxclr_ext_cnt,
+		  prev_stats->mib_stats.reg_ofdm_phyerr_cnt,
 		  prev_stats->mib_stats.reg_cck_phyerr_cnt);
+
+	/* Debug, dump all received stats */
+	dcs_debug("CUR:tsf %u Cnts:tx %u rx %u my_rx %u clr %u cyc %u clr_e %d ofdm %u cck %u phy_e %u, lst ack %u Time: waste %u rx %u lst %u",
+		  curr_stats->reg_tsf32, curr_stats->mib_stats.reg_tx_frame_cnt,
+		  curr_stats->mib_stats.reg_rx_frame_cnt,
+		  curr_stats->my_bss_rx_cycle_count,
+		  curr_stats->mib_stats.reg_rxclr_cnt,
+		  curr_stats->mib_stats.reg_cycle_cnt,
+		  curr_stats->mib_stats.reg_rxclr_ext_cnt,
+		  curr_stats->mib_stats.reg_ofdm_phyerr_cnt,
+		  curr_stats->mib_stats.reg_cck_phyerr_cnt,
+		  curr_stats->phyerr_cnt,
+		  curr_stats->last_ack_rssi, curr_stats->tx_waste_time,
+		  curr_stats->rx_time, curr_stats->mib_stats.listen_time);
 }
 
 /**
@@ -251,27 +367,138 @@ static void wlan_dcs_update_chan_util(struct pdev_dcs_im_stats *p_dcs_im_stats,
 	}
 }
 
+#define STATS_DELTA(cur , prev) \
+	((cur >= prev) ? (cur - prev) : ((cur + 0xffffffff) - prev))
+
+/**
+ * wlan_dcs_wlan_interference_get_stats_delta() - Get wlan interference dcs
+ * stats delta
+ * @curr_stats: current stats
+ * @prev_stats: previous stats
+ * @dcs_host_params: dcs host params
+ * @rxclr_delta: rxclr delta
+ * @rxclr_ext_delta: rxclr_ext delta
+ * @tx_frame_delta: tx_frame delta
+ * @rx_frame_delta: rx_frame delta
+ * @cycle_count_delta: cycle_count delta
+ * @my_bss_rx_delta: my_bss_rx delta
+ * @reg_tsf_delta: reg_tsf delta
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+wlan_dcs_wlan_interference_get_stats_delta(
+			struct wlan_host_dcs_im_tgt_stats *curr_stats,
+			struct wlan_host_dcs_im_tgt_stats *prev_stats,
+			struct pdev_dcs_params *dcs_host_params,
+			uint32_t *rxclr_delta, uint32_t *rxclr_ext_delta,
+			uint32_t *tx_frame_delta, uint32_t *rx_frame_delta,
+			uint32_t *cycle_count_delta, uint32_t *my_bss_rx_delta,
+			uint32_t *reg_tsf_delta)
+{
+	/*
+	 * Counters would have wrapped. Ideally we should be able to figure this
+	 * out, but we never know how many times counters wrapped, just ignore.
+	 */
+	if ((curr_stats->mib_stats.listen_time <= 0) ||
+	    (curr_stats->reg_tsf32 <= prev_stats->reg_tsf32)) {
+		if (unlikely(dcs_host_params->dcs_debug >= DCS_DEBUG_CRITICAL))
+			dcs_debug("ignoring due to negative TSF value: Listen time %u cur tsf %u prev %u",
+				  curr_stats->mib_stats.listen_time,
+				  curr_stats->reg_tsf32,
+				  prev_stats->reg_tsf32);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*reg_tsf_delta = curr_stats->reg_tsf32 - prev_stats->reg_tsf32;
+
+	/*
+	 * Do nothing if current stats are not seeming good, probably
+	 * a reset happened on chip, force cleared
+	 */
+	if (prev_stats->mib_stats.reg_rxclr_cnt >
+			curr_stats->mib_stats.reg_rxclr_cnt) {
+		if (unlikely(dcs_host_params->dcs_debug >= DCS_DEBUG_CRITICAL))
+			dcs_debug("ignoring due to negative rxclr count prev %u, cur %u",
+				  prev_stats->mib_stats.reg_rxclr_cnt,
+				  curr_stats->mib_stats.reg_rxclr_cnt);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*rxclr_delta = STATS_DELTA(curr_stats->mib_stats.reg_rxclr_cnt,
+				   prev_stats->mib_stats.reg_rxclr_cnt);
+	*rxclr_ext_delta = STATS_DELTA(curr_stats->mib_stats.reg_rxclr_ext_cnt,
+				       prev_stats->mib_stats.reg_rxclr_ext_cnt);
+	*tx_frame_delta = STATS_DELTA(curr_stats->mib_stats.reg_tx_frame_cnt,
+				      prev_stats->mib_stats.reg_tx_frame_cnt);
+
+	*rx_frame_delta = STATS_DELTA(curr_stats->mib_stats.reg_rx_frame_cnt,
+				      prev_stats->mib_stats.reg_rx_frame_cnt);
+
+	*cycle_count_delta = STATS_DELTA(curr_stats->mib_stats.reg_cycle_cnt,
+					 prev_stats->mib_stats.reg_cycle_cnt);
+
+	*my_bss_rx_delta = STATS_DELTA(curr_stats->my_bss_rx_cycle_count,
+				       prev_stats->my_bss_rx_cycle_count);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#ifdef WLAN_FEATURE_VDEV_DCS
+static uint32_t
+wlan_dcs_get_intfr_detection_threshold(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id,
+				       struct pdev_dcs_params dcs_host_params)
+{
+	enum wlan_dcs_mode mode;
+
+	if (target_if_vdev_level_dcs_is_supported(psoc)) {
+		mode = wlan_get_dcs_mode(psoc, vdev_id);
+		if (mode >= MAX_DCS_MODE_NUM)
+			return dcs_host_params.intfr_detection_threshold_per_mode[DCS_SAP];
+		return dcs_host_params.intfr_detection_threshold_per_mode[mode];
+	} else {
+		return dcs_host_params.intfr_detection_threshold;
+	}
+}
+#else
+static uint32_t
+wlan_dcs_get_intfr_detection_threshold(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id,
+				       struct pdev_dcs_params dcs_host_params)
+{
+	return dcs_host_params.intfr_detection_threshold;
+}
+
+#endif
+
 /**
  * wlan_dcs_wlan_interference_process() - dcs detection algorithm handling
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
  * @curr_stats: current target im stats pointer
  * @dcs_pdev_priv: dcs pdev priv pointer
  *
  * Return: true or false means start dcs callback handler or not
  */
 static bool
-wlan_dcs_wlan_interference_process(
-				struct wlan_host_dcs_im_tgt_stats *curr_stats,
-				struct dcs_pdev_priv_obj *dcs_pdev_priv)
+wlan_dcs_wlan_interference_process(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id,
+				   struct wlan_host_dcs_im_tgt_stats *curr_stats,
+				   struct dcs_pdev_priv_obj *dcs_pdev_priv)
 {
 	struct wlan_host_dcs_im_tgt_stats *prev_stats;
 	struct pdev_dcs_params dcs_host_params;
 	struct pdev_dcs_im_stats *p_dcs_im_stats;
 	bool start_dcs_cbk_handler = false;
+	uint32_t intfr_detection_threshold;
 
 	uint32_t reg_tsf_delta = 0;
+	uint32_t scaled_reg_tsf_delta;
 	uint32_t rxclr_delta = 0;
 	uint32_t rxclr_ext_delta = 0;
 	uint32_t cycle_count_delta = 0;
+	uint32_t scaled_cycle_count_delta;
 	uint32_t tx_frame_delta = 0;
 	uint32_t rx_frame_delta = 0;
 	uint32_t my_bss_rx_delta = 0;
@@ -292,6 +519,8 @@ wlan_dcs_wlan_interference_process(
 	uint32_t wasted_tx_cu = 0;
 	uint32_t tx_err = 0;
 	uint32_t too_many_phy_errors = 0;
+	QDF_STATUS status;
+	bool print_stats = true;
 
 	if (!curr_stats) {
 		dcs_err("curr_stats is NULL");
@@ -308,58 +537,36 @@ wlan_dcs_wlan_interference_process(
 	prev_stats =  &dcs_pdev_priv->dcs_im_stats.prev_dcs_im_stats;
 
 	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-		wlan_dcs_im_print_stats(prev_stats, curr_stats);
+		wlan_dcs_im_print_stats(prev_stats, curr_stats, vdev_id);
 
-	/*
-	 * Counters would have wrapped. Ideally we should be able to figure this
-	 * out, but we never know how many times counters wrapped, just ignore.
-	 */
-	if ((curr_stats->mib_stats.listen_time <= 0) ||
-	    (curr_stats->reg_tsf32 <= prev_stats->reg_tsf32)) {
-		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-			dcs_debug("ignoring due to negative TSF value");
+	status = wlan_dcs_wlan_interference_get_stats_delta(
+					curr_stats, prev_stats,
+					&dcs_host_params, &rxclr_delta,
+					&rxclr_ext_delta, &tx_frame_delta,
+					&rx_frame_delta, &cycle_count_delta,
+					&my_bss_rx_delta, &reg_tsf_delta);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		/* only if level is critial as for verbose its already dumped */
+		if (unlikely(dcs_host_params.dcs_debug == DCS_DEBUG_CRITICAL))
+			wlan_dcs_im_print_stats(prev_stats, curr_stats,
+						vdev_id);
 		goto copy_stats;
 	}
 
-	reg_tsf_delta = curr_stats->reg_tsf32 - prev_stats->reg_tsf32;
-
-	/*
-	 * Do nothing if current stats are not seeming good, probably
-	 * a reset happened on chip, force cleared
-	 */
-	if (prev_stats->mib_stats.reg_rxclr_cnt >
-		curr_stats->mib_stats.reg_rxclr_cnt) {
-		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-			dcs_debug("ignoring due to negative rxclr count");
+	if (cycle_count_delta < rxclr_delta) {
+		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_CRITICAL))
+			dcs_debug("cycle count %d is less than rxclr_delta %d, need to investigate!!",
+				  cycle_count_delta, rxclr_delta);
 		goto copy_stats;
 	}
 
-	rxclr_delta = curr_stats->mib_stats.reg_rxclr_cnt -
-			prev_stats->mib_stats.reg_rxclr_cnt;
-	rxclr_ext_delta = curr_stats->mib_stats.reg_rxclr_ext_cnt -
-				prev_stats->mib_stats.reg_rxclr_ext_cnt;
-	tx_frame_delta = curr_stats->mib_stats.reg_tx_frame_cnt -
-				prev_stats->mib_stats.reg_tx_frame_cnt;
-
-	rx_frame_delta = curr_stats->mib_stats.reg_rx_frame_cnt -
-				prev_stats->mib_stats.reg_rx_frame_cnt;
-
-	cycle_count_delta = curr_stats->mib_stats.reg_cycle_cnt -
-				prev_stats->mib_stats.reg_cycle_cnt;
-
-	my_bss_rx_delta = curr_stats->my_bss_rx_cycle_count -
-				prev_stats->my_bss_rx_cycle_count;
 
 	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-		dcs_debug("rxclr_delta: %u, rxclr_ext_delta: %u, tx_frame_delta: %u, rx_frame_delta: %u, cycle_count_delta: %u, my_bss_rx_delta: %u",
+		dcs_debug("Deltas: rxclr %u rxclr_ext %u tx_frame %u rx_frame %u cycle_cnt %u my_bss_rx %u reg_tsf %u",
 			  rxclr_delta, rxclr_ext_delta, tx_frame_delta,
-			  rx_frame_delta, cycle_count_delta, my_bss_rx_delta);
-
-	if (0 == (cycle_count_delta >> 8)) {
-		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-			dcs_debug("cycle count NULL --Investigate--");
-		goto copy_stats;
-	}
+			  rx_frame_delta, cycle_count_delta, my_bss_rx_delta,
+			  reg_tsf_delta);
 
 	/* Update user stats */
 	wlan_dcs_pdev_obj_lock(dcs_pdev_priv);
@@ -395,15 +602,28 @@ wlan_dcs_wlan_interference_process(
 	 * refer to mac documentation. It means either TX or RX is ON
 	 *
 	 * Why shift by 8 ? after multiplication it could overflow. At one
-	 * second rate, neither cycle_count_celta nor the tsf_delta would be
-	 * zero after shift by 8 bits
+	 * second rate, normally neither cycle_count_delta nor the tsf_delta
+	 * would be zero after shift by 8 bits. In corner case, host resets
+	 * dcs stats, and at the same time tsf counters is wrapped.
+	 * Then all the variable in prev_stats are 0, and the variable in
+	 * curr_stats may be a small value, so add check for cycle_count_delta
+	 * and the tsf_delta after shift by 8 bits.
 	 */
-	reg_total_cu = ((rxclr_delta >> 8) * 100) / (cycle_count_delta >> 8);
-	reg_tx_cu = ((tx_frame_delta >> 8) * 100) / (cycle_count_delta >> 8);
-	reg_rx_cu = ((rx_frame_delta >> 8) * 100) / (cycle_count_delta >> 8);
-	rx_time_cu = ((curr_stats->rx_time >> 8) * 100) / (reg_tsf_delta >> 8);
+	scaled_cycle_count_delta = cycle_count_delta >> 8;
+	scaled_reg_tsf_delta = reg_tsf_delta >> 8;
+	if (!scaled_cycle_count_delta || !scaled_reg_tsf_delta) {
+		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_CRITICAL))
+			dcs_debug("cycle count %d or TSF %d is NULL --Investigate--",
+				  scaled_cycle_count_delta,
+				  scaled_reg_tsf_delta);
+		goto copy_stats;
+	}
+	reg_total_cu = ((rxclr_delta >> 8) * 100) / scaled_cycle_count_delta;
+	reg_tx_cu = ((tx_frame_delta >> 8) * 100) / scaled_cycle_count_delta;
+	reg_rx_cu = ((rx_frame_delta >> 8) * 100) / scaled_cycle_count_delta;
+	rx_time_cu = ((curr_stats->rx_time >> 8) * 100) / scaled_reg_tsf_delta;
 	obss_rx_cu = (((rx_frame_delta - my_bss_rx_delta) >> 8) * 100) /
-		     (cycle_count_delta >> 8);
+		     scaled_cycle_count_delta;
 	wlan_dcs_update_chan_util(p_dcs_im_stats, reg_rx_cu, reg_tx_cu,
 				  obss_rx_cu, reg_total_cu,
 				  curr_stats->chan_nf);
@@ -417,10 +637,9 @@ wlan_dcs_wlan_interference_process(
 		rx_time_cu = reg_rx_cu;
 
 	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-		dcs_debug("reg_total_cu: %u, reg_tx_cu: %u, reg_rx_cu: %u, rx_time_cu: %u, obss_rx_cu: %u dcs_algorithm: %d",
-			  reg_total_cu, reg_tx_cu, reg_rx_cu,
-			  rx_time_cu, obss_rx_cu,
-			  dcs_host_params.dcs_algorithm_process);
+		dcs_debug("total_cu: %u, tx_cu: %u, rx_cu: %u, rx_time_cu: %u, obss_rx_cu: %u dcs_algorithm: %d",
+			  reg_total_cu, reg_tx_cu, reg_rx_cu, rx_time_cu,
+			  obss_rx_cu, dcs_host_params.dcs_algorithm_process);
 
 	/*
 	 * For below scenario, will ignore dcs event data and won't do
@@ -429,8 +648,11 @@ wlan_dcs_wlan_interference_process(
 	 * 2: In the process of ACS
 	 * 3: In the process of dcs disabling dcs_restart_delay time duration
 	 */
-	if (!dcs_host_params.dcs_algorithm_process)
+	if (!dcs_host_params.dcs_algorithm_process) {
+		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_CRITICAL))
+			dcs_debug_rl("skip as dcs_algorithm_process disabled");
 		goto copy_stats;
+	}
 
 	/*
 	 * Unusable channel utilization is amount of time that we
@@ -443,7 +665,7 @@ wlan_dcs_wlan_interference_process(
 	 * channel utilization).
 	 */
 	wasted_tx_cu = ((curr_stats->tx_waste_time >> 8) * 100) /
-							(reg_tsf_delta >> 8);
+							scaled_reg_tsf_delta;
 
 	/*
 	 * Transmit channel utilization cannot go higher than the amount of time
@@ -496,24 +718,12 @@ wlan_dcs_wlan_interference_process(
 				dcs_host_params.phy_err_penalty;
 	total_wasted_cu +=
 		(reg_ofdm_phyerr_cu > 0) ?
-		(((reg_ofdm_phyerr_cu >> 8) * 100) / (reg_tsf_delta >> 8)) : 0;
+		(((reg_ofdm_phyerr_cu >> 8) * 100) / scaled_reg_tsf_delta) : 0;
 
 	ofdm_phy_err_rate = (curr_stats->mib_stats.reg_ofdm_phyerr_cnt * 1000) /
 				curr_stats->mib_stats.listen_time;
 	cck_phy_err_rate = (curr_stats->mib_stats.reg_cck_phyerr_cnt * 1000) /
 				curr_stats->mib_stats.listen_time;
-
-	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE)) {
-		dcs_debug("reg_unused_cu: %u, reg_ofdm_phyerr_delta: %u, reg_cck_phyerr_delta: %u, reg_ofdm_phyerr_cu: %u",
-			  reg_unused_cu, reg_ofdm_phyerr_delta,
-			  reg_cck_phyerr_delta, reg_ofdm_phyerr_cu);
-		dcs_debug("total_wasted_cu: %u, ofdm_phy_err_rate: %u, cck_phy_err_rate: %u",
-			  total_wasted_cu, ofdm_phy_err_rate, cck_phy_err_rate);
-		dcs_debug("new_unused_cu: %u, reg_ofdm_phy_error_cu: %u",
-			  reg_unused_cu,
-			 (curr_stats->mib_stats.reg_ofdm_phyerr_cnt * 100) /
-					curr_stats->mib_stats.listen_time);
-	}
 
 	/* Check if the error rates are higher than the thresholds */
 	max_phy_err_rate = QDF_MAX(ofdm_phy_err_rate, cck_phy_err_rate);
@@ -521,26 +731,25 @@ wlan_dcs_wlan_interference_process(
 	max_phy_err_count = QDF_MAX(curr_stats->mib_stats.reg_ofdm_phyerr_cnt,
 				    curr_stats->mib_stats.reg_cck_phyerr_cnt);
 
-	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-		dcs_debug("max_phy_err_rate: %u, max_phy_err_count: %u",
+	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE)) {
+		dcs_debug("unused_cu %u, ofdm_phyerr_delta %u, cck_phyerr_delta %u, ofdm_phyerr_cu %u",
+			  reg_unused_cu, reg_ofdm_phyerr_delta,
+			  reg_cck_phyerr_delta, reg_ofdm_phyerr_cu);
+		dcs_debug("wasted_cu %u, ofdm_err %u, cck_err %u, ofdm_error_cu %u, max err: rate %u cnt %d",
+			  total_wasted_cu, ofdm_phy_err_rate, cck_phy_err_rate,
+			  (curr_stats->mib_stats.reg_ofdm_phyerr_cnt * 100) /
+					curr_stats->mib_stats.listen_time,
 			  max_phy_err_rate, max_phy_err_count);
+	}
 
 	if (((max_phy_err_rate >= dcs_host_params.phy_err_threshold) &&
 	     (max_phy_err_count > dcs_host_params.phy_err_threshold)) ||
 		(curr_stats->phyerr_cnt > dcs_host_params.radar_err_threshold))
 		too_many_phy_errors = 1;
 
-	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_CRITICAL)) {
-		dcs_debug("total_cu: %u, tx_cu: %u, rx_cu: %u, rx_time_cu: %u, unused cu: %u",
-			  reg_total_cu, reg_tx_cu,
-			  reg_rx_cu, rx_time_cu, reg_unused_cu);
-		dcs_debug("phyerr: %u, total_wasted_cu: %u, phyerror_cu: %u, wasted_cu: %u, reg_tx_cu: %u, reg_rx_cu: %u",
-			  too_many_phy_errors, total_wasted_cu,
-			  reg_ofdm_phyerr_cu, wasted_tx_cu,
-			  reg_tx_cu, reg_rx_cu);
-		dcs_debug("tx_err: %u", tx_err);
-	}
-
+	if (policy_mgr_is_vdev_ll_lt_sap(psoc, vdev_id))
+		wlan_ll_sap_set_cur_freq_unused_cu(psoc, vdev_id,
+						   reg_unused_cu);
 	if (reg_unused_cu >= dcs_host_params.coch_intfr_threshold)
 		/* Quickly reach to decision */
 		p_dcs_im_stats->im_intfr_cnt += 2;
@@ -551,16 +760,46 @@ wlan_dcs_wlan_interference_process(
 		((reg_tx_cu > DCS_TX_MAX_CU) &&
 			(tx_err >= dcs_host_params.tx_err_threshold))))
 		p_dcs_im_stats->im_intfr_cnt++;
+	else
+		print_stats = false;
 
-	if (p_dcs_im_stats->im_intfr_cnt >=
-		dcs_host_params.intfr_detection_threshold) {
-		if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_CRITICAL)) {
-			dcs_debug("interference threshold exceeded");
-			dcs_debug("unused_cu: %u, too_any_phy_errors: %u, total_wasted_cu: %u, reg_tx_cu: %u, reg_rx_cu: %u",
-				  reg_unused_cu, too_many_phy_errors,
-				  total_wasted_cu, reg_tx_cu, reg_rx_cu);
-		}
+	intfr_detection_threshold =
+		wlan_dcs_get_intfr_detection_threshold(psoc,
+						       vdev_id,
+						       dcs_host_params);
 
+	if (print_stats &&
+	    unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_CRITICAL)) {
+		dcs_debug_rl("intfr_th %u phy_err_th %u radar_err_th %u usr_max_cu %u tx_err_th %u intfr_detection_th %u detection_win %u",
+			     dcs_host_params.coch_intfr_threshold,
+			     dcs_host_params.phy_err_threshold,
+			     dcs_host_params.radar_err_threshold,
+			     dcs_host_params.user_max_cu,
+			     dcs_host_params.tx_err_threshold,
+			     intfr_detection_threshold,
+			     dcs_host_params.intfr_detection_window);
+		dcs_debug("vdev %d, unused cu: %u: Scaled: rx_clr %u tx_cu %u rx_t_cu %u cc %u, orig: cu %u tx_cu %u rx_t_cu %u cc %u",
+			  vdev_id, reg_unused_cu, reg_total_cu, reg_tx_cu,
+			  rx_time_cu, scaled_cycle_count_delta, rxclr_delta,
+			  tx_frame_delta, curr_stats->rx_time,
+			  cycle_count_delta);
+		dcs_debug("phyerr %u: ofdm %u cck %u listen time %u, phyerr cnt %u, rx_cu %u wasted_cu %u tx_err %u intfr_cnt %d samp_cnt %d",
+			  too_many_phy_errors,
+			  curr_stats->mib_stats.reg_ofdm_phyerr_cnt,
+			  curr_stats->mib_stats.reg_cck_phyerr_cnt,
+			  curr_stats->mib_stats.listen_time,
+			  curr_stats->phyerr_cnt, reg_rx_cu, total_wasted_cu,
+			  tx_err, p_dcs_im_stats->im_intfr_cnt,
+			  p_dcs_im_stats->im_samp_cnt);
+	} else if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE)) {
+		dcs_debug("intfr_detection_th %u detection_win %u, intfr cnt %d sample cnt %d",
+			  intfr_detection_threshold,
+			  dcs_host_params.intfr_detection_window,
+			  p_dcs_im_stats->im_intfr_cnt,
+			  p_dcs_im_stats->im_samp_cnt);
+	}
+
+	if (p_dcs_im_stats->im_intfr_cnt >= intfr_detection_threshold) {
 		p_dcs_im_stats->im_intfr_cnt = 0;
 		p_dcs_im_stats->im_samp_cnt = 0;
 		/*
@@ -570,9 +809,9 @@ wlan_dcs_wlan_interference_process(
 		 * because of the DA code, which is using the same function.
 		 */
 		start_dcs_cbk_handler = true;
-	} else if (0 == p_dcs_im_stats->im_intfr_cnt ||
-			p_dcs_im_stats->im_samp_cnt >=
-				dcs_host_params.intfr_detection_window) {
+	} else if (!p_dcs_im_stats->im_intfr_cnt ||
+		   p_dcs_im_stats->im_samp_cnt >=
+		   dcs_host_params.intfr_detection_window) {
 		p_dcs_im_stats->im_intfr_cnt = 0;
 		p_dcs_im_stats->im_samp_cnt = 0;
 	}
@@ -580,10 +819,6 @@ wlan_dcs_wlan_interference_process(
 	/* Count the current run too */
 	p_dcs_im_stats->im_samp_cnt++;
 
-	if (unlikely(dcs_host_params.dcs_debug >= DCS_DEBUG_VERBOSE))
-		dcs_debug("intfr_count: %u, sample_count: %u",
-			  p_dcs_im_stats->im_intfr_cnt,
-			  p_dcs_im_stats->im_samp_cnt);
 copy_stats:
 	 /* Copy the stats for next cycle */
 	wlan_dcs_im_copy_stats(prev_stats, curr_stats);
@@ -618,7 +853,8 @@ void wlan_dcs_disable_timer_fn(void *dcs_timer_args)
 	dcs_pdev_priv = &dcs_psoc_priv->dcs_pdev_priv[pdev_id];
 	dcs_pdev_priv->dcs_freq_ctrl_params.disable_delay_process = false;
 
-	dcs_info("dcs disable timeout, enable dcs detection again");
+	dcs_info("pdev %d dcs disable timeout, enable dcs detection again",
+		 pdev_id);
 	wlan_dcs_set_algorithm_process(psoc, pdev_id, true);
 }
 
@@ -641,6 +877,7 @@ static void wlan_dcs_frequency_control(struct wlan_objmgr_psoc *psoc,
 	uint8_t delta_pos;
 	unsigned long delta_time;
 	bool disable_dcs_sometime = false;
+	struct dcs_param param;
 
 	if (!psoc || !dcs_pdev_priv || !event) {
 		dcs_err("psoc or dcs_pdev_priv or event is null");
@@ -654,8 +891,9 @@ static void wlan_dcs_frequency_control(struct wlan_objmgr_psoc *psoc,
 	}
 
 	current_time = qdf_get_system_timestamp();
-	if (dcs_freq_ctrl_params->dcs_happened_count >=
-		dcs_freq_ctrl_params->disable_threshold_per_5mins) {
+	if ((dcs_freq_ctrl_params->dcs_happened_count >=
+		dcs_freq_ctrl_params->disable_threshold_per_5mins) &&
+	     !policy_mgr_is_vdev_ll_lt_sap(psoc, event->dcs_param.vdev_id)) {
 		delta_pos =
 			dcs_freq_ctrl_params->dcs_happened_count -
 			dcs_freq_ctrl_params->disable_threshold_per_5mins;
@@ -689,7 +927,8 @@ static void wlan_dcs_frequency_control(struct wlan_objmgr_psoc *psoc,
 		qdf_timer_start(&dcs_pdev_priv->dcs_disable_timer,
 				dcs_pdev_priv->dcs_freq_ctrl_params.
 				restart_delay * 60 * 1000);
-		dcs_info("start dcs disable timer");
+		dcs_info("vdev %d start dcs disable timer",
+			 event->dcs_param.vdev_id);
 	} else {
 		dcs_psoc_priv = wlan_objmgr_psoc_get_comp_private_obj(
 							psoc,
@@ -699,22 +938,40 @@ static void wlan_dcs_frequency_control(struct wlan_objmgr_psoc *psoc,
 			return;
 		}
 
-		dcs_info("start dcs callback handler");
-		dcs_psoc_priv->dcs_cbk.cbk(psoc, event->dcs_param.pdev_id,
-					   event->dcs_param.interference_type,
+		param.mac_id = event->dcs_param.pdev_id;
+		param.vdev_id = event->dcs_param.vdev_id;
+		param.interference_type = event->dcs_param.interference_type;
+		dcs_info("vdev %d: start dcs callback handler", param.vdev_id);
+		dcs_psoc_priv->dcs_cbk.cbk(psoc, &param,
 					   dcs_psoc_priv->dcs_cbk.arg);
 	}
 }
 
-/**
- * wlan_dcs_switch_chan() - switch channel for vdev
- * @vdev: vdev ptr
- * @tgt_freq: target frequency
- * @tgt_width: target channel width
- *
- * Return: QDF_STATUS
- */
-static QDF_STATUS
+void wlan_dcs_trigger_dcs(struct wlan_objmgr_psoc *psoc,
+			  uint8_t pdev_id, uint8_t vdev_id,
+			  enum wlan_host_dcs_type dcs_type)
+{
+	struct dcs_psoc_priv_obj *dcs_psoc_priv;
+	struct dcs_param param;
+
+	dcs_psoc_priv = wlan_objmgr_psoc_get_comp_private_obj(
+							psoc,
+							WLAN_UMAC_COMP_DCS);
+	if (!dcs_psoc_priv) {
+		dcs_err("dcs private psoc object is null");
+		return;
+	}
+
+	param.mac_id = pdev_id;
+	param.vdev_id = vdev_id;
+	param.interference_type = dcs_type;
+
+	dcs_info("vdev: %d start dcs callback handler", vdev_id);
+	dcs_psoc_priv->dcs_cbk.cbk(psoc, &param,
+				   dcs_psoc_priv->dcs_cbk.arg);
+}
+
+QDF_STATUS
 wlan_dcs_switch_chan(struct wlan_objmgr_vdev *vdev, qdf_freq_t tgt_freq,
 		     enum phy_ch_width tgt_width)
 {
@@ -738,7 +995,6 @@ wlan_dcs_switch_chan(struct wlan_objmgr_vdev *vdev, qdf_freq_t tgt_freq,
 	return switch_chan_cb(vdev, tgt_freq, tgt_width);
 }
 
-#ifdef WLAN_POLICY_MGR_ENABLE
 /**
  * wlan_dcs_get_pcl_for_sap() - get preferred channel list for SAP
  * @vdev: vdev ptr
@@ -758,6 +1014,7 @@ static uint32_t wlan_dcs_get_pcl_for_sap(struct wlan_objmgr_vdev *vdev,
 	enum channel_state state;
 	QDF_STATUS status;
 	int i, j;
+	enum policy_mgr_con_mode mode;
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc)
@@ -771,9 +1028,11 @@ static uint32_t wlan_dcs_get_pcl_for_sap(struct wlan_objmgr_vdev *vdev,
 	if (!pcl)
 		return 0;
 
-	status = policy_mgr_get_pcl_for_vdev_id(psoc,
-						PM_SAP_MODE,
-						pcl->pcl_list, &pcl->pcl_len,
+	mode = policy_mgr_qdf_opmode_to_pm_con_mode(psoc, QDF_SAP_MODE,
+						    wlan_vdev_get_id(vdev));
+
+	status = policy_mgr_get_pcl_for_vdev_id(psoc, mode, pcl->pcl_list,
+						&pcl->pcl_len,
 						pcl->weight_list,
 						QDF_ARRAY_SIZE(pcl->weight_list),
 						wlan_vdev_get_id(vdev));
@@ -784,7 +1043,10 @@ static uint32_t wlan_dcs_get_pcl_for_sap(struct wlan_objmgr_vdev *vdev,
 
 	for (i = 0, j = 0; i < pcl->pcl_len && i < freq_list_sz; i++) {
 		freq = (qdf_freq_t)pcl->pcl_list[i];
-		state = wlan_reg_get_channel_state_for_freq(pdev, freq);
+		state = wlan_reg_get_channel_state_for_pwrmode(
+							pdev,
+							freq,
+							REG_CURRENT_PWR_MODE);
 		if (state != CHANNEL_STATE_ENABLE)
 			continue;
 
@@ -794,45 +1056,6 @@ static uint32_t wlan_dcs_get_pcl_for_sap(struct wlan_objmgr_vdev *vdev,
 	qdf_mem_free(pcl);
 	return j;
 }
-#else
-static uint32_t wlan_dcs_get_pcl_for_sap(struct wlan_objmgr_vdev *vdev,
-					 qdf_freq_t *freq_list,
-					 uint32_t freq_list_sz)
-{
-	struct wlan_objmgr_pdev *pdev;
-	struct regulatory_channel *cur_chan_list;
-	qdf_freq_t freq;
-	enum channel_state state;
-	int i, j;
-
-	pdev = wlan_vdev_get_pdev(vdev);
-	if (!pdev)
-		return 0;
-
-	cur_chan_list = qdf_mem_malloc(NUM_CHANNELS *
-			sizeof(struct regulatory_channel));
-	if (!cur_chan_list)
-		return 0;
-
-	if (wlan_reg_get_current_chan_list(pdev, cur_chan_list) !=
-					   QDF_STATUS_SUCCESS) {
-		qdf_mem_free(cur_chan_list);
-		return 0;
-	}
-
-	for (i = 0, j = 0; i < NUM_CHANNELS && i < freq_list_sz; i++) {
-		freq = cur_chan_list[i].center_freq;
-		state = wlan_reg_get_channel_state_for_freq(pdev, freq);
-		if (state != CHANNEL_STATE_ENABLE)
-			continue;
-
-		freq_list[j++] = freq;
-	}
-
-	qdf_mem_free(cur_chan_list);
-	return j;
-}
-#endif
 
 /**
  * wlan_dcs_awgn_get_intf_for_seg() - get interference for specified segment
@@ -927,7 +1150,7 @@ wlan_dcs_get_chan_width_for_seg(enum wlan_dcs_chan_seg seg_idx)
  * @awgn_info: pointer to awgn info
  * @width: pointer to channel width
  *
- * This function trys to get max no interference band width according to
+ * This function tries to get max no interference band width according to
  * awgn event.
  *
  * Return: true if valid no interference band width is found, false otherwise.
@@ -1010,7 +1233,7 @@ wlan_dcs_get_available_chan_for_bw(struct wlan_objmgr_pdev *pdev,
 		if (!WLAN_REG_IS_SAME_BAND_FREQS(freq, awgn_info->center_freq))
 			continue;
 
-		/**
+		/*
 		 * DFS channel may need CAC during restart, which costs time
 		 * and may cause failure.
 		 */
@@ -1030,8 +1253,10 @@ wlan_dcs_get_available_chan_for_bw(struct wlan_objmgr_pdev *pdev,
 			continue;
 		}
 
-		state = wlan_reg_get_5g_bonded_channel_and_state_for_freq(
-				pdev, freq, bw, &bonded_chan_ptr);
+		state = wlan_reg_get_5g_bonded_channel_and_state_for_pwrmode(
+				pdev, freq, bw, &bonded_chan_ptr,
+				REG_CURRENT_PWR_MODE,
+				NO_SCHANS_PUNC);
 		if (state != CHANNEL_STATE_ENABLE)
 			continue;
 
@@ -1080,14 +1305,14 @@ wlan_dcs_get_available_chan_for_bw(struct wlan_objmgr_pdev *pdev,
 }
 
 /**
- * wlan_dcs_sap_get_available_chan() - get available channel for sap
+ * wlan_dcs_sap_select_chan() - get available channel for sap
  * @vdev: vdev ptr
  * @awgn_info: pointer to awgn info
  * @tgt_freq: frequency of the selected channel
  * @tgt_width: band width of the selected channel
  * @random: request for random channel
  *
- * This function trys to get no-interference chan with max possible bandwidth
+ * This function tries to get no-interference chan with max possible bandwidth
  * from pcl for sap according to awgn info.
  *
  * Return: true if available channel is found, false otherwise.
@@ -1313,7 +1538,7 @@ static void wlan_dcs_process_awgn_sap(struct wlan_objmgr_pdev *pdev,
 }
 
 /**
- * wlan_dcs_awgnim_process() - process awgn IM
+ * wlan_dcs_awgn_process() - process awgn IM
  * @psoc: psoc ptr
  * @pdev_id: pdev id
  * @awgn_info: pointer to awgn info
@@ -1356,12 +1581,474 @@ wlan_dcs_awgn_process(struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
 	wlan_objmgr_pdev_release_ref(pdev, WLAN_DCS_ID);
 }
 
+#ifdef CONFIG_AFC_SUPPORT
+/**
+ * wlan_dcs_afc_sel_chan() - Select SAP new channel/bandwidth when AFC updated
+ * @psoc: pointer to soc
+ * @vdev_id: vdev id
+ * @cur_freq: current channel frequency
+ * @cur_bw: current channel bandwidth
+ * @pref_bw: pointer to bandwidth of prefer to switch to when input, and target
+ *           bandwidth decided to switch to
+ *
+ * Return: target channel frequency to switch to
+ */
+static qdf_freq_t wlan_dcs_afc_sel_chan(struct wlan_objmgr_psoc *psoc,
+					uint32_t vdev_id,
+					qdf_freq_t cur_freq,
+					enum phy_ch_width cur_bw,
+					enum phy_ch_width *pref_bw)
+{
+	struct dcs_psoc_priv_obj *dcs_psoc_priv;
+	dcs_afc_select_chan_cb afc_sel_chan_cb;
+
+	if (!psoc)
+		return 0;
+
+	dcs_psoc_priv = wlan_objmgr_psoc_get_comp_private_obj(
+			psoc,
+			WLAN_UMAC_COMP_DCS);
+	if (!dcs_psoc_priv)
+		return 0;
+
+	afc_sel_chan_cb = dcs_psoc_priv->afc_sel_chan_cbk.cbk;
+	if (!afc_sel_chan_cb)
+		return 0;
+
+	return afc_sel_chan_cb(dcs_psoc_priv->afc_sel_chan_cbk.arg,
+			       vdev_id, cur_freq, cur_bw, pref_bw);
+}
+
+/**
+ * wlan_dcs_afc_get_conn_info() - Iterate function to get connection channel
+ *                                information of every vdev
+ * @pdev: pointer to pdev
+ * @object: pointer to iteration object
+ * @arg: pointer to iteration argument
+ *
+ * Return: void
+ */
+static void
+wlan_dcs_afc_get_conn_info(struct wlan_objmgr_pdev *pdev,
+			   void *object, void *arg)
+{
+	struct wlan_objmgr_vdev *vdev = object;
+	struct wlan_dcs_conn_info *conn_info = arg;
+	enum QDF_OPMODE op_mode;
+	struct wlan_channel *chan;
+	uint8_t vdev_id;
+
+	if (!vdev || !pdev || !conn_info)
+		return;
+
+	if (conn_info->exit_condition)
+		return;
+
+	if (wlan_vdev_mlme_is_active(vdev) != QDF_STATUS_SUCCESS)
+		return;
+
+	vdev_id = wlan_vdev_get_id(vdev);
+	op_mode = wlan_vdev_mlme_get_opmode(vdev);
+	chan = wlan_vdev_get_active_channel(vdev);
+	if (!chan)
+		return;
+
+	switch (op_mode) {
+	case QDF_STA_MODE:
+		if (conn_info->sta_cnt >= WLAN_DCS_MAX_STA_NUM) {
+			dcs_debug("too many STAs");
+			conn_info->exit_condition = true;
+			break;
+		}
+		conn_info->sta[conn_info->sta_cnt].freq = chan->ch_freq;
+		conn_info->sta[conn_info->sta_cnt].bw = chan->ch_width;
+		conn_info->sta[conn_info->sta_cnt].vdev_id = vdev_id;
+		conn_info->sta_cnt++;
+		break;
+	case QDF_SAP_MODE:
+		if (WLAN_REG_IS_5GHZ_CH_FREQ(chan->ch_freq)) {
+			if (conn_info->sap_5ghz_cnt >= WLAN_DCS_MAX_SAP_NUM) {
+				dcs_debug("too many 5 GHz SAPs");
+				conn_info->exit_condition = true;
+			}
+			conn_info->sap_5ghz[conn_info->sap_5ghz_cnt].freq =
+				chan->ch_freq;
+			conn_info->sap_5ghz[conn_info->sap_5ghz_cnt].bw =
+				chan->ch_width;
+			conn_info->sap_5ghz[conn_info->sap_5ghz_cnt].vdev_id =
+				vdev_id;
+			conn_info->sap_5ghz_cnt++;
+		} else if (WLAN_REG_IS_6GHZ_CHAN_FREQ(chan->ch_freq)) {
+			if (conn_info->sap_6ghz_cnt >= WLAN_DCS_MAX_SAP_NUM) {
+				dcs_debug("too many 6 GHz SAPs");
+				conn_info->exit_condition = true;
+			}
+			conn_info->sap_6ghz[conn_info->sap_6ghz_cnt].freq =
+				chan->ch_freq;
+			conn_info->sap_6ghz[conn_info->sap_6ghz_cnt].bw =
+				chan->ch_width;
+			conn_info->sap_6ghz[conn_info->sap_6ghz_cnt].vdev_id =
+				vdev_id;
+			conn_info->sap_6ghz_cnt++;
+		}
+		break;
+	default:
+		dcs_debug("not support op mode %d", op_mode);
+		conn_info->exit_condition = true;
+		break;
+	}
+}
+
+/**
+ * wlan_dcs_afc_reduce_bw() - Get target bandwidth with fixed channel frequency
+ * @pdev: pointer to pdev
+ * @freq: channel frequency which is fixed because SCC with STA
+ * @input_bw: SAP current channel bandwidth
+ *
+ * This function check every sub 20 MHz channel state which update by AFC, and
+ * reduce channel bandwidth if sub channel is disable.
+ *
+ * Return: Reduced channel bandwidth
+ */
+static enum phy_ch_width wlan_dcs_afc_reduce_bw(struct wlan_objmgr_pdev *pdev,
+						qdf_freq_t freq,
+						enum phy_ch_width input_bw)
+{
+	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
+	enum channel_state state;
+	qdf_freq_t start_freq;
+	bool find;
+
+	if (input_bw <= CH_WIDTH_20MHZ)
+		return input_bw;
+
+	while (input_bw > CH_WIDTH_20MHZ) {
+		state = wlan_reg_get_5g_bonded_channel_and_state_for_pwrmode(
+				pdev, freq, input_bw, &bonded_chan_ptr,
+				REG_CURRENT_PWR_MODE, NO_SCHANS_PUNC);
+		if (state != CHANNEL_STATE_ENABLE) {
+			input_bw = wlan_reg_get_next_lower_bandwidth(input_bw);
+			continue;
+		}
+		find = false;
+		start_freq = bonded_chan_ptr->start_freq;
+		while (start_freq <= bonded_chan_ptr->end_freq) {
+			if (wlan_reg_is_disable_in_secondary_list_for_freq(
+					pdev, start_freq)) {
+				find = true;
+				break;
+			}
+			start_freq += 20;
+		}
+		if (find)
+			input_bw = wlan_reg_get_next_lower_bandwidth(input_bw);
+		else
+			return input_bw;
+	}
+	return input_bw;
+}
+
+/**
+ * wlan_sap_update_tpc_on_channel() - Update vdev channel TPC parameters and
+ *                                    send TPC command
+ * @pdev: pointer to pdev
+ * @vdev_id: vdev id
+ * @freq: SAP 6 GHz channel frequency
+ * @bw: SAP 6 GHz channel bandwidth
+ *
+ * Return: void
+ */
+static void
+wlan_sap_update_tpc_on_channel(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
+			       qdf_freq_t freq, enum phy_ch_width bw)
+{
+	struct wlan_objmgr_psoc *psoc = wlan_pdev_get_psoc(pdev);
+	struct wlan_lmac_if_reg_tx_ops *tx_ops;
+	struct vdev_mlme_obj *mlme_obj;
+	struct wlan_objmgr_vdev *vdev;
+	struct reg_tpc_power_info *tpc;
+	bool is_psd;
+	uint32_t i;
+	uint16_t tx_power;
+	int16_t psd_eirp;
+	enum reg_6g_ap_type power_type;
+
+	if (!wlan_reg_is_ext_tpc_supported(psoc))
+		return;
+
+	if (wlan_reg_decide_6ghz_power_within_bw_for_freq(
+		pdev, freq, bw, &is_psd, &tx_power, &psd_eirp, &power_type,
+		REG_CURRENT_PWR_MODE, NO_SCHANS_PUNC) !=
+	    QDF_STATUS_SUCCESS)
+		return;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id, WLAN_DCS_ID);
+	if (!vdev)
+		return;
+
+	tx_ops = wlan_reg_get_tx_ops(psoc);
+	if (!tx_ops)
+		goto release_vdev;
+
+	mlme_obj = wlan_vdev_mlme_get_cmpt_obj(vdev);
+	if (!mlme_obj) {
+		dcs_err("vdev mlme obj is NULL");
+		goto release_vdev;
+	}
+
+	tpc = &mlme_obj->reg_tpc_obj;
+	if (tpc->is_psd_power != is_psd) {
+		dcs_debug("psd flag changed");
+		goto release_vdev;
+	}
+	tpc->eirp_power = tx_power;
+	tpc->power_type_6g = power_type;
+	for (i = 0; i < tpc->num_pwr_levels; i++) {
+		if (is_psd)
+			tpc->chan_power_info[i].tx_power = (uint8_t)psd_eirp;
+		else
+			tpc->chan_power_info[i].tx_power = (uint8_t)tx_power;
+	}
+
+	dcs_debug("6 GHz pwr type %d, is psd %d, pwr %d, psd %d, num pwr %d",
+		  power_type, is_psd, tx_power, psd_eirp, tpc->num_pwr_levels);
+
+	if (tx_ops->set_tpc_power)
+		tx_ops->set_tpc_power(psoc, vdev_id, tpc);
+
+release_vdev:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_DCS_ID);
+}
+
+/**
+ * wlan_dcs_afc_sap_dcs_with_sta() - SAP channel switch when coexist with STA
+ * @pdev: pointer to pdev handle
+ * @conn_info: pointer to connection context of AFC DCS
+ *
+ * This function update TPC or restart SAP if doing SCC on 6 GHz with STA
+ *
+ * Return: void
+ */
+static void
+wlan_dcs_afc_sap_dcs_with_sta(struct wlan_objmgr_pdev *pdev,
+			      struct wlan_dcs_conn_info *conn_info)
+{
+	uint32_t i;
+	qdf_freq_t target_freq = conn_info->sta[0].freq;
+	enum phy_ch_width target_bw = CH_WIDTH_20MHZ;
+	struct wlan_objmgr_vdev *vdev;
+
+	if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(conn_info->sta[0].freq))
+		return;
+
+	for (i = 0; i < conn_info->sap_6ghz_cnt; i++) {
+		if (conn_info->sap_6ghz[i].freq ==
+		    conn_info->sta[0].freq) {
+			/*
+			 * sta operate under control of ap, if stop sap,
+			 * cannot start by itself, so just update tpc as sta,
+			 * if tx power is minimum of SCC tpc commands, no
+			 * need to update sap tpc command.
+			 * assume sta will move to safe channel by ap and
+			 * sap can move channel accordingly.
+			 */
+			if (wlan_reg_is_disable_in_secondary_list_for_freq(
+					pdev, conn_info->sta[0].freq))
+				continue;
+
+			target_bw = wlan_dcs_afc_reduce_bw(
+					pdev,
+					conn_info->sap_6ghz[i].freq,
+					conn_info->sap_6ghz[i].bw);
+
+			if (target_bw == conn_info->sap_6ghz[i].bw) {
+				wlan_sap_update_tpc_on_channel(
+					pdev,
+					conn_info->sap_6ghz[i].vdev_id,
+					conn_info->sap_6ghz[i].freq,
+					target_bw);
+				continue;
+			}
+
+			vdev = wlan_objmgr_get_vdev_by_id_from_pdev(
+					pdev,
+					conn_info->sap_6ghz[i].vdev_id,
+					WLAN_DCS_ID);
+			if (!vdev)
+				continue;
+
+			/* tpc update once csa complete */
+			wlan_dcs_switch_chan(vdev, target_freq, target_bw);
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_DCS_ID);
+		}
+	}
+}
+
+/**
+ * wlan_dcs_afc_5ghz6ghz_sap_dcs() - SAP on 5 GHz or 6 GHz channel to do
+ * channel switch.
+ * @pdev: pointer to pdev handle
+ * @conn_info: pointer to connection context for AFC DCS
+ *
+ * This function is trigger by AFC event and 6 GHz channels' state has been
+ * updated, restart SAP to SP channel if possible, gain better performance.
+ *
+ * Return: void
+ */
+static void
+wlan_dcs_afc_5ghz6ghz_sap_dcs(struct wlan_objmgr_pdev *pdev,
+			      struct wlan_dcs_conn_info *conn_info)
+{
+	uint32_t i;
+	struct wlan_objmgr_vdev *vdev;
+	uint8_t max_bw_vdev_id;
+	qdf_freq_t max_bw_freq, target_freq;
+	enum phy_ch_width max_bw = CH_WIDTH_20MHZ;
+	enum phy_ch_width pref_bw;
+
+	if (conn_info->sap_5ghz_cnt) {
+		max_bw = conn_info->sap_5ghz[0].bw;
+		max_bw_vdev_id = conn_info->sap_5ghz[0].vdev_id;
+		max_bw_freq = conn_info->sap_5ghz[0].freq;
+		for (i = 1; i < conn_info->sap_5ghz_cnt; i++) {
+			if (conn_info->sap_5ghz[i].bw > max_bw) {
+				max_bw = conn_info->sap_5ghz[i].bw;
+				max_bw_vdev_id = conn_info->sap_5ghz[i].vdev_id;
+				max_bw_freq = conn_info->sap_5ghz[i].freq;
+			}
+		}
+	} else if (conn_info->sap_6ghz_cnt) {
+		max_bw = conn_info->sap_6ghz[0].bw;
+		max_bw_vdev_id = conn_info->sap_6ghz[0].vdev_id;
+		max_bw_freq = conn_info->sap_6ghz[0].freq;
+		for (i = 1; i < conn_info->sap_6ghz_cnt; i++) {
+			if (conn_info->sap_6ghz[i].bw > max_bw) {
+				max_bw = conn_info->sap_6ghz[i].bw;
+				max_bw_vdev_id = conn_info->sap_6ghz[i].vdev_id;
+				max_bw_freq = conn_info->sap_6ghz[i].freq;
+			}
+		}
+	} else {
+		return;
+	}
+
+	/*
+	 * After several AFC event update, if maximum bandwidth shrink to
+	 * 20 MHz, set prefer bandwidth to pre-defined value like 80 MHz,
+	 * so it can expand bandwidth and gain better performance.
+	 */
+	if (max_bw == CH_WIDTH_20MHZ)
+		pref_bw = WLAN_DCS_AFC_PREFER_BW;
+	else
+		pref_bw = max_bw;
+
+	target_freq = wlan_dcs_afc_sel_chan(
+			wlan_pdev_get_psoc(pdev),
+			max_bw_vdev_id,
+			max_bw_freq, max_bw, &pref_bw);
+
+	if (!target_freq)
+		return;
+
+	if (WLAN_REG_IS_6GHZ_CHAN_FREQ(target_freq) &&
+	    conn_info->sap_5ghz_cnt) {
+		for (i = 0; i < conn_info->sap_5ghz_cnt; i++) {
+			if (!policy_mgr_get_ap_6ghz_capable(
+			    wlan_pdev_get_psoc(pdev),
+			    conn_info->sap_5ghz[i].vdev_id, NULL)) {
+				dcs_debug("vdev %d has no 6 GHz capability",
+					  conn_info->sap_5ghz[i].vdev_id);
+				return;
+			}
+		}
+	}
+
+	if (conn_info->sap_5ghz_cnt) {
+		for (i = 0; i < conn_info->sap_5ghz_cnt; i++) {
+			if (target_freq == conn_info->sap_5ghz[i].freq &&
+			    pref_bw == conn_info->sap_5ghz[i].bw)
+				continue;
+			vdev = wlan_objmgr_get_vdev_by_id_from_pdev(
+					pdev,
+					conn_info->sap_5ghz[i].vdev_id,
+					WLAN_DCS_ID);
+			if (!vdev)
+				continue;
+
+			wlan_dcs_switch_chan(vdev, target_freq, pref_bw);
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_DCS_ID);
+		}
+	} else if (conn_info->sap_6ghz_cnt) {
+		for (i = 0; i < conn_info->sap_6ghz_cnt; i++) {
+			if (target_freq == conn_info->sap_6ghz[i].freq &&
+			    pref_bw == conn_info->sap_6ghz[i].bw)
+				continue;
+			vdev = wlan_objmgr_get_vdev_by_id_from_pdev(
+					pdev,
+					conn_info->sap_6ghz[i].vdev_id,
+					WLAN_DCS_ID);
+			if (!vdev)
+				continue;
+
+			wlan_dcs_switch_chan(vdev, target_freq, pref_bw);
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_DCS_ID);
+		}
+	}
+}
+
+/**
+ * wlan_dcs_afc_process() - Dynamic SAP channel switch after AFC update
+ * @psoc: psoc handle
+ * @pdev_id: pdev id
+ *
+ * Return: void
+ */
+static void
+wlan_dcs_afc_process(struct wlan_objmgr_psoc *psoc, uint8_t pdev_id)
+{
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_dcs_conn_info conn_info = {0};
+
+	pdev = wlan_objmgr_get_pdev_by_id(psoc, pdev_id, WLAN_DCS_ID);
+	if (!pdev) {
+		dcs_err("Invalid pdev id %d", pdev_id);
+		return;
+	}
+
+	wlan_objmgr_pdev_iterate_obj_list(pdev, WLAN_VDEV_OP,
+					  wlan_dcs_afc_get_conn_info,
+					  &conn_info, 0, WLAN_DCS_ID);
+	if (conn_info.exit_condition)
+		goto pdev_release;
+
+	if ((conn_info.sap_5ghz_cnt && conn_info.sap_6ghz_cnt) ||
+	    (!conn_info.sap_5ghz_cnt && !conn_info.sap_6ghz_cnt)) {
+		dcs_debug("NA for %d 5 GHz SAP, %d 6 GHz SAP",
+			  conn_info.sap_5ghz_cnt, conn_info.sap_6ghz_cnt);
+		goto pdev_release;
+	}
+
+	if (conn_info.sta_cnt &&
+	    !WLAN_REG_IS_24GHZ_CH_FREQ(conn_info.sta[0].freq))
+		wlan_dcs_afc_sap_dcs_with_sta(pdev, &conn_info);
+	else
+		wlan_dcs_afc_5ghz6ghz_sap_dcs(pdev, &conn_info);
+
+pdev_release:
+	wlan_objmgr_pdev_release_ref(pdev, WLAN_DCS_ID);
+}
+#else
+static inline void
+wlan_dcs_afc_process(struct wlan_objmgr_psoc *psoc, uint8_t pdev_id) {}
+#endif
+
 QDF_STATUS
 wlan_dcs_process(struct wlan_objmgr_psoc *psoc,
 		 struct wlan_host_dcs_event *event)
 {
 	struct dcs_pdev_priv_obj *dcs_pdev_priv;
 	bool start_dcs_cbk_handler = false;
+	uint8_t vdev_id;
 
 	if (!psoc || !event) {
 		dcs_err("psoc or event is NULL");
@@ -1377,10 +2064,11 @@ wlan_dcs_process(struct wlan_objmgr_psoc *psoc,
 
 	if (unlikely(dcs_pdev_priv->dcs_host_params.dcs_debug
 			>= DCS_DEBUG_VERBOSE))
-		dcs_debug("dcs_enable: %u, interference_type: %u, pdev_id: %u",
+		dcs_debug("dcs_enable: %u, interference_type: %u, pdev_id: %u, vdev_id: %d ",
 			  dcs_pdev_priv->dcs_host_params.dcs_enable,
 			  event->dcs_param.interference_type,
-			  event->dcs_param.pdev_id);
+			  event->dcs_param.pdev_id,
+			  event->dcs_param.vdev_id);
 
 	switch (event->dcs_param.interference_type) {
 	case WLAN_HOST_DCS_CWIM:
@@ -1390,11 +2078,14 @@ wlan_dcs_process(struct wlan_objmgr_psoc *psoc,
 			break;
 
 		if (dcs_pdev_priv->dcs_host_params.dcs_enable &
-		    WLAN_HOST_DCS_WLANIM)
+		    WLAN_HOST_DCS_WLANIM) {
+			vdev_id = event->dcs_param.vdev_id;
 			start_dcs_cbk_handler =
-				wlan_dcs_wlan_interference_process(
+				wlan_dcs_wlan_interference_process(psoc,
+							vdev_id,
 							&event->wlan_stat,
 							dcs_pdev_priv);
+		}
 		if (dcs_pdev_priv->user_cb &&
 		    dcs_pdev_priv->dcs_host_params.notify_user) {
 			dcs_pdev_priv->dcs_host_params.notify_user = 0;
@@ -1411,6 +2102,9 @@ wlan_dcs_process(struct wlan_objmgr_psoc *psoc,
 		/* Skip frequency control for AWGNIM */
 		wlan_dcs_awgn_process(psoc, event->dcs_param.pdev_id,
 				      &event->awgn_info);
+		break;
+	case WLAN_HOST_DCS_AFC:
+		wlan_dcs_afc_process(psoc, event->dcs_param.pdev_id);
 		break;
 	default:
 		dcs_err("unidentified interference type reported");
@@ -1458,7 +2152,7 @@ void wlan_dcs_set_algorithm_process(struct wlan_objmgr_psoc *psoc,
 	}
 
 	if (dcs_pdev_priv->dcs_host_params.force_disable_algorithm) {
-		dcs_debug("dcs alorithm is disabled forcely");
+		dcs_debug("dcs algorithm is disabled forcely");
 		dcs_pdev_priv->dcs_host_params.dcs_algorithm_process = false;
 		return;
 	}

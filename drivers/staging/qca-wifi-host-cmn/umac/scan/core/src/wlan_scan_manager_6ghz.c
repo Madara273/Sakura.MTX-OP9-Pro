@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,8 +17,8 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
-/*
- * DOC: contains 6ghz scan manager functionality
+/**
+ * DOC: contains 6 GHz scan manager functionality
  */
 
 #include "wlan_scan_main.h"
@@ -29,22 +29,23 @@
 /* Beacon/probe weightage multiplier */
 #define BCN_PROBE_WEIGHTAGE 5
 
-/* maximum number of 6ghz hints can be sent per scan request */
+/* maximum number of 6 GHz hints can be sent per scan request */
 #define MAX_HINTS_PER_SCAN_REQ 15
 
 /* Saved profile weightage multiplier */
 #define SAVED_PROFILE_WEIGHTAGE 10
 
+#ifdef CONFIG_BAND_6GHZ
 #ifdef FEATURE_6G_SCAN_CHAN_SORT_ALGO
 
 /**
- * scm_sort_6ghz_channel_list() - Sort the 6ghz channels based on weightage
+ * scm_sort_6ghz_channel_list() - Sort the 6 GHz channels based on weightage
  * @vdev: vdev on which scan request is issued
  * @chan_list: channel info of the scan request
  *
  * Calculate weightage of each channel based on beacon weightage and saved
  * profile weightage. Sort the channels based on this weight in descending order
- * to scan the most preferred channels first compared other 6ghz channels.
+ * to scan the most preferred channels first compared other 6 GHz channels.
  *
  * Return: None
  */
@@ -58,6 +59,7 @@ scm_sort_6ghz_channel_list(struct wlan_objmgr_vdev *vdev,
 	struct rnr_chan_weight *rnr_chan_info, temp;
 	uint32_t weight;
 	struct wlan_objmgr_psoc *psoc;
+	struct wlan_scan_obj *scan_obj;
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc) {
@@ -65,14 +67,18 @@ scm_sort_6ghz_channel_list(struct wlan_objmgr_vdev *vdev,
 		return;
 	}
 
+	scan_obj = wlan_psoc_get_scan_obj(psoc);
+	if (!scan_obj)
+		return;
+
 	for (i = 0; i < chan_list->num_chan; i++)
 		if (WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_list->chan[i].freq))
 			temp_list[j++] = chan_list->chan[i];
 
 	tmp_list_count = j;
-	scm_debug("Total 6ghz channels %d", tmp_list_count);
+	scm_debug("Total 6 GHz channels %d", tmp_list_count);
 
-	/* No Need to sort if the 6ghz channels are less than or one */
+	/* No Need to sort if the 6 GHz channels are less than or one */
 	if (tmp_list_count <= 1)
 		return;
 
@@ -81,6 +87,7 @@ scm_sort_6ghz_channel_list(struct wlan_objmgr_vdev *vdev,
 		return;
 
 	/* compute the weightage */
+	qdf_mutex_acquire(&scan_obj->rnr_channel_db.rnr_db_lock);
 	for (i = 0, j = 0; i < tmp_list_count; i++) {
 		channel = scm_get_chan_meta(psoc, temp_list[i].freq);
 		if (!channel)
@@ -101,6 +108,8 @@ scm_sort_6ghz_channel_list(struct wlan_objmgr_vdev *vdev,
 				  temp_list[i].freq, weight,
 				  channel->bss_beacon_probe_count);
 	}
+
+	qdf_mutex_release(&scan_obj->rnr_channel_db.rnr_db_lock);
 
 	/* Sort the channel using selection sort - descending order */
 	for (i = 0; i < tmp_list_count - 1; i++) {
@@ -134,8 +143,8 @@ scm_sort_6ghz_channel_list(struct wlan_objmgr_vdev *vdev,
 static void scm_update_rnr_info(struct wlan_objmgr_psoc *psoc,
 				struct scan_start_request *req)
 {
-	uint8_t i, num_bssid = 0, num_ssid = 0;
-	uint8_t total_count = MAX_HINTS_PER_SCAN_REQ;
+	uint8_t i, idx, num_bssid = 0, num_ssid = 0;
+	uint8_t total_count = MAX_HINTS_PER_SCAN_REQ, freq_start;
 	uint32_t freq;
 	struct meta_rnr_channel *chan;
 	qdf_list_node_t *cur_node, *next_node = NULL;
@@ -148,6 +157,8 @@ static void scm_update_rnr_info(struct wlan_objmgr_psoc *psoc,
 		return;
 
 	chan_list = &req->scan_req.chan_list;
+
+	/* The rnr_channel_db->rnr_db_lock is already taken in the caller API */
 	for (i = 0; i < chan_list->num_chan; i++) {
 		freq = chan_list->chan[i].freq;
 
@@ -155,35 +166,38 @@ static void scm_update_rnr_info(struct wlan_objmgr_psoc *psoc,
 		if (!chan || qdf_list_empty(&chan->rnr_list))
 			continue;
 
+		freq_start = num_ssid;
 		qdf_list_peek_front(&chan->rnr_list, &cur_node);
 		while (cur_node && total_count) {
 			rnr_node = qdf_container_of(cur_node,
 						    struct scan_rnr_node,
 						    node);
 			if (!qdf_is_macaddr_zero(&rnr_node->entry.bssid) &&
-			    req->scan_req.num_hint_bssid <
-			    WLAN_SCAN_MAX_HINT_BSSID) {
+			    num_bssid < WLAN_SCAN_MAX_HINT_BSSID) {
 				qdf_mem_copy(&req->scan_req.hint_bssid[
 							num_bssid].bssid,
 					     &rnr_node->entry.bssid,
 					     QDF_MAC_ADDR_SIZE);
 				req->scan_req.hint_bssid[
 					num_bssid++].freq_flags = freq << 16;
-				req->scan_req.num_hint_bssid++;
 				hint = true;
 			}
 			if (rnr_node->entry.short_ssid &&
-			    req->scan_req.num_hint_s_ssid <
-				   WLAN_SCAN_MAX_HINT_S_SSID) {
+			    num_ssid < WLAN_SCAN_MAX_HINT_S_SSID) {
+				for (idx = freq_start; idx < num_ssid; idx++)
+					if (rnr_node->entry.short_ssid ==
+					    req->scan_req.hint_s_ssid[idx].short_ssid)
+						goto peek_next;
+
 				req->scan_req.hint_s_ssid[
 					num_ssid].short_ssid =
 						rnr_node->entry.short_ssid;
 				req->scan_req.hint_s_ssid[
 					num_ssid++].freq_flags = freq << 16;
-				req->scan_req.num_hint_s_ssid++;
 				hint = true;
 			}
 
+peek_next:
 			if (hint) {
 				total_count--;
 				hint = false;
@@ -196,15 +210,21 @@ static void scm_update_rnr_info(struct wlan_objmgr_psoc *psoc,
 			next_node = NULL;
 		}
 	}
+
+	req->scan_req.num_hint_bssid = num_bssid;
+	req->scan_req.num_hint_s_ssid = num_ssid;
 }
 
 /**
  * scm_add_rnr_info() - Add the cached RNR info to scan request
- * @vdev: vdev on which scan request is issued
+ * @pdev: pdev on which scan request is issued
  * @req: Scan start request
  *
  * Fetch the cached RNR info from scan db and update it to the scan request to
  * include RNR channels in the scan request.
+ *
+ * After taking rnr_db_lock, scm_add_rnr_info() calls scm_rnr_db_flush() and
+ * scm_update_rnr_info(), so no need to take lock again in called APIs
  *
  * Return: None
  */
@@ -221,6 +241,7 @@ static void scm_add_rnr_info(struct wlan_objmgr_pdev *pdev,
 	if (!rnr_db)
 		return;
 
+	qdf_mutex_acquire(&rnr_db->rnr_db_lock);
 	rnr_db->scan_count++;
 	if (rnr_db->scan_count >= RNR_UPDATE_SCAN_CNT_THRESHOLD) {
 		rnr_db->scan_count = 0;
@@ -229,6 +250,7 @@ static void scm_add_rnr_info(struct wlan_objmgr_pdev *pdev,
 	}
 
 	scm_update_rnr_info(psoc, req);
+	qdf_mutex_release(&rnr_db->rnr_db_lock);
 }
 #else
 static void
@@ -256,22 +278,6 @@ scm_is_scan_type_exempted_from_optimization(struct scan_start_request *req)
 	return (req->scan_req.scan_type == SCAN_TYPE_RRM);
 }
 
-/**
- * scm_add_all_valid_6g_channels() - Add all valid 6g channels to scan request
- * @vdev: vdev on which scan request is issued
- * @req: Scan start request
- * @num_scan_ch: Total number of scan channels
- * @is_colocated_6ghz_scan_enabled: colocated 6ghz scan flag enabled in scan req
- *
- * If colocated 6ghz scan flag present in host scan request or at least one 6G
- * channel is present in the host scan request, then this API
- * fills all remaining (other than channel(s) resent in host scan req) valid
- * 6 GHz channel(s) to scan requests channel list and set the flag
- * FLAG_SCAN_ONLY_IF_RNR_FOUND for each of those added channels.
- * By this driver allows Firmware to scan 6G channels based on RNR IEs only.
- *
- * Return: None
- */
 void scm_add_all_valid_6g_channels(struct wlan_objmgr_pdev *pdev,
 				   struct chan_list *chan_list,
 				   uint8_t *num_scan_ch,
@@ -342,6 +348,8 @@ scm_copy_valid_channels(struct wlan_objmgr_psoc *psoc,
 	uint8_t i, num_ch = *num_scan_ch;
 	struct chan_list *chan_list = &req->scan_req.chan_list;
 	qdf_freq_t freq;
+	chan_list->num_chan =
+			qdf_min(chan_list->num_chan, (uint8_t)NUM_CHANNELS);
 
 	switch (scan_mode) {
 	case SCAN_MODE_6G_NO_CHANNEL:
@@ -478,11 +486,11 @@ void scm_add_channel_flags(struct wlan_objmgr_vdev *vdev,
 			scm_set_rnr_flag_all_6g_ch(&chan_list->chan[0],
 						   num_scan_chan);
 		else if (scan_mode == SCAN_MODE_6G_PSC_DUTY_CYCLE) {
-			if (is_pno_scan)
-				scm_debug("Duty cycle scan not supported in pno");
-			scm_set_rnr_flag_non_psc_6g_ch(&chan_list->chan[0],
-						       num_scan_chan);
+			if (!is_pno_scan)
+				scm_set_rnr_flag_non_psc_6g_ch(&chan_list->chan[0],
+							       num_scan_chan);
 		}
+
 		fallthrough;
 		/* Even when the scan mode is SCAN_MODE_6G_PSC_DUTY_CYCLE or
 		 * SCAN_MODE_6G_ALL_DUTY_CYCLE, it is better to add other 6 GHz
@@ -538,6 +546,11 @@ scm_update_6ghz_channel_list(struct scan_start_request *req,
 	    op_mode == QDF_P2P_GO_MODE)
 		return;
 
+	if (!wlan_reg_is_6ghz_band_set(pdev)) {
+		scm_debug("6 GHz band disabled.");
+		return;
+	}
+
 	scan_mode = scan_obj->scan_def.scan_mode_6g;
 	scm_debug("6g scan mode %d", scan_mode);
 
@@ -569,3 +582,4 @@ end:
 
 	scm_sort_6ghz_channel_list(req->vdev, &req->scan_req.chan_list);
 }
+#endif

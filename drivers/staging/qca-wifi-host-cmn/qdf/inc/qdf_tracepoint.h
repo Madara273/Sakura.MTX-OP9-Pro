@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021, 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -34,17 +35,18 @@
  * @dir: tx or rx direction
  * @tso_desc: TSO descriptor
  * @enq_time: tx hw enqueue wall clock time in milliseconds
+ * @status: Tx/Rx status
  *
  * Return: None
  */
 void qdf_trace_dp_packet(qdf_nbuf_t nbuf, enum qdf_proto_dir dir,
 			 struct qdf_tso_seg_elem_t *tso_desc,
-			 uint64_t enq_time);
+			 uint64_t enq_time, uint8_t status);
 #else
 static inline
 void qdf_trace_dp_packet(qdf_nbuf_t nbuf, enum qdf_proto_dir dir,
 			 struct qdf_tso_seg_elem_t *tso_desc,
-			 uint64_t enq_time)
+			 uint64_t enq_time, uint8_t status)
 {
 }
 #endif
@@ -69,16 +71,18 @@ bool qdf_trace_dp_rx_tcp_pkt_enabled(void)
  * @srcport: TCP source port
  * @dstport: TCP destination port
  * @latency: latency in milliseconds
+ * @status: Rx status
  *
  * Return: None
  */
 static inline
 void qdf_trace_dp_rx_tcp_pkt(qdf_nbuf_t nbuf, uint32_t tcp_seq_num,
 			     uint32_t tcp_ack_num, uint16_t srcport,
-			     uint16_t dstport, uint64_t latency)
+			     uint16_t dstport, uint64_t latency,
+			     uint8_t status)
 {
 	__qdf_trace_dp_rx_tcp_pkt(nbuf, tcp_seq_num, tcp_ack_num,
-				  srcport, dstport, latency);
+				  srcport, dstport, latency, status);
 }
 
 /**
@@ -101,16 +105,18 @@ bool qdf_trace_dp_tx_comp_tcp_pkt_enabled(void)
  * @srcport: TCP source port
  * @dstport: TCP destination port
  * @latency: latency in milliseconds
+ * @status: Tx status
  *
  * Return: None
  */
 static inline
 void qdf_trace_dp_tx_comp_tcp_pkt(qdf_nbuf_t nbuf, uint32_t tcp_seq_num,
 				  uint32_t tcp_ack_num, uint16_t srcport,
-				  uint16_t dstport, uint64_t latency)
+				  uint16_t dstport, uint64_t latency,
+				  uint8_t status)
 {
 	__qdf_trace_dp_tx_comp_tcp_pkt(nbuf, tcp_seq_num, tcp_ack_num, srcport,
-				       dstport, latency);
+				       dstport, latency, status);
 }
 
 /**
@@ -132,15 +138,17 @@ bool qdf_trace_dp_rx_udp_pkt_enabled(void)
  * @srcport: UDP source port
  * @dstport: UDP destination port
  * @latency: latency in milliseconds
+ * @status: Rx status
  *
  * Return: None
  */
 static inline
 void qdf_trace_dp_rx_udp_pkt(qdf_nbuf_t nbuf, uint16_t ip_id,
 			     uint16_t srcport, uint16_t dstport,
-			     uint64_t latency)
+			     uint64_t latency, uint8_t status)
 {
-	__qdf_trace_dp_rx_udp_pkt(nbuf, ip_id, srcport, dstport, latency);
+	__qdf_trace_dp_rx_udp_pkt(nbuf, ip_id, srcport, dstport, latency,
+				  status);
 }
 
 /**
@@ -162,15 +170,17 @@ bool qdf_trace_dp_tx_comp_udp_pkt_enabled(void)
  * @srcport: UDP source port
  * @dstport: UDP destination port
  * @latency: latency in milliseconds
+ * @status: Tx status
  *
  * Return: None
  */
 static inline
 void qdf_trace_dp_tx_comp_udp_pkt(qdf_nbuf_t nbuf, uint16_t ip_id,
 				  uint16_t srcport, uint16_t dstport,
-				  uint64_t latency)
+				  uint64_t latency, uint8_t status)
 {
-	__qdf_trace_dp_tx_comp_udp_pkt(nbuf, ip_id, srcport, dstport, latency);
+	__qdf_trace_dp_tx_comp_udp_pkt(nbuf, ip_id, srcport, dstport, latency,
+				       status);
 }
 
 /**
@@ -244,6 +254,7 @@ bool qdf_trace_dp_del_reg_write_enabled(void)
  * @srng_id: srng id
  * @enq_val: enqueue value
  * @deq_val: dequeue value
+ * @sched_time: scheduled time
  * @enq_time: enqueue time in qtimer ticks
  * @deq_time: dequeue time in qtimer ticks
  *
@@ -251,16 +262,44 @@ bool qdf_trace_dp_del_reg_write_enabled(void)
  */
 static inline
 void qdf_trace_dp_del_reg_write(uint8_t srng_id, uint32_t enq_val,
-				uint32_t deq_val, uint64_t enq_time,
-				uint64_t deq_time)
+				uint32_t deq_val, uint64_t sched_time,
+				uint64_t enq_time, uint64_t deq_time)
 {
-	__qdf_trace_dp_del_reg_write(srng_id, enq_val, deq_val, enq_time,
-				     deq_time);
+	__qdf_trace_dp_del_reg_write(srng_id, enq_val, deq_val, sched_time,
+				     enq_time, deq_time);
 }
 
 /**
- * qdf_trace_dp_ce_tasklet_sched_lat_enabled() - Get the dp_ce_tasklet_sched_lat
- *  tracepoint enabled or disabled state
+ * qdf_trace_dp_tx_enqueue_enabled() - Get the dp_tx_enqueue tracepoint
+ *  enabled or disabled state
+ *
+ * Return: True if the tracepoint is enabled else false
+ */
+static inline
+bool qdf_trace_dp_tx_enqueue_enabled(void)
+{
+	return __qdf_trace_dp_tx_enqueue_enabled();
+}
+
+/**
+ * qdf_trace_dp_tx_enqueue() - Trace dp_tx_enqueue
+ * @nbuf: pointer to network buffer
+ * @hp: head idx
+ * @ring_id: TCL ring id
+ * @coalesce: TCL register write coalescing
+ *
+ * Return: None
+ */
+static inline
+void qdf_trace_dp_tx_enqueue(qdf_nbuf_t nbuf, uint32_t hp, uint8_t ring_id,
+			     int coalesce)
+{
+	__qdf_trace_dp_tx_enqueue(nbuf, hp, ring_id, coalesce);
+}
+
+/**
+ * qdf_trace_dp_ce_tasklet_sched_latency_enabled() - Get the
+ *   dp_ce_tasklet_sched_latency tracepoint enabled or disabled state
  *
  * Return: True if the tracepoint is enabled else false
  */
@@ -282,5 +321,39 @@ static inline void
 qdf_trace_dp_ce_tasklet_sched_latency(uint8_t ce_id, uint64_t sched_latency)
 {
 	__qdf_trace_dp_ce_tasklet_sched_latency(ce_id, sched_latency);
+}
+
+/**
+ * qdf_trace_hif_hist_event_enabled() - Get the hif event tracepoint
+ *  enabled or disabled state
+ *
+ * Return: True if the tracepoint is enabled else false
+ */
+static inline
+bool qdf_trace_hif_hist_event_enabled(void)
+{
+	return __qdf_trace_hif_hist_event_enabled();
+}
+
+/**
+ * qdf_trace_hif_hist_event() - Trace hif history event
+ *  latency
+ * @ce: copy engine or not
+ * @hal_ring_id: ring id
+ * @hp: ring hp
+ * @tp: ring tp
+ * @cpu_id: cpu id
+ * @timestamp: time stamp
+ * @type: event type
+ *
+ * Return: None
+ */
+static inline void
+qdf_trace_hif_hist_event(bool ce, uint8_t hal_ring_id, uint32_t hp,
+			 uint32_t tp, int cpu_id, uint64_t timestamp,
+			 uint8_t type)
+{
+	__qdf_trace_hif_hist_event(ce, hal_ring_id, hp, tp, cpu_id,
+				   timestamp, type);
 }
 #endif /* _QDF_TRACEPOINT_H */

@@ -1037,8 +1037,7 @@ static int cnss_mhi_device_get_sync_atomic(struct cnss_pci_data *pci_priv,
 }
 
 #if defined(CONFIG_CNSS2_SMMU_DB_SUPPORT) && \
-    ((LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)) || \
-     (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)))
+    (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0))
 static int cnss_mhi_host_notify_db_disable_trace(struct cnss_pci_data *pci_priv)
 {
 	return mhi_host_notify_db_disable_trace(pci_priv->mhi_ctrl);
@@ -1104,8 +1103,7 @@ static int cnss_mhi_device_get_sync_atomic(struct cnss_pci_data *pci_priv,
 }
 
 #if defined(CONFIG_CNSS2_SMMU_DB_SUPPORT) && \
-    ((LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)) || \
-     (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)))
+    (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0))
 static int cnss_mhi_host_notify_db_disable_trace(struct cnss_pci_data *pci_priv)
 {
 	return -EOPNOTSUPP;
@@ -1270,8 +1268,7 @@ void cnss_pci_controller_set_base(struct cnss_pci_data *pci_priv)
 	return cnss_mhi_controller_set_base(pci_priv, 0);
 }
 #if defined(CONFIG_CNSS2_SMMU_DB_SUPPORT) && \
-    ((LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)) || \
-     (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)))
+    (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0))
 #define CNSS_MHI_WAKE_TIMEOUT		500000
 
 static void cnss_record_smmu_fault_timestamp(struct cnss_pci_data *pci_priv,
@@ -1312,8 +1309,7 @@ static void cnss_pci_smmu_fault_handler_irq(struct iommu_domain *domain,
 	cnss_record_smmu_fault_timestamp(pci_priv, SMMU_CB_EXIT);
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)) && \
-     (LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0))
 void cnss_register_iommu_fault_handler_irq(struct cnss_pci_data *pci_priv)
 {
 	qcom_iommu_register_device_fault_handler_irq(&pci_priv->pci_dev->dev,
@@ -1443,8 +1439,8 @@ static int cnss_pci_select_window(struct cnss_pci_data *pci_priv, u32 offset)
 	return 0;
 }
 
-int cnss_pci_reg_read(struct cnss_pci_data *pci_priv,
-		      u32 offset, u32 *val)
+static int cnss_pci_reg_read(struct cnss_pci_data *pci_priv,
+			     u32 offset, u32 *val)
 {
 	int ret;
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
@@ -1483,8 +1479,8 @@ out:
 	return ret;
 }
 
-int cnss_pci_reg_write(struct cnss_pci_data *pci_priv, u32 offset,
-		       u32 val)
+static int cnss_pci_reg_write(struct cnss_pci_data *pci_priv, u32 offset,
+			      u32 val)
 {
 	int ret;
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
@@ -1925,12 +1921,6 @@ int cnss_suspend_pci_link(struct cnss_pci_data *pci_priv)
 	/* Always do PCIe L2 suspend during power off/PCIe link recovery */
 	pci_priv->drv_connected_last = 0;
 
-	ret = cnss_set_pci_pwrctrl(pci_priv, false);
-	if (ret) {
-		pci_priv->pci_link_state = PCI_LINK_DOWN;
-		goto out;
-	}
-
 	ret = cnss_set_pci_link(pci_priv, PCI_LINK_DOWN);
 	if (ret)
 		cnss_pr_err("Failed to set pci link down, ret = %d\n", ret);
@@ -1958,20 +1948,6 @@ int cnss_resume_pci_link(struct cnss_pci_data *pci_priv)
 
 	if (pci_priv->pci_link_state == PCI_LINK_UP) {
 		cnss_pr_info("PCI link is already resumed\n");
-		goto out;
-	}
-
-	/*
-	 * In rc_pm_control enabled cases, pci_pwrctrl takes
-	 * care of powering on PCIe link and set_pci_link()
-	 * will be dummy NOP. Inverse in rc_pm_control disabled
-	 * cases ex: Previous platforms.
-	 */
-	ret = cnss_set_pci_pwrctrl(pci_priv, true);
-	if (ret) {
-		ret = -EAGAIN;
-		cnss_pci_update_link_event(pci_priv,
-					   BUS_EVENT_PCI_LINK_RESUME_FAIL, NULL);
 		goto out;
 	}
 
@@ -2037,7 +2013,7 @@ static inline void cnss_mhi_report_error(struct cnss_pci_data *pci_priv) {}
 #if IS_ENABLED(CONFIG_CNSS2_FMD_FEATURE_ENABLE)
 static inline void cnss_fmd_mhi_report_error(struct cnss_pci_data *pci_priv)
 {
-	cnss_mhi_report_error(pci_priv);
+cnss_mhi_report_error(pci_priv);
 }
 #else
 static inline void cnss_fmd_mhi_report_error(struct cnss_pci_data *pci_priv) {}
@@ -2059,10 +2035,7 @@ void cnss_pci_handle_linkdown(struct cnss_pci_data *pci_priv)
 {
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 	struct pci_dev *pci_dev = pci_priv->pci_dev;
-	unsigned long flags = 0;
-
-	/* Read GPIO status when PCIe link down is detected */
-	cnss_read_gpio_status_on_link_down(plat_priv);
+	unsigned long flags;
 
 	if (test_bit(ENABLE_PCI_LINK_DOWN_PANIC,
 		     &plat_priv->ctrl_params.quirks))
@@ -2241,7 +2214,6 @@ static u32 cnss_dump_line_buf(char *line_buf, u32 data_len, bool dumpall)
 	const char *delim = "\n";
 	u32 cur = 0;
 
-	line_buf[data_len] = '\0';
 	ptr = line_buf;
 	while ((res = strsep(&ptr, delim)) != NULL) {
 		if (ptr) {
@@ -2258,11 +2230,8 @@ static u32 cnss_dump_line_buf(char *line_buf, u32 data_len, bool dumpall)
 			 * dump the data directly;
 			 * otherwise, pass the data to the next print
 			 */
-			if (dumpall || (res - line_buf < 4)) {
+			if (dumpall || (res - line_buf < 4))
 				cnss_pr_dbg("%s\n", res);
-				cur = 0;
-			}
-
 			else
 				memmove(line_buf, res, cur);
 		}
@@ -3044,7 +3013,7 @@ cnss_get_plat_priv_when_unregister_driver(struct cnss_wlan_driver *driver_ops)
 static int cnss_pci_store_qrtr_node_id(struct cnss_pci_data *pci_priv)
 {
 	int ret = 0;
-	u32 scratch;
+	u32 scratch = PCIE_SCRATCH_2_SOC_PCIE_REG;
 	struct cnss_plat_data *plat_priv;
 
 	if (!pci_priv) {
@@ -3055,10 +3024,6 @@ static int cnss_pci_store_qrtr_node_id(struct cnss_pci_data *pci_priv)
 	switch (pci_priv->device_id) {
 	case QCA6390_DEVICE_ID:
 	case QCA6490_DEVICE_ID:
-		scratch = PCIE_SCRATCH_2_SOC_PCIE_REG;
-		break;
-	case FIG_DEVICE_ID:
-		scratch = PCIE_PCIE_LOCAL_REG_PCIE_LOCAL_RSV0;
 		break;
 	default:
 		cnss_pr_dbg("device 0x%x not supported qrtr set, nothing to do\n",
@@ -3324,43 +3289,13 @@ static void cnss_pci_deinit_mhi(struct cnss_pci_data *pci_priv)
 	cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_DEINIT);
 }
 
-static void cnss_pci_get_wlaon_pwr_ctrl_info(struct cnss_pci_data *pci_priv)
-{
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
-	struct device *dev = &plat_priv->plat_dev->dev;
-
-	/*
-	 * As wlaon power ctrl feature is supported only for specific chip,
-	 * we need firstly read the set-wlaon-pwr-ctrl flag from parent node
-	 * to align old design, then re-update this flag from child node.
-	 * And only when wlaon power ctrl feature is enabled, read otp flag
-	 * from child node for specific chip.
-	 **/
-	plat_priv->set_wlaon_pwr_ctrl =
-		of_property_read_bool(dev->of_node, "qcom,set-wlaon-pwr-ctrl");
-
-	if (!plat_priv->set_wlaon_pwr_ctrl && plat_priv->dev_node)
-		plat_priv->set_wlaon_pwr_ctrl =
-			of_property_read_bool(plat_priv->dev_node,
-					      "qcom,set-wlaon-pwr-ctrl");
-
-	if (plat_priv->set_wlaon_pwr_ctrl && plat_priv->dev_node)
-		plat_priv->wlaon_pwr_ctrl_otp_supported =
-			of_property_read_bool(plat_priv->dev_node,
-					"qcom,wlaon-pwr-ctrl-otp-supported");
-
-	cnss_pr_dbg("set_wlaon_pwr_ctrl is %d, otp in cmn aon is %d\n",
-		    plat_priv->set_wlaon_pwr_ctrl,
-		    plat_priv->wlaon_pwr_ctrl_otp_supported);
-}
-
 static void cnss_pci_set_wlaon_pwr_ctrl(struct cnss_pci_data *pci_priv,
 					bool set_vddd4blow, bool set_shutdown,
 					bool do_force_wake)
 {
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 	int ret;
-	u32 val, pwr_ctrl_value;
+	u32 val;
 
 	if (!plat_priv->set_wlaon_pwr_ctrl)
 		return;
@@ -3383,14 +3318,10 @@ static void cnss_pci_set_wlaon_pwr_ctrl(struct cnss_pci_data *pci_priv,
 	cnss_pr_dbg("Read register offset 0x%x, val = 0x%x\n",
 		    WLAON_QFPROM_PWR_CTRL_REG, val);
 
-	pwr_ctrl_value = QFPROM_PWR_CTRL_VDD4BLOW_SW_EN_MASK;
-	if (plat_priv->wlaon_pwr_ctrl_otp_supported)
-		pwr_ctrl_value |= QFPROM_PWR_CTRL_VDD4BLOW_SW_EN_WL_MASK;
-
 	if (set_vddd4blow)
-		val |= pwr_ctrl_value;
+		val |= QFPROM_PWR_CTRL_VDD4BLOW_SW_EN_MASK;
 	else
-		val &= ~pwr_ctrl_value;
+		val &= ~QFPROM_PWR_CTRL_VDD4BLOW_SW_EN_MASK;
 
 	if (set_shutdown)
 		val |= QFPROM_PWR_CTRL_SHUTDOWN_EN_MASK;
@@ -4176,7 +4107,7 @@ static int cnss_qca6290_powerup(struct cnss_pci_data *pci_priv)
 	 * suspend/resume, wlan should be powered
 	 * during resume in SCMI solution
 	 * */
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI &&
+	if (plat_priv->is_fw_managed_pwr &&
 	    cnss_is_device_powered_on(plat_priv) &&
 	    pci_priv->pci_link_state == PCI_LINK_UP) {
 		ret = cnss_enable_pcie_device(pci_priv);
@@ -4229,10 +4160,6 @@ retry:
 
 power_on_done:
 	cnss_pci_set_wlaon_pwr_ctrl(pci_priv, false, false, false);
-
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_ALWAYS_ON)
-		cnss_pci_dev_warm_reset(pci_priv, true);
-
 	timeout = cnss_get_timeout(plat_priv, CNSS_TIMEOUT_QMI);
 
 	ret = cnss_pci_start_mhi(pci_priv);
@@ -4347,9 +4274,6 @@ static int cnss_qca6290_shutdown(struct cnss_pci_data *pci_priv)
 		goto skip_power_off;
 	} else {
 		cnss_pci_power_off_mhi(pci_priv, false);
-		if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_ALWAYS_ON)
-			cnss_pci_dev_warm_reset(pci_priv, false);
-
 		ret = cnss_suspend_pci_link(pci_priv);
 		if (ret)
 			cnss_pr_err("Failed to suspend PCI link, err = %d\n",
@@ -4385,7 +4309,6 @@ static void cnss_qca6290_crash_shutdown(struct cnss_pci_data *pci_priv)
 	cnss_pr_dbg("Crash shutdown with driver_state 0x%lx\n",
 		    plat_priv->driver_state);
 
-	cnss_read_gpio_status_on_link_down(plat_priv);
 	ret = cnss_pci_collect_dump_info(pci_priv, true);
 	clear_bit(CNSS_IN_PANIC, &plat_priv->driver_state);
 }
@@ -4409,9 +4332,6 @@ static int cnss_qca6290_ramdump(struct cnss_pci_data *pci_priv)
 	cnss_suspend_pci_link(pci_priv);
 	cnss_pci_deinit_mhi(pci_priv);
 	cnss_power_off_device(plat_priv);
-	/* Restore caldb/rddm reuse seg if necessary */
-	if (test_bit(CNSS_DAEMON_CONNECTED, &plat_priv->driver_state))
-		cnss_caldb_rddm_reuse(plat_priv, false);
 
 	return ret;
 }
@@ -4616,7 +4536,7 @@ reg_driver:
 	reinit_completion(&plat_priv->power_up_complete);
 	cnss_driver_event_post(plat_priv,
 			       CNSS_DRIVER_EVENT_REGISTER_DRIVER,
-			       0,
+			       CNSS_EVENT_SYNC_UNKILLABLE,
 			       pci_priv->driver_ops);
 }
 
@@ -4866,8 +4786,14 @@ static int cnss_pci_suspend_driver(struct cnss_pci_data *pci_priv)
 	    driver_ops && driver_ops->suspend) {
 		ret = driver_ops->suspend(pci_dev, state);
 		if (ret) {
+			#ifndef OPLUS_FEATURE_WIFI_DCS_SWITCH
+			//Add for wifi switch monitor
 			cnss_pr_err("Failed to suspend host driver, err = %d\n",
 				    ret);
+			#else
+			cnss_pr_info("Failed to suspend host driver, err = %d\n",
+				    ret);
+			#endif  /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 			ret = -EAGAIN;
 		}
 	}
@@ -4967,6 +4893,10 @@ int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
 {
 	struct pci_dev *pci_dev = pci_priv->pci_dev;
 	int ret = 0;
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH*/
 
 	if (pci_priv->pci_link_state == PCI_LINK_UP)
 		goto out;
@@ -4974,10 +4904,21 @@ int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
 	if (cnss_set_pci_link(pci_priv, PCI_LINK_UP)) {
 		cnss_fatal_err("Failed to resume PCI link from suspend\n");
 		cnss_pci_link_down(&pci_dev->dev);
+		#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+		//Add for wifi switch monitor
+		if (plat_priv) {
+			set_bit(CNSS_PCIE_LINK_DOWN,&plat_priv->pcieLinkDown);
+		}
+		#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 		ret = -EAGAIN;
 		goto out;
 	}
-
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+		if (plat_priv) {
+			clear_bit(CNSS_PCIE_LINK_DOWN,&plat_priv->pcieLinkDown);
+		}
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 	pci_priv->pci_link_state = PCI_LINK_UP;
 
 	if (pci_priv->drv_connected_last)
@@ -5019,7 +4960,7 @@ static int cnss_pci_suspend(struct device *dev)
 	if (!cnss_is_device_powered_on(plat_priv))
 		goto out;
 
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI)
+	if (plat_priv->is_fw_managed_pwr)
 		/* pcie link will be suspend by pcie PM */
 		goto out;
 
@@ -5070,19 +5011,6 @@ static int cnss_pci_suspend(struct device *dev)
 		mutex_unlock(&pci_priv->bus_lock);
 		if (ret)
 			goto resume_driver;
-	} else if (plat_priv->rc_pm_control) {
-		/*
-		 * Saving PCI state is called, so that this forces
-		 * PCIe RC driver to skip PCIe link off during its
-		 * PM OPS execution and make sure PCIe link active
-		 * in disable_pc case
-		 */
-		cnss_pr_dbg("disable_pc enabled, saving pci state\n");
-		ret = pci_save_state(pci_dev);
-		if (ret) {
-			cnss_pr_err("failed to save pci state\n");
-			goto clear_flag;
-		}
 	}
 
 	cnss_pci_set_monitor_wake_intr(pci_priv, false);
@@ -5118,7 +5046,7 @@ static int cnss_pci_resume(struct device *dev)
 	if (pci_priv->pci_link_down_ind)
 		goto out;
 
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI) {
+	if (plat_priv->is_fw_managed_pwr) {
 		/* pcie link have been resume by pcie bus pm */
 		pci_priv->pci_link_state = PCI_LINK_UP;
 		goto out;
@@ -5158,7 +5086,7 @@ static int cnss_pci_suspend_late(struct device *dev)
 		goto out;
 
 	plat_priv = pci_priv->plat_priv;
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI) {
+	if (plat_priv->is_fw_managed_pwr) {
 		pci_priv->pci_link_state = PCI_LINK_DOWN;
 		cnss_power_off_device(plat_priv);
 		goto out;
@@ -5181,7 +5109,7 @@ static int cnss_pci_resume_early(struct device *dev)
 	plat_priv = pci_priv->plat_priv;
 
 	if (!cnss_is_device_powered_on(pci_priv->plat_priv)) {
-		if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI) {
+		if (plat_priv->is_fw_managed_pwr) {
 			ret = cnss_power_on_device(plat_priv, false);
 			if (ret)
 				cnss_pr_err("Failed to power on device, err = %d\n",
@@ -5285,16 +5213,10 @@ static int cnss_pci_runtime_suspend(struct device *dev)
 
 	driver_ops = pci_priv->driver_ops;
 	if (driver_ops && driver_ops->runtime_ops &&
-	    driver_ops->runtime_ops->runtime_suspend) {
+	    driver_ops->runtime_ops->runtime_suspend)
 		ret = driver_ops->runtime_ops->runtime_suspend(pci_dev);
-		if (plat_priv->rc_pm_control && !ret &&
-		    !cnss_pci_get_auto_suspended(pci_priv)) {
-			cnss_pr_vdbg("Auto suspend fail change status to EAGAIN\n");
-			ret = -EAGAIN;
-		}
-	} else {
+	else
 		ret = cnss_auto_suspend(dev);
-	}
 
 	if (ret)
 		pci_priv->drv_connected_last = 0;
@@ -5329,17 +5251,6 @@ static int cnss_pci_runtime_resume(struct device *dev)
 
 	cnss_pr_vdbg("Runtime resume start\n");
 
-	if (test_bit(CNSS_INTERNAL_RESUME, &plat_priv->ctrl_params.quirks)) {
-		/*
-		 * In cases where Resume is triggered internally by CNSS Client
-		 * Host driver involvement is not required to execute WOW receipe.
-		 * So auto_resume is being called only to resume the PCIe link
-		 */
-		cnss_pr_vdbg("Internal resume trigger\n");
-		ret = cnss_auto_resume(dev);
-		goto out;
-	}
-
 	driver_ops = pci_priv->driver_ops;
 	if (driver_ops && driver_ops->runtime_ops &&
 	    driver_ops->runtime_ops->runtime_resume) {
@@ -5354,8 +5265,6 @@ static int cnss_pci_runtime_resume(struct device *dev)
 	} else {
 		ret = cnss_auto_resume(dev);
 	}
-
-out:
 	cnss_pr_vdbg("Runtime resume status: %d\n", ret);
 
 	return ret;
@@ -5678,10 +5587,41 @@ int cnss_pci_force_wake_request_sync(struct device *dev, int timeout_us)
 }
 EXPORT_SYMBOL(cnss_pci_force_wake_request_sync);
 
-/* Obsolete API. To be removed later. */
 int cnss_pci_force_wake_request(struct device *dev)
 {
-	cnss_pr_err("cnss_pci_force_wake_request: Obsolete API as no-op");
+	struct pci_dev *pci_dev = to_pci_dev(dev);
+	struct cnss_pci_data *pci_priv = cnss_get_pci_priv(pci_dev);
+	struct cnss_plat_data *plat_priv;
+	struct mhi_controller *mhi_ctrl;
+
+	if (!pci_priv)
+		return -ENODEV;
+
+	switch (pci_priv->device_id) {
+	case QCA6390_DEVICE_ID:
+	case QCA6490_DEVICE_ID:
+	case KIWI_DEVICE_ID:
+	case MANGO_DEVICE_ID:
+	case PEACH_DEVICE_ID:
+	case COLOGNE_DEVICE_ID:
+	case FIG_DEVICE_ID:
+		break;
+	default:
+		return 0;
+	}
+
+	mhi_ctrl = pci_priv->mhi_ctrl;
+	if (!mhi_ctrl)
+		return -EINVAL;
+
+	plat_priv = pci_priv->plat_priv;
+	if (!plat_priv)
+		return -ENODEV;
+
+	if (test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state))
+		return -EAGAIN;
+
+	mhi_device_get(mhi_ctrl->mhi_dev);
 
 	return 0;
 }
@@ -5759,20 +5699,10 @@ EXPORT_SYMBOL(cnss_pci_force_wake_release);
 
 int cnss_pci_qmi_send_get(struct cnss_pci_data *pci_priv)
 {
-	struct cnss_plat_data *plat_priv;
 	int ret = 0;
 
 	if (!pci_priv)
 		return -ENODEV;
-
-	plat_priv = pci_priv->plat_priv;
-	if (!plat_priv)
-		return -ENODEV;
-
-	if (plat_priv->rc_pm_control) {
-		cnss_pr_err("QMI stats not supported in rc_pm_ctrl\n");
-		return -EINVAL;
-	}
 
 	mutex_lock(&pci_priv->bus_lock);
 	if (cnss_pci_get_auto_suspended(pci_priv) &&
@@ -5788,20 +5718,10 @@ int cnss_pci_qmi_send_get(struct cnss_pci_data *pci_priv)
 
 int cnss_pci_qmi_send_put(struct cnss_pci_data *pci_priv)
 {
-	struct cnss_plat_data *plat_priv;
 	int ret = 0;
 
 	if (!pci_priv)
 		return -ENODEV;
-
-	plat_priv = pci_priv->plat_priv;
-	if (!plat_priv)
-		return -ENODEV;
-
-	if (plat_priv->rc_pm_control) {
-		cnss_pr_err("QMI stats not supported in rc_pm_ctrl\n");
-		return -EINVAL;
-	}
 
 	mutex_lock(&pci_priv->bus_lock);
 	if (pci_priv->qmi_send_usage_count)
@@ -6317,202 +6237,6 @@ static void cnss_pci_free_tme_opt_file_mem(struct cnss_pci_data *pci_priv)
 		tme_opt_file_mem[i].pa = 0;
 		tme_opt_file_mem[i].size = 0;
 	}
-}
-
-#define CNSS_BDF_MAP_LINE_MAX 128
-
-/**
- * cnss_bdf_map_parse_section() - Parse [pcie_dev_VID_DID] section header
- * @line:    input line starting with '['
- * @sec_vid: output vendor ID parsed from section header
- * @sec_did: output device ID parsed from section header
- *
- * Return: 0 on success, -EINVAL if line is not a valid section header
- */
-static int cnss_bdf_map_parse_section(const char *line,
-				      u16 *sec_vid, u16 *sec_did)
-{
-	unsigned int v, d;
-
-	if (*line != '[')
-		return -EINVAL;
-
-	if (sscanf(line, "[pcie_dev_%4x_%4x]", &v, &d) != 2)
-		return -EINVAL;
-
-	*sec_vid = (u16)v;
-	*sec_did = (u16)d;
-	return 0;
-}
-
-/**
- * cnss_bdf_map_parse_entry() - Parse SUBSYS_XXXXXXXX = board_id entry line
- * @line:     input INI entry line
- * @ssid:     output subsystem device ID (high 16 bits of SUBSYS field)
- * @svid:     output subsystem vendor ID (low 16 bits of SUBSYS field)
- * @board_id: output board-id value mapped to bdwlan.e<board_id>
- *
- * Return: 0 on success, -EAGAIN to skip line, -EINVAL on bad format
- */
-static int cnss_bdf_map_parse_entry(const char *line,
-				    u16 *ssid, u16 *svid, u32 *board_id)
-{
-	unsigned int subsys;
-	int bid = 0;
-	int key_start = 0, key_end = 0, val_start = 0;
-
-	while (*line == ' ' || *line == '\t')
-		line++;
-
-	if (*line == '\0' || *line == '\n' || *line == '#')
-		return -EAGAIN;
-
-	if (*line == '[')
-		return -EAGAIN;
-
-	/*
-	 * Two separate %n variables to measure exact hex digit count:
-	 *   key_start: position after "SUBSYS_"  (= 7)
-	 *   key_end:   position after hex digits  (= 7 + N)
-	 * Difference must equal 8 to enforce exactly 8 SUBSYS hex digits.
-	 * Space around '=' is optional — sscanf space matches 0+.
-	 */
-	if (sscanf(line, "SUBSYS_%n%8x%n =%n",
-		   &key_start, &subsys, &key_end, &val_start) != 1 ||
-	    val_start == 0)
-		return -EINVAL;
-
-	if ((key_end - key_start) != 8)
-		return -EINVAL;
-
-	/*
-	 * %i: auto-detects base (0x prefix -> hex), stops at first
-	 * non-numeric char so inline comments are ignored naturally.
-	 */
-	if (sscanf(line + val_start, " %i", &bid) != 1)
-		return -EINVAL;
-
-	*ssid = (u16)(subsys >> 16);
-	*svid = (u16)(subsys & 0xFFFF);
-	*board_id = (u32)bid;
-	return 0;
-}
-
-/**
- * cnss_pcie_parse_bdf_ini() - Load and search wlan_cnss_pcie_bdf.ini
- * @pci_priv: PCIe private data with query VID/DID/SSID/SVID identifiers
- *
- * Loads CNSS_BDF_MAP_FILE via firmware loader and searches for a section
- * and entry matching the device PCIe identifiers. On match, caches the
- * resolved board-id in pci_priv for subsequent SSR cycles.
- *
- * Return: 0 on match, -ENOENT if file missing or no entry found
- */
-static int cnss_pcie_parse_bdf_ini(struct cnss_pci_data *pci_priv)
-{
-	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
-	const struct firmware *fw_entry = NULL;
-	const char *buf, *buf_end, *line_start, *line_end;
-	char line[CNSS_BDF_MAP_LINE_MAX];
-	u16 q_vid, q_did, q_ssid, q_svid;
-	u16 sec_vid = 0, sec_did = 0;
-	u16 e_ssid, e_svid;
-	u32 board_id;
-	bool in_valid_section = false;
-	int ret, len, found = 0;
-
-	q_vid  = pci_priv->pci_vendor_id;
-	q_did  = (u16)pci_priv->device_id;
-	q_ssid = pci_priv->pci_subsystem_device;
-	q_svid = pci_priv->pci_subsystem_vendor;
-
-	cnss_pr_dbg("BDF INI lookup: VID=0x%04x DID=0x%04x SSID=0x%04x SVID=0x%04x\n",
-		    q_vid, q_did, q_ssid, q_svid);
-
-	ret = cnss_request_firmware_direct(plat_priv, &fw_entry,
-					   CNSS_BDF_MAP_FILE);
-	if (ret) {
-		cnss_pr_err("BDF INI %s not found: %d\n",
-			    CNSS_BDF_MAP_FILE, ret);
-		return -ENOENT;
-	}
-
-	buf        = fw_entry->data;
-	buf_end    = buf + fw_entry->size;
-	line_start = buf;
-
-	while (line_start < buf_end) {
-		line_end = memchr(line_start, '\n', buf_end - line_start);
-		if (!line_end)
-			line_end = buf_end;
-
-		len = min_t(int, line_end - line_start,
-			    CNSS_BDF_MAP_LINE_MAX - 1);
-		memcpy(line, line_start, len);
-		line[len] = '\0';
-		line_start = line_end + 1;
-
-		if (*line == '[') {
-			if (!cnss_bdf_map_parse_section(line,
-							&sec_vid, &sec_did)) {
-				in_valid_section = true;
-			} else {
-				in_valid_section = false;
-				sec_vid = 0;
-				sec_did = 0;
-				cnss_pr_warn("BDF INI malformed section: %s\n",
-					     line);
-			}
-			continue;
-		}
-
-		if (!in_valid_section)
-			continue;
-
-		ret = cnss_bdf_map_parse_entry(line, &e_ssid, &e_svid,
-					       &board_id);
-		if (ret == -EAGAIN)
-			continue;
-		if (ret == -EINVAL) {
-			cnss_pr_warn("BDF INI malformed entry: %s\n", line);
-			continue;
-		}
-
-		if (sec_vid == q_vid && sec_did == q_did &&
-		    e_ssid == q_ssid && e_svid == q_svid) {
-			found = 1;
-			break;
-		}
-	}
-
-	release_firmware(fw_entry);
-
-	if (!found)
-		return -ENOENT;
-
-	cnss_pr_info("BDF INI: SUBSYS_%04X%04X -> board_id=0x%x\n",
-		     q_ssid, q_svid, board_id);
-
-	pci_priv->pcie_board_id = board_id;
-	pci_priv->pcie_board_id_valid = true;
-	return 0;
-}
-
-int cnss_pci_lookup_board_id(struct cnss_pci_data *pci_priv, u32 *board_id)
-{
-	int ret;
-
-	if (pci_priv->pcie_board_id_valid) {
-		*board_id = pci_priv->pcie_board_id;
-		return 0;
-	}
-
-	ret = cnss_pcie_parse_bdf_ini(pci_priv);
-	if (ret)
-		return ret;
-
-	*board_id = pci_priv->pcie_board_id;
-	return 0;
 }
 
 int cnss_pci_load_m3(struct cnss_pci_data *pci_priv)
@@ -7682,10 +7406,19 @@ int cnss_pci_force_fw_assert_hdlr(struct cnss_pci_data *pci_priv)
 	ret = cnss_pci_check_link_status(pci_priv);
 	if (ret) {
 		cnss_pci_link_down(&pci_priv->pci_dev->dev);
+		#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+		//Add for wifi switch monitor
+		set_bit(CNSS_PCIE_LINK_DOWN,&plat_priv->pcieLinkDown);
+		#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 		cnss_pci_pm_runtime_mark_last_busy(pci_priv);
 		cnss_pci_pm_runtime_put_autosuspend(pci_priv, RTPM_ID_CNSS);
 		return 0;
 	}
+
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	clear_bit(CNSS_PCIE_LINK_DOWN,&plat_priv->pcieLinkDown);
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 
 	/*
 	 * Fist try MHI SYS_ERR, if fails try HOST SOL and return.
@@ -7926,7 +7659,6 @@ int cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 	struct image_info *fw_image, *rddm_image;
 	struct cnss_fw_mem *fw_mem = plat_priv->fw_mem;
 	int ret = 0, i, j;
-	bool rtpm_resume_vote = false;
 
 	if (test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state) &&
 	    !test_bit(CNSS_IN_PANIC, &plat_priv->driver_state))
@@ -7956,24 +7688,9 @@ int cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 				mutex_unlock(&pci_priv->bus_lock);
 				goto out;
 			}
-			if (plat_priv->rc_pm_control) {
-				set_bit(CNSS_INTERNAL_RESUME,
-					&plat_priv->ctrl_params.quirks);
-				rtpm_resume_vote = true;
-				if (cnss_pci_pm_runtime_get_sync(pci_priv,
-								 RTPM_ID_CNSS) < 0) {
-					clear_bit(CNSS_INTERNAL_RESUME,
-						  &plat_priv->ctrl_params.quirks);
-					mutex_unlock(&pci_priv->bus_lock);
-					goto out;
-				}
-				clear_bit(CNSS_INTERNAL_RESUME,
-					  &plat_priv->ctrl_params.quirks);
-			} else {
-				if (cnss_pci_resume_bus(pci_priv)) {
-					mutex_unlock(&pci_priv->bus_lock);
-					goto out;
-				}
+			if (cnss_pci_resume_bus(pci_priv)) {
+				mutex_unlock(&pci_priv->bus_lock);
+				goto out;
 			}
 		}
 		mutex_unlock(&pci_priv->bus_lock);
@@ -8089,11 +7806,6 @@ int cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 skip_dump:
 	complete(&plat_priv->rddm_complete);
 out:
-	if (rtpm_resume_vote) {
-		cnss_pci_pm_runtime_mark_last_busy(pci_priv);
-		cnss_pci_pm_runtime_put_autosuspend(pci_priv, RTPM_ID_CNSS);
-	}
-
 	if (!in_panic && plat_priv->xdump_helper.dumping_bt_over_wl) {
 		plat_priv->xdump_helper.dumping_bt_over_wl = 0;
 		cnss_genl_send_xdump_bt_over_wl_resp(ret);
@@ -8626,7 +8338,7 @@ static void cnss_pci_set_mhi_event_config_for_one_msi(void)
 }
 #endif
 
-#ifdef CONFIG_QLI
+#ifdef CONFIG_QLI_MHI
 static void cnss_set_standard_elf(struct cnss_pci_data *pci_priv)
 {
 	bool is_standard_elf;
@@ -9151,7 +8863,7 @@ static bool cnss_should_suspend_pwroff(struct pci_dev *pci_dev)
 
 	return suspend_pwroff;
 }
-#elif defined(CONFIG_QLI)
+#elif defined(CONFIG_QLI_MHI)
 static bool cnss_should_suspend_pwroff(struct pci_dev *pci_dev)
 {
 	return false;
@@ -9290,9 +9002,6 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 	pci_priv->pci_dev = pci_dev;
 	pci_priv->pci_device_id = id;
 	pci_priv->device_id = pci_dev->device;
-	pci_priv->pci_vendor_id = pci_dev->vendor;
-	pci_priv->pci_subsystem_vendor = pci_dev->subsystem_vendor;
-	pci_priv->pci_subsystem_device = pci_dev->subsystem_device;
 	cnss_set_pci_priv(pci_dev, pci_priv);
 	plat_priv->device_id = pci_dev->device;
 	plat_priv->bus_priv = pci_priv;
@@ -9306,7 +9015,6 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 		goto reset_ctx;
 	}
 
-	cnss_pci_get_wlaon_pwr_ctrl_info(pci_priv);
 	cnss_get_bwscal_info(plat_priv);
 	cnss_pr_dbg("no_bwscale: %d\n", plat_priv->no_bwscale);
 	cnss_pci_restore_rc_speed(pci_priv);
@@ -9392,13 +9100,12 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 		goto unreg_mhi;
 	}
 
-	cnss_pci_init_warm_reset_params(pci_priv);
 	cnss_pci_config_regs(pci_priv);
 	if (EMULATION_HW)
 		goto out;
 	if (cnss_is_dual_wlan_enabled() && !plat_priv->enumerate_done)
 		goto probe_done;
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_HOST)
+	if (!plat_priv->is_fw_managed_pwr)
 		cnss_pci_suspend_pwroff(pci_dev);
 
 probe_done:
@@ -9526,7 +9233,10 @@ static int cnss_pci_enumerate(struct cnss_plat_data *plat_priv, u32 rc_num)
 	} else {
 		cnss_pci_downgrade_rc_speed(plat_priv, rc_num);
 	}
-
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	clear_bit(CNSS_PCIE_ENUM_FAIL, &plat_priv->pcieEnumState);
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 	cnss_pr_dbg("Trying to enumerate with PCIe RC%x\n", rc_num);
 retry:
 	ret = _cnss_pci_enumerate(plat_priv, rc_num);
@@ -9541,6 +9251,10 @@ retry:
 			cnss_pr_dbg("Retry PCI link training #%d\n", retry);
 			goto retry;
 		} else {
+			#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+			//Add for wifi switch monitor
+			set_bit(CNSS_PCIE_ENUM_FAIL, &plat_priv->pcieEnumState);
+			#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 			goto out;
 		}
 	}
@@ -9609,60 +9323,43 @@ void cnss_pci_deinit(struct cnss_plat_data *plat_priv)
 	}
 }
 
-u8 **cnss_pci_collect_rddm_seg_info(struct cnss_pci_data *pci_priv,
-				    u32 *rddm_entries,
-				    u32 *rddm_seg_len)
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//add for WIFI cool reset
+static long reset_signal;
+
+//echo 1 > /sys/module/cnss2/parameters/pci_reset
+static int oplus_pci_reset_ops_set(const char *kmessage, const struct kernel_param *kp)
 {
-	struct image_info *rddm_image;
-	u8 **seg_array = NULL;
-	u32 i;
-
-	if (!pci_priv) {
-		cnss_pr_err("PCI private data is NULL\n");
-		return NULL;
+	struct cnss_plat_data *plat_priv;
+	if (!kmessage) {
+		cnss_pr_err("%s error: kmessage == null!", __func__);
+		return -1;
 	}
+	cnss_pr_err("%s: %s", __func__, kmessage);
 
-	/* Check MHI controller */
-	if (!pci_priv->mhi_ctrl) {
-		cnss_pr_err("MHI controller is NULL\n");
-		return NULL;
+	if (kstrtol(kmessage, 10, &reset_signal)) {
+		cnss_pr_err("%s error: reset_signal parsing error!", __func__);
+		return -1;
 	}
+	plat_priv = cnss_get_plat_priv(NULL);
+	cnss_pr_err("%s reset_signal = %d", __func__, reset_signal);
 
-	/* Get RDDM image */
-	rddm_image = pci_priv->mhi_ctrl->rddm_image;
-	if (!rddm_image) {
-		cnss_pr_err("RDDM image is NULL\n");
-		return NULL;
-	}
-
-	/* Validate RDDM image entries and buffer */
-	if (rddm_image->entries <= 1 || !rddm_image->mhi_buf) {
-		cnss_pr_err("Invalid RDDM image: entries=%d, mhi_buf=%pK\n",
-			    rddm_image->entries, rddm_image->mhi_buf);
-		return NULL;
-	}
-
-	/* Allocate array to hold segment pointers */
-	seg_array = vzalloc(sizeof(u8 *) * (rddm_image->entries - 1));
-	if (!seg_array)
-		return NULL;
-
-	/* Collect all segment pointers */
-	for (i = 0; i < rddm_image->entries - 1; i++) {
-		if (!rddm_image->mhi_buf[i].buf) {
-			cnss_pr_err("NULL buffer at segment %d\n", i);
-			vfree(seg_array);
-			return NULL;
+	if (reset_signal == 2) {
+		cnss_set_host_sol_value(plat_priv, 0);
+		if (!cnss_pci_assert_host_sol(plat_priv->bus_priv)) {
+			cnss_pci_pm_runtime_mark_last_busy(plat_priv->bus_priv);
+			cnss_pci_pm_runtime_put_autosuspend(plat_priv->bus_priv, RTPM_ID_CNSS);
 		}
-		seg_array[i] = (char *)rddm_image->mhi_buf[i].buf;
 	}
 
-	/* Set output parameters */
-	*rddm_entries = rddm_image->entries - 1;
-	*rddm_seg_len = pci_priv->mhi_ctrl->seg_len;
-
-	cnss_pr_info("Successfully collected %d RDDM segments, seg_len=%d\n",
-		     *rddm_entries, *rddm_seg_len);
-
-	return seg_array;
+	return 0;
 }
+
+static const struct kernel_param_ops oplus_pci_reset_ops = {
+	.set = oplus_pci_reset_ops_set,
+	.get = param_get_int,
+};
+
+module_param_cb(pci_reset, &oplus_pci_reset_ops, &reset_signal,
+	S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */

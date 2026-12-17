@@ -44,31 +44,15 @@
 
 #include "ipci_api.h"
 
-#ifdef FEATURE_RUNTIME_PM
-inline struct hif_runtime_pm_ctx *hif_ipci_get_rpm_ctx(struct hif_softc *scn)
-{
-	struct hif_ipci_softc *sc = HIF_GET_IPCI_SOFTC(scn);
-
-	return &sc->rpm_ctx;
-}
-
-inline struct device *hif_ipci_get_dev(struct hif_softc *scn)
-{
-	struct hif_ipci_softc *sc = HIF_GET_IPCI_SOFTC(scn);
-
-	return sc->dev;
-}
-#endif
-
 void hif_ipci_enable_power_management(struct hif_softc *hif_sc,
 				      bool is_packet_log_enabled)
 {
-	hif_pm_runtime_start(hif_sc);
+	hif_rtpm_start(hif_sc);
 }
 
 void hif_ipci_disable_power_management(struct hif_softc *hif_ctx)
 {
-	hif_pm_runtime_stop(hif_ctx);
+	hif_rtpm_stop(hif_ctx);
 }
 
 void hif_ipci_display_stats(struct hif_softc *hif_ctx)
@@ -92,7 +76,7 @@ QDF_STATUS hif_ipci_open(struct hif_softc *hif_ctx, enum qdf_bus_type bus_type)
 	struct hif_ipci_softc *sc = HIF_GET_IPCI_SOFTC(hif_ctx);
 
 	hif_ctx->bus_type = bus_type;
-	hif_pm_runtime_open(hif_ctx);
+	hif_rtpm_open(hif_ctx);
 
 	qdf_spinlock_create(&sc->irq_lock);
 
@@ -162,7 +146,7 @@ disable_wlan:
 
 void hif_ipci_close(struct hif_softc *hif_sc)
 {
-	hif_pm_runtime_close(hif_sc);
+	hif_rtpm_close(hif_sc);
 	hif_ce_close(hif_sc);
 }
 
@@ -369,11 +353,11 @@ int hif_ipci_bus_suspend_noirq(struct hif_softc *scn)
 	 * have scheduled CE2 tasklet, so suspend activity can
 	 * be aborted.
 	 * Similar scenario for runtime suspend case, would be
-	 * handled by hif_pm_runtime_check_and_request_resume
+	 * handled by hif_rtpm_check_and_request_resume
 	 * in hif_ce_interrupt_handler.
 	 *
 	 */
-	if (!hif_pm_runtime_get_monitor_wake_intr(GET_HIF_OPAQUE_HDL(scn)) &&
+	if (!hif_rtpm_get_monitor_wake_intr() &&
 	    hif_get_num_active_tasklets(scn)) {
 		hif_err("Tasklets are pending, abort sys suspend_noirq");
 		return -EBUSY;
@@ -424,8 +408,7 @@ static irqreturn_t hif_ce_interrupt_handler(int irq, void *context)
 {
 	struct ce_tasklet_entry *tasklet_entry = context;
 
-	hif_pm_runtime_check_and_request_resume(
-			GET_HIF_OPAQUE_HDL(tasklet_entry->hif_ce_state));
+	hif_rtpm_check_and_request_resume(false);
 	return ce_dispatch_interrupt(tasklet_entry->ce_id, tasklet_entry);
 }
 
@@ -569,21 +552,39 @@ const char *hif_ipci_get_irq_name(int irq_no)
 #ifdef FEATURE_IRQ_AFFINITY
 static
 void hif_ipci_irq_set_affinity_hint(struct hif_exec_context *hif_ext_group,
-				    bool perf)
+				    unsigned int cpumask, bool perf)
 {
 	int i, ret;
 	unsigned int cpus;
 	bool mask_set = false;
-	int cpu_cluster = perf ? CPU_CLUSTER_TYPE_PERF :
-						CPU_CLUSTER_TYPE_LITTLE;
+	int package_id;
+	int cpu_cluster = perf ? hif_get_perf_cluster_bitmap() :
+				 BIT(CPU_CLUSTER_TYPE_LITTLE);
+	qdf_cpu_mask new_cpu_mask;
 
 	for (i = 0; i < hif_ext_group->numirq; i++)
 		qdf_cpumask_clear(&hif_ext_group->new_cpu_mask[i]);
 
+	if (perf && cpumask) {
+		qdf_cpumask_clear(&new_cpu_mask);
+		qdf_for_each_online_cpu(cpus) {
+			if (BIT(cpus) & cpumask)
+				qdf_cpumask_set_cpu(i, &new_cpu_mask);
+		}
+
+		if (!qdf_cpumask_empty(&new_cpu_mask)) {
+			for (i = 0; i < hif_ext_group->numirq; i++)
+				qdf_cpumask_copy(&hif_ext_group->new_cpu_mask[i],
+						 &new_cpu_mask);
+			mask_set = true;
+			goto apply_affinity;
+		}
+	}
+
 	for (i = 0; i < hif_ext_group->numirq; i++) {
 		qdf_for_each_online_cpu(cpus) {
-			if (qdf_topology_physical_package_id(cpus) ==
-			    cpu_cluster) {
+			package_id = qdf_topology_physical_package_id(cpus);
+			if (package_id >= 0 && BIT(package_id) & cpu_cluster) {
 				qdf_cpumask_set_cpu(cpus,
 						    &hif_ext_group->
 						    new_cpu_mask[i]);
@@ -591,16 +592,14 @@ void hif_ipci_irq_set_affinity_hint(struct hif_exec_context *hif_ext_group,
 			}
 		}
 	}
-	for (i = 0; i < hif_ext_group->numirq; i++) {
+
+apply_affinity:
+	for (i = 0; i < hif_ext_group->numirq && i < HIF_MAX_GRP_IRQ; i++) {
 		if (mask_set) {
-			qdf_dev_modify_irq_status(hif_ext_group->os_irq[i],
-						  IRQ_NO_BALANCING, 0);
-			ret = qdf_dev_set_irq_affinity(hif_ext_group->os_irq[i],
-						       (struct qdf_cpu_mask *)
-						       &hif_ext_group->
-						       new_cpu_mask[i]);
-			qdf_dev_modify_irq_status(hif_ext_group->os_irq[i],
-						  0, IRQ_NO_BALANCING);
+			ret = hif_affinity_mgr_set_qrg_irq_affinity((struct hif_softc *)hif_ext_group->hif,
+								    hif_ext_group->os_irq[i],
+								    hif_ext_group->grp_id, i,
+								    &hif_ext_group->new_cpu_mask[i]);
 			if (ret)
 				qdf_debug("Set affinity %*pbl fails for IRQ %d ",
 					  qdf_cpumask_pr_args(&hif_ext_group->
@@ -614,7 +613,8 @@ void hif_ipci_irq_set_affinity_hint(struct hif_exec_context *hif_ext_group,
 }
 
 void hif_ipci_set_grp_intr_affinity(struct hif_softc *scn,
-				    uint32_t grp_intr_bitmask, bool perf)
+				    uint32_t grp_intr_bitmask,
+				    uint32_t cpumask, bool perf)
 {
 	int i;
 	struct HIF_CE_state *hif_state = HIF_GET_CE_STATE(scn);
@@ -625,7 +625,7 @@ void hif_ipci_set_grp_intr_affinity(struct hif_softc *scn,
 			continue;
 
 		hif_ext_group = hif_state->hif_ext_group[i];
-		hif_ipci_irq_set_affinity_hint(hif_ext_group, perf);
+		hif_ipci_irq_set_affinity_hint(hif_ext_group, cpumask, perf);
 		qdf_atomic_set(&hif_ext_group->force_napi_complete, -1);
 	}
 }
@@ -640,14 +640,16 @@ static void hif_ipci_ce_irq_set_affinity_hint(struct hif_softc *scn)
 	struct hif_ipci_softc *ipci_sc = HIF_GET_IPCI_SOFTC(scn);
 	struct CE_attr *host_ce_conf;
 	int ce_id;
-	qdf_cpu_mask ce_cpu_mask;
+	qdf_cpu_mask ce_cpu_mask, updated_mask;
+	int perf_cpu_cluster = hif_get_perf_cluster_bitmap();
+	int package_id;
 
 	host_ce_conf = ce_sc->host_ce_config;
 	qdf_cpumask_clear(&ce_cpu_mask);
 
 	qdf_for_each_online_cpu(cpus) {
-		if (qdf_topology_physical_package_id(cpus) ==
-			CPU_CLUSTER_TYPE_PERF) {
+		package_id = qdf_topology_physical_package_id(cpus);
+		if (package_id >= 0 && BIT(package_id) & perf_cpu_cluster) {
 			qdf_cpumask_set_cpu(cpus,
 					    &ce_cpu_mask);
 		}
@@ -657,18 +659,17 @@ static void hif_ipci_ce_irq_set_affinity_hint(struct hif_softc *scn)
 		return;
 	}
 	for (ce_id = 0; ce_id < scn->ce_count; ce_id++) {
-		if (host_ce_conf[ce_id].flags & CE_ATTR_DISABLE_INTR)
+		/* skip affine to perf if the ce is used for datapath */
+		if ((host_ce_conf[ce_id].flags & CE_ATTR_DISABLE_INTR) ||
+		    hif_is_datapath_ce(scn->ce_id_to_state[ce_id]))
 			continue;
+		qdf_cpumask_copy(&updated_mask, &ce_cpu_mask);
+		ret = hif_affinity_mgr_set_ce_irq_affinity(scn, ipci_sc->ce_msi_irq_num[ce_id],
+							   ce_id,
+							   &updated_mask);
 		qdf_cpumask_clear(&ipci_sc->ce_irq_cpu_mask[ce_id]);
 		qdf_cpumask_copy(&ipci_sc->ce_irq_cpu_mask[ce_id],
-				 &ce_cpu_mask);
-		qdf_dev_modify_irq_status(ipci_sc->ce_msi_irq_num[ce_id],
-					  IRQ_NO_BALANCING, 0);
-		ret = qdf_dev_set_irq_affinity(
-		       ipci_sc->ce_msi_irq_num[ce_id],
-		       (struct qdf_cpu_mask *)&ipci_sc->ce_irq_cpu_mask[ce_id]);
-		qdf_dev_modify_irq_status(ipci_sc->ce_msi_irq_num[ce_id],
-					  0, IRQ_NO_BALANCING);
+				 &updated_mask);
 		if (ret)
 			hif_err_rl("Set affinity %*pbl fails for CE IRQ %d",
 				   qdf_cpumask_pr_args(
@@ -704,14 +705,10 @@ void hif_ipci_config_irq_clear_cpu_affinity(struct hif_softc *scn,
 			qdf_cpumask_setall(&hif_ext_group->new_cpu_mask[i]);
 			qdf_cpumask_clear_cpu(cpu,
 					      &hif_ext_group->new_cpu_mask[i]);
-			qdf_dev_modify_irq_status(hif_ext_group->os_irq[i],
-						  IRQ_NO_BALANCING, 0);
-			ret = qdf_dev_set_irq_affinity(hif_ext_group->os_irq[i],
-						       (struct qdf_cpu_mask *)
-						       &hif_ext_group->
-						       new_cpu_mask[i]);
-			qdf_dev_modify_irq_status(hif_ext_group->os_irq[i],
-						  0, IRQ_NO_BALANCING);
+			ret = hif_affinity_mgr_set_qrg_irq_affinity((struct hif_softc *)hif_ext_group->hif,
+								    hif_ext_group->os_irq[i],
+								    hif_ext_group->grp_id, i,
+								    &hif_ext_group->new_cpu_mask[i]);
 			if (ret)
 				hif_err("Set affinity %*pbl fails for IRQ %d ",
 					qdf_cpumask_pr_args(&hif_ext_group->
@@ -799,6 +796,10 @@ static void hif_ipci_get_soc_info_pld(struct hif_ipci_softc *sc,
 	sc->ce_sc.ol_sc.mem    = info.v_addr;
 	sc->ce_sc.ol_sc.mem_pa = info.p_addr;
 
+	/* dev_mem_info[0] is for CMEM */
+	scn->cmem_start = info.dev_mem_info[0].start;
+	scn->cmem_size = info.dev_mem_info[0].size;
+
 	scn->target_info.target_version = info.soc_id;
 	scn->target_info.target_revision = 0;
 }
@@ -832,6 +833,7 @@ static bool hif_is_pld_based_target(struct hif_ipci_softc *sc,
 	case QCA6750_DEVICE_ID:
 #endif
 	case WCN6450_DEVICE_ID:
+	case WCN7750_DEVICE_ID:
 		return true;
 	}
 	return false;
@@ -914,9 +916,14 @@ bool hif_ipci_needs_bmi(struct hif_softc *scn)
 #ifdef FORCE_WAKE
 int hif_force_wake_request(struct hif_opaque_softc *hif_handle)
 {
-	uint32_t timeout = 0;
 	struct hif_softc *scn = (struct hif_softc *)hif_handle;
 	struct hif_ipci_softc *ipci_scn = HIF_GET_IPCI_SOFTC(scn);
+	uint32_t start_time, curr_time, end_time;
+
+	if (qdf_is_fw_down()) {
+		hif_info("F.W is down failed to send force wake request");
+		return -EINVAL;
+	}
 
 	if (pld_force_wake_request(scn->qdf_dev->dev)) {
 		hif_err_rl("force wake request send failed");
@@ -924,18 +931,24 @@ int hif_force_wake_request(struct hif_opaque_softc *hif_handle)
 	}
 
 	HIF_STATS_INC(ipci_scn, mhi_force_wake_request_vote, 1);
+
+	start_time = curr_time = qdf_system_ticks_to_msecs(qdf_system_ticks());
+	end_time = start_time + FORCE_WAKE_DELAY_TIMEOUT_MS;
+
 	while (!pld_is_device_awake(scn->qdf_dev->dev) &&
-	       timeout <= FORCE_WAKE_DELAY_TIMEOUT_MS) {
+	       ((int)(end_time - curr_time) > 0)) {
 		if (qdf_in_interrupt())
 			qdf_mdelay(FORCE_WAKE_DELAY_MS);
 		else
-			qdf_sleep(FORCE_WAKE_DELAY_MS);
+			qdf_sleep_uninterruptible(FORCE_WAKE_DELAY_MS);
 
-		timeout += FORCE_WAKE_DELAY_MS;
+		curr_time = qdf_system_ticks_to_msecs(qdf_system_ticks());
 	}
 
 	if (pld_is_device_awake(scn->qdf_dev->dev) <= 0) {
-		hif_err("Unable to wake up mhi");
+		hif_err("Unable to wake up mhi, start time %u end time %u current time %u ref count %d",
+			start_time, end_time, curr_time,
+			pld_is_device_awake(scn->qdf_dev->dev));
 		HIF_STATS_INC(ipci_scn, mhi_force_wake_failure, 1);
 		hif_force_wake_release(hif_handle);
 		return -EINVAL;
@@ -952,6 +965,12 @@ int hif_force_wake_release(struct hif_opaque_softc *hif_handle)
 	int ret;
 	struct hif_softc *scn = (struct hif_softc *)hif_handle;
 	struct hif_ipci_softc *ipci_scn = HIF_GET_IPCI_SOFTC(scn);
+
+	if (qdf_is_fw_down()) {
+		HIF_STATS_INC(ipci_scn, mhi_force_wake_release_failure, 1);
+		hif_info("F.W is recovering/down skip successful force_wake_release");
+		return 0;
+	}
 
 	ret = pld_force_wake_release(scn->qdf_dev->dev);
 	if (ret) {
@@ -989,7 +1008,8 @@ void hif_print_ipci_stats(struct hif_ipci_softc *ipci_handle)
 }
 #endif /* FORCE_WAKE */
 
-#ifdef FEATURE_HAL_DELAYED_REG_WRITE
+#if defined(FEATURE_HAL_DELAYED_REG_WRITE) || \
+	defined(FEATURE_HIF_DELAYED_REG_WRITE)
 int hif_prevent_link_low_power_states(struct hif_opaque_softc *hif)
 {
 	struct hif_softc *scn = HIF_GET_SOFTC(hif);
@@ -1000,10 +1020,7 @@ int hif_prevent_link_low_power_states(struct hif_opaque_softc *hif)
 	if (pld_is_pci_ep_awake(scn->qdf_dev->dev) == -ENOTSUPP)
 		return 0;
 
-	if ((qdf_atomic_read(&scn->dp_ep_vote_access) ==
-	     HIF_EP_VOTE_ACCESS_DISABLE) &&
-	    (qdf_atomic_read(&scn->ep_vote_access) ==
-	    HIF_EP_VOTE_ACCESS_DISABLE)) {
+	if (hif_is_ep_vote_access_disabled(scn)) {
 		hif_info_high("EP access disabled in flight skip vote");
 		return 0;
 	}
@@ -1015,7 +1032,8 @@ int hif_prevent_link_low_power_states(struct hif_opaque_softc *hif)
 			qdf_udelay(EP_VOTE_POLL_TIME_US);
 			count++;
 		} else {
-			qdf_sleep_us(EP_WAKE_RESET_DELAY_US);
+			qdf_usleep_range(EP_WAKE_RESET_DELAY_US - 10,
+					 EP_WAKE_RESET_DELAY_US);
 		}
 		curr_time = qdf_system_ticks_to_msecs(qdf_system_ticks());
 	}
@@ -1042,7 +1060,8 @@ int hif_prevent_link_low_power_states(struct hif_opaque_softc *hif)
 			qdf_udelay(EP_WAKE_RESET_DELAY_US);
 			count++;
 		} else {
-			qdf_sleep_us(EP_WAKE_DELAY_US);
+			qdf_usleep_range(EP_WAKE_DELAY_US - 50,
+					 EP_WAKE_DELAY_US);
 		}
 
 		curr_time = qdf_system_ticks_to_msecs(qdf_system_ticks());
@@ -1069,6 +1088,7 @@ void hif_allow_link_low_power_states(struct hif_opaque_softc *hif)
 }
 #endif
 
+#ifndef QCA_WIFI_WCN6450
 int hif_ipci_enable_grp_irqs(struct hif_softc *scn)
 {
 	struct hif_ipci_softc *ipci_scn = HIF_GET_IPCI_SOFTC(scn);
@@ -1102,3 +1122,60 @@ int hif_ipci_disable_grp_irqs(struct hif_softc *scn)
 
 	return status;
 }
+#endif
+#ifdef IPA_OPT_WIFI_DP
+int hif_prevent_l1(struct hif_opaque_softc *hif)
+{
+	int status;
+
+	status = hif_force_wake_request(hif);
+	if (status)
+		hif_err("Force wake request error");
+
+	return status;
+}
+
+void hif_allow_l1(struct hif_opaque_softc *hif)
+{
+	int status;
+
+	status = hif_force_wake_release(hif);
+	if (status)
+		hif_err("Force wake release error");
+}
+
+QDF_STATUS hif_disable_rtpm(struct hif_opaque_softc *hif,
+			    uint32_t id)
+{
+	struct hif_softc *hif_softc = (struct hif_softc *)hif;
+	QDF_STATUS ret;
+
+	ret = hif_rtpm_get(HIF_RTPM_GET_SYNC,
+			   id);
+	if (ret == QDF_STATUS_SUCCESS)
+		qdf_atomic_inc(&hif_softc->opt_wifi_dp_rtpm_cnt);
+
+	hif_info("opt_dp: pcie link up count %d",
+		 qdf_atomic_read(&hif_softc->opt_wifi_dp_rtpm_cnt));
+	return ret;
+}
+
+QDF_STATUS hif_enable_rtpm(struct hif_opaque_softc *hif,
+			   uint32_t id)
+{
+	struct hif_softc *hif_softc = (struct hif_softc *)hif;
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (qdf_atomic_read(&hif_softc->opt_wifi_dp_rtpm_cnt) > 0) {
+		ret = hif_rtpm_put(HIF_RTPM_PUT_ASYNC,
+				   id);
+		if (ret == QDF_STATUS_SUCCESS)
+			qdf_atomic_dec(&hif_softc->opt_wifi_dp_rtpm_cnt);
+	}
+
+	hif_info("opt_dp: pcie link down count %d",
+		 qdf_atomic_read(&hif_softc->opt_wifi_dp_rtpm_cnt));
+
+	return ret;
+}
+#endif

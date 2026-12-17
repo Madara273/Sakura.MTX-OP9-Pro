@@ -28,7 +28,7 @@
 #ifdef __KERNEL__
 
 #include <linux/version.h>
-#include <generated/autoconf.h>
+#include <linux/kconfig.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/string.h>

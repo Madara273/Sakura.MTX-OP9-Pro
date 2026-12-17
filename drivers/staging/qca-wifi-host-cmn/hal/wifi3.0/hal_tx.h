@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -39,11 +39,24 @@
   ---------------------------------------------------------------------------*/
 #define HAL_OFFSET(block, field) block ## _ ## field ## _OFFSET
 
+#define HAL_TX_LSB(block, field) block ## _ ## field ## _LSB
+
+#define HAL_TX_MASK(block, field) block ## _ ## field ## _MASK
+
+#define HAL_TX_DESC_OFFSET(desc, block, field) \
+	(((uint8_t *)desc) + HAL_OFFSET(block, field))
+
 #define HAL_SET_FLD(desc, block , field) \
 	(*(uint32_t *) ((uint8_t *) desc + HAL_OFFSET(block, field)))
 
 #define HAL_SET_FLD_OFFSET(desc, block , field, offset) \
 	(*(uint32_t *) ((uint8_t *) desc + HAL_OFFSET(block, field) + (offset)))
+
+#define HAL_SET_FLD_64(desc, block, field) \
+	(*(uint64_t *)((uint8_t *)desc + HAL_OFFSET(block, field)))
+
+#define HAL_SET_FLD_OFFSET_64(desc, block, field, offset) \
+	(*(uint64_t *)((uint8_t *)desc + HAL_OFFSET(block, field) + (offset)))
 
 #define HAL_TX_DESC_SET_TLV_HDR(desc, tag, len) \
 do {                                            \
@@ -67,16 +80,34 @@ do {                                            \
 #define HAL_TX_DESC_GET(desc, block, field) \
 	HAL_TX_MS(block, field, HAL_SET_FLD(desc, block, field))
 
+#define HAL_TX_DESC_OFFSET_GET(desc, block, field, offset) \
+	HAL_TX_MS(block, field, HAL_SET_FLD_OFFSET(desc, block, field, offset))
+
 #define HAL_TX_DESC_SUBBLOCK_GET(desc, block, sub, field) \
 	HAL_TX_MS(sub, field, HAL_SET_FLD(desc, block, sub))
+
+#define HAL_TX_DESC_GET_64(desc, block, field) \
+	HAL_TX_MS(block, field, HAL_SET_FLD_64(desc, block, field))
+
+#define HAL_TX_DESC_OFFSET_GET_64(desc, block, field, offset) \
+	HAL_TX_MS(block, field, HAL_SET_FLD_OFFSET_64(desc, block, field,\
+		  offset))
+
+#define HAL_TX_DESC_SUBBLOCK_GET_64(desc, block, sub, field) \
+	HAL_TX_MS(sub, field, HAL_SET_FLD_64(desc, block, sub))
 
 #define HAL_TX_BUF_TYPE_BUFFER 0
 #define HAL_TX_BUF_TYPE_EXT_DESC 1
 
 #define NUM_OF_DWORDS_TX_MSDU_EXTENSION 18
 
+#ifdef CONFIG_BORON
+#define HAL_TX_DESC_LEN_DWORDS (NUM_OF_DWORDS_TCL_ASSIST_CMD)
+#define HAL_TX_DESC_LEN_BYTES  (NUM_OF_DWORDS_TCL_ASSIST_CMD * 4)
+#else
 #define HAL_TX_DESC_LEN_DWORDS (NUM_OF_DWORDS_TCL_DATA_CMD)
 #define HAL_TX_DESC_LEN_BYTES  (NUM_OF_DWORDS_TCL_DATA_CMD * 4)
+#endif
 #define HAL_TX_EXTENSION_DESC_LEN_DWORDS (NUM_OF_DWORDS_TX_MSDU_EXTENSION)
 #define HAL_TX_EXTENSION_DESC_LEN_BYTES (NUM_OF_DWORDS_TX_MSDU_EXTENSION * 4)
 
@@ -91,6 +122,9 @@ do {                                            \
 #define HAL_MAX_HW_DSCP_TID_MAPS_11AX 32
 
 #define HAL_MAX_HW_DSCP_TID_V2_MAPS 48
+#define HAL_MAX_HW_DSCP_TID_V2_MAPS_5332 24
+#define HAL_MAX_HW_DSCP_TID_V2_MAPS_6432 24
+#define HAL_MAX_HW_DSCP_TID_V2_MAPS_5424 24
 #define HTT_META_HEADER_LEN_BYTES 64
 #define HAL_TX_EXT_DESC_WITH_META_DATA \
 	(HTT_META_HEADER_LEN_BYTES + HAL_TX_EXTENSION_DESC_LEN_BYTES)
@@ -100,24 +134,43 @@ do {                                            \
 /* Length of WBM release ring without the status words */
 #define HAL_TX_COMPLETION_DESC_BASE_LEN 12
 
-#define HAL_TX_COMP_RELEASE_SOURCE_TQM 0
-#define HAL_TX_COMP_RELEASE_SOURCE_REO 2
-#define HAL_TX_COMP_RELEASE_SOURCE_FW 3
+/**
+ * enum hal_tx_comp_rel_src - Indicates the release source module
+ * @HAL_TX_COMP_RELEASE_SOURCE_TQM    : TQM released this buffer or descriptor
+ * @HAL_TX_COMP_RELEASE_SOURCE_RXDMA  : RXDMA released this buffer or descriptor
+ * @HAL_TX_COMP_RELEASE_SOURCE_REO    : REO released this buffer or descriptor
+ * @HAL_TX_COMP_RELEASE_SOURCE_FW     : FW released this buffer or descriptor
+ * @HAL_TX_COMP_RELEASE_SOURCE_MAX    : count of number of enumerator
+ */
+enum hal_tx_comp_rel_src {
+	HAL_TX_COMP_RELEASE_SOURCE_TQM,
+	HAL_TX_COMP_RELEASE_SOURCE_RXDMA,
+	HAL_TX_COMP_RELEASE_SOURCE_REO,
+	HAL_TX_COMP_RELEASE_SOURCE_FW,
+	HAL_TX_COMP_RELEASE_SOURCE_MAX
+};
 
 /* Define a place-holder release reason for FW */
 #define HAL_TX_COMP_RELEASE_REASON_FW 99
 
 /*
  * Offset of HTT Tx Descriptor in WBM Completion
- * HTT Tx Desc structure is passed from firmware to host overlayed
+ * HTT Tx Desc structure is passed from firmware to host overlaid
  * on wbm_release_ring DWORDs 2,3 ,4 and 5for software based completions
  * (Exception frames and TQM bypass frames)
  */
+#if defined(CONFIG_BERYLLIUM) || defined(CONFIG_LITHIUM) || defined(CONFIG_BORON)
 #define HAL_TX_COMP_HTT_STATUS_OFFSET 8
+#else
+#define HAL_TX_COMP_HTT_STATUS_OFFSET 0 /* Rhine */
+#endif
+
 #ifdef CONFIG_BERYLLIUM
 #define HAL_TX_COMP_HTT_STATUS_LEN 20
-#else
+#elif defined(CONFIG_LITHIUM)
 #define HAL_TX_COMP_HTT_STATUS_LEN 16
+#else
+#define HAL_TX_COMP_HTT_STATUS_LEN 32 /* Rhine */
 #endif
 
 #define HAL_TX_BUF_TYPE_BUFFER 0
@@ -156,17 +209,33 @@ do {                                            \
   ---------------------------------------------------------------------------*/
 /**
  * struct hal_tx_completion_status - HAL Tx completion descriptor contents
- * @status: frame acked/failed
+ * The fields of this struct are aligned to WBM2SW TX comp Desc to populate
+ * them efficiently. Do not add/removed the fields of the struct.
+ * @reserved_va1: reserved for VA
+ * @reserved_va2: reserved for VA
  * @release_src: release source = TQM/FW
+ * @reserved1: reserved
+ * @status: frame acked/failed
+ * @reserved2: reserved
+ * @ppdu_id: TSF, snapshot of this value when transmission of the
+ *           PPDU containing the frame finished.
+ * @transmit_cnt: Number of times this frame has been transmitted
+ * @reserved3: reserved
  * @ack_frame_rssi: RSSI of the received ACK or BA frame
  * @first_msdu: Indicates this MSDU is the first MSDU in AMSDU
  * @last_msdu: Indicates this MSDU is the last MSDU in AMSDU
  * @msdu_part_of_amsdu : Indicates this MSDU was part of an A-MSDU in MPDU
+ * @reserved4: reserved
+ * @buffer_timestamp: Frame system entrance timestamp in units of 1024
+ *		      microseconds
+ * @valid:
  * @bw: Indicates the BW of the upcoming transmission -
  *       <enum 0 transmit_bw_20_MHz>
  *       <enum 1 transmit_bw_40_MHz>
  *       <enum 2 transmit_bw_80_MHz>
  *       <enum 3 transmit_bw_160_MHz>
+ *       <enum 4 transmit_bw_320_MHz>
+ *       <enum 5 transmit_bw_240_MHz>
  * @pkt_type: Transmit Packet Type
  * @stbc: When set, STBC transmission rate was used
  * @ldpc: When set, use LDPC transmission rates
@@ -175,41 +244,58 @@ do {                                            \
  *       <enum 2     1_6_us_sgi > HE related GI
  *       <enum 3     3_2_us_sgi > HE
  * @mcs: Transmit MCS Rate
+ * @unequal_modulation: unequal modulation information for transmission
  * @ofdma: Set when the transmission was an OFDMA transmission
+ * @reserved_bn: reserved
  * @tones_in_ru: The number of tones in the RU used.
+ * @reserved5: reserved
  * @tsf: Lower 32 bits of the TSF
- * @ppdu_id: TSF, snapshot of this value when transmission of the
- *           PPDU containing the frame finished.
- * @transmit_cnt: Number of times this frame has been transmitted
- * @tid: TID of the flow or MPDU queue
  * @peer_id: Peer ID of the flow or MPDU queue
- * @buffer_timestamp: Frame system entrance timestamp in units of 1024
- *		      microseconds
+ * @tid: TID of the flow or MPDU queue
+ * @reserved6: reserved
  */
 struct hal_tx_completion_status {
-	uint8_t status;
-	uint8_t release_src;
-	uint8_t ack_frame_rssi;
-	uint8_t first_msdu:1,
-		last_msdu:1,
-		msdu_part_of_amsdu:1;
-	uint32_t bw:2,
+	uint32_t reserved_va1;
+	uint32_t reserved_va2;
+	uint32_t release_src:3,
+		 reserved1:10,
+		 status:4,
+		 reserved2:15;
+	uint32_t ppdu_id:24,
+		 transmit_cnt:7,
+		 reserved3:1;
+	uint32_t ack_frame_rssi:8,
+		 first_msdu:1,
+		 last_msdu:1,
+		 msdu_part_of_amsdu:1,
+		 reserved4:2,
+		 buffer_timestamp:19;
+	uint32_t valid:1,
+		 bw:3,
 		 pkt_type:4,
 		 stbc:1,
 		 ldpc:1,
 		 sgi:2,
+#ifdef CONFIG_BORON
+		 mcs:5,
+		 unequal_modulation:3,
+		 ofdma:1,
+		 reserved_bn:4,
+		 tones_in_ru:4,
+#else
 		 mcs:4,
 		 ofdma:1,
 		 tones_in_ru:12,
-		 valid:1;
-	uint32_t tsf;
-	uint32_t ppdu_id;
-	uint8_t transmit_cnt;
-	uint8_t tid;
-	uint16_t peer_id;
-#ifdef WLAN_FEATURE_TSF_UPLINK_DELAY
-	uint32_t buffer_timestamp:19;
 #endif
+#ifdef TX_NSS_STATS_SUPPORT
+		 tx_nss:3;
+#else
+		 reserved5:3;
+#endif
+	uint32_t tsf;
+	uint32_t peer_id:16,
+		 tid:8,
+		 reserved6:8;
 };
 
 /**
@@ -284,6 +370,15 @@ enum hal_tx_encap_type {
  *				remove reason is fw_reason3
  * @HAL_TX_TQM_RR_REM_CMD_DISABLE_QUEUE : Remove command where fw indicated that
  *				remove reason is remove disable queue
+ * @HAL_TX_TQM_RR_REM_CMD_TILL_NONMATCHING: Remove command from fw to remove
+ *				all mpdu until 1st non-match
+ * @HAL_TX_TQM_RR_DROP_THRESHOLD: Dropped due to drop threshold criteria
+ * @HAL_TX_TQM_RR_LINK_DESC_UNAVAILABLE: Dropped due to link desc not available
+ * @HAL_TX_TQM_RR_DROP_OR_INVALID_MSDU: Dropped due drop bit set or null flow
+ * @HAL_TX_TQM_RR_MULTICAST_DROP: Dropped due mcast drop set for VDEV
+ * @HAL_TX_TQM_RR_VDEV_MISMATCH_DROP: Dropped due to being set with
+ *				'TCL_drop_reason'
+ * @HAL_TX_TQM_RR_MAX: Max value TQM release reason code
  */
 enum hal_tx_tqm_release_reason {
 	HAL_TX_TQM_RR_FRAME_ACKED,
@@ -300,6 +395,8 @@ enum hal_tx_tqm_release_reason {
 	HAL_TX_TQM_RR_LINK_DESC_UNAVAILABLE,
 	HAL_TX_TQM_RR_DROP_OR_INVALID_MSDU,
 	HAL_TX_TQM_RR_MULTICAST_DROP,
+	HAL_TX_TQM_RR_VDEV_MISMATCH_DROP,
+	HAL_TX_TQM_RR_MAX,
 };
 
 /* enum - Table IDs for 2 DSCP-TID mapping Tables that TCL H/W supports
@@ -335,7 +432,7 @@ static inline void hal_tx_ext_desc_set_tso_enable(void *desc,
 /**
  * hal_tx_ext_desc_set_tso_flags() - Set TSO Flags
  * @desc: Handle to Tx MSDU Extension Descriptor
- * @falgs: 32-bit word with all TSO flags consolidated
+ * @tso_flags: 32-bit word with all TSO flags consolidated
  *
  * Return: none
  */
@@ -437,6 +534,32 @@ static inline void hal_tx_ext_desc_set_buffer(void *desc,
 	HAL_SET_FLD_OFFSET(desc, HAL_TX_MSDU_EXTENSION, BUF0_LEN,
 			   (frag_num << 3)) |=
 		((HAL_TX_SM(HAL_TX_MSDU_EXTENSION, BUF0_LEN, length)));
+}
+
+/**
+ * hal_tx_ext_desc_get_frag_info() - Get the frag_num'th frag iova and len
+ * @desc: Handle to Tx MSDU Extension Descriptor
+ * @frag_num: fragment number (value can be 0 to 5)
+ * @iova: fragment dma address
+ * @len: fragment Length
+ *
+ * Return: None
+ */
+static inline void hal_tx_ext_desc_get_frag_info(void *desc, uint8_t frag_num,
+						 qdf_dma_addr_t *iova,
+						 uint32_t *len)
+{
+	uint64_t iova_hi;
+
+	*iova = HAL_TX_DESC_OFFSET_GET(desc, HAL_TX_MSDU_EXTENSION,
+				       BUF0_PTR_31_0, (frag_num << 3));
+
+	iova_hi = HAL_TX_DESC_OFFSET_GET(desc, HAL_TX_MSDU_EXTENSION,
+					 BUF0_PTR_39_32, (frag_num << 3));
+	*iova |= (iova_hi << 32);
+
+	*len = HAL_TX_DESC_OFFSET_GET(desc, HAL_TX_MSDU_EXTENSION, BUF0_LEN,
+				      (frag_num << 3));
 }
 
 /**
@@ -566,6 +689,7 @@ static inline uint32_t hal_tx_comp_get_buffer_type(void *hal_desc)
 #ifdef QCA_WIFI_KIWI
 /**
  * hal_tx_comp_get_buffer_source() - Get buffer release source value
+ * @hal_soc_hdl: HAL SoC context
  * @hal_desc: completion ring descriptor pointer
  *
  * This function will get buffer release source from Tx completion descriptor
@@ -592,6 +716,7 @@ hal_tx_comp_get_buffer_source(hal_soc_handle_t hal_soc_hdl,
 /**
  * hal_tx_comp_get_release_reason() - TQM Release reason
  * @hal_desc: completion ring descriptor pointer
+ * @hal_soc_hdl: HAL SoC context
  *
  * This function will return the type of pointer - buffer or descriptor
  *
@@ -607,7 +732,7 @@ uint8_t hal_tx_comp_get_release_reason(void *hal_desc,
 }
 
 /**
- * hal_tx_comp_get_peer_id() - Get peer_id value()
+ * hal_tx_comp_get_peer_id() - Get peer_id value
  * @hal_desc: completion ring descriptor pointer
  *
  * This function will get peer_id value from Tx completion descriptor
@@ -644,7 +769,7 @@ static inline uint8_t hal_tx_comp_get_tx_status(void *hal_desc)
 
 /**
  * hal_tx_comp_desc_sync() - collect hardware descriptor contents
- * @hal_desc: hardware descriptor pointer
+ * @hw_desc: hardware descriptor pointer
  * @comp: software descriptor pointer
  * @read_status: 0 - Do not read status words from descriptors
  *		 1 - Enable reading of status words from descriptor
@@ -659,15 +784,16 @@ static inline void hal_tx_comp_desc_sync(void *hw_desc,
 					 struct hal_tx_desc_comp_s *comp,
 					 bool read_status)
 {
-	if (!read_status)
+	if (!read_status) {
 		qdf_mem_copy(comp, hw_desc, HAL_TX_COMPLETION_DESC_BASE_LEN);
-	else
+	} else {
 		qdf_mem_copy(comp, hw_desc, HAL_TX_COMPLETION_DESC_LEN_BYTES);
+	}
 }
 
 /**
  * hal_dump_comp_desc() - dump tx completion descriptor
- * @hal_desc: hardware descriptor pointer
+ * @hw_desc: hardware descriptor pointer
  *
  * This function will print tx completion descriptor
  *
@@ -690,7 +816,7 @@ static inline void hal_dump_comp_desc(void *hw_desc)
 
 /**
  * hal_tx_comp_get_htt_desc() - Read the HTT portion of WBM Descriptor
- * @hal_desc: Hardware (WBM) descriptor pointer
+ * @hw_desc: Hardware (WBM) descriptor pointer
  * @htt_desc: Software HTT descriptor pointer
  *
  * This function will read the HTT structure overlaid on WBM descriptor
@@ -707,7 +833,7 @@ static inline void hal_tx_comp_get_htt_desc(void *hw_desc, uint8_t *htt_desc)
 /**
  * hal_tx_init_data_ring() - Initialize all the TCL Descriptors in SRNG
  * @hal_soc_hdl: Handle to HAL SoC structure
- * @hal_srng: Handle to HAL SRNG structure
+ * @hal_ring_hdl: Handle to HAL SRNG structure
  *
  * Return: none
  */
@@ -720,9 +846,8 @@ static inline void hal_tx_init_data_ring(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_tx_set_dscp_tid_map_default() - Configure default DSCP to TID map table
- *
- * @soc: HAL SoC context
+ * hal_tx_set_dscp_tid_map() - Configure default DSCP to TID map table
+ * @hal_soc_hdl: HAL SoC context
  * @map: DSCP-TID mapping table
  * @id: mapping table ID - 0,1
  *
@@ -738,11 +863,10 @@ static inline void hal_tx_set_dscp_tid_map(hal_soc_handle_t hal_soc_hdl,
 
 /**
  * hal_tx_update_dscp_tid() - Update the dscp tid map table as updated by user
- *
- * @soc: HAL SoC context
- * @map: DSCP-TID mapping table
- * @id : MAP ID
- * @dscp: DSCP_TID map index
+ * @hal_soc_hdl: HAL SoC context
+ * @tid: TID
+ * @id: MAP ID
+ * @dscp: DSCP
  *
  * Return: void
  */
@@ -757,7 +881,9 @@ void hal_tx_update_dscp_tid(hal_soc_handle_t hal_soc_hdl, uint8_t tid,
 
 /**
  * hal_tx_comp_get_status() - TQM Release reason
- * @hal_desc: completion ring Tx status
+ * @desc: completion ring Tx status
+ * @ts: returned tx completion status
+ * @hal_soc_hdl: HAL SoC context
  *
  * This function will parse the WBM completion descriptor and populate in
  * HAL structure
@@ -774,8 +900,7 @@ static inline void hal_tx_comp_get_status(void *desc, void *ts,
 
 /**
  * hal_tx_set_pcp_tid_map_default() - Configure default PCP to TID map table
- *
- * @soc: HAL SoC context
+ * @hal_soc_hdl: HAL SoC context
  * @map: PCP-TID mapping table
  *
  * Return: void
@@ -790,8 +915,7 @@ static inline void hal_tx_set_pcp_tid_map_default(hal_soc_handle_t hal_soc_hdl,
 
 /**
  * hal_tx_update_pcp_tid_map() - Update PCP to TID map table
- *
- * @soc: HAL SoC context
+ * @hal_soc_hdl: HAL SoC context
  * @pcp: pcp value
  * @tid: tid no
  *
@@ -802,13 +926,12 @@ static inline void hal_tx_update_pcp_tid_map(hal_soc_handle_t hal_soc_hdl,
 {
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 
-	hal_soc->ops->hal_tx_update_pcp_tid_map(hal_soc, tid, tid);
+	hal_soc->ops->hal_tx_update_pcp_tid_map(hal_soc, pcp, tid);
 }
 
 /**
  * hal_tx_set_tidmap_prty() - Configure TIDmap priority
- *
- * @soc: HAL SoC context
+ * @hal_soc_hdl: HAL SoC context
  * @val: priority value
  *
  * Return: void
@@ -823,6 +946,7 @@ void hal_tx_set_tidmap_prty(hal_soc_handle_t hal_soc_hdl, uint8_t val)
 
 /**
  * hal_get_wbm_internal_error() - wbm internal error
+ * @hal_soc_hdl: HAL SoC context
  * @hal_desc: completion ring descriptor pointer
  *
  * This function will return the type of pointer - buffer or descriptor
@@ -835,5 +959,42 @@ uint8_t hal_get_wbm_internal_error(hal_soc_handle_t hal_soc_hdl, void *hal_desc)
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 
 	return hal_soc->ops->hal_get_wbm_internal_error(hal_desc);
+}
+
+/**
+ * hal_get_tsf2_offset() - get tsf2 offset
+ * @hal_soc_hdl: HAL SoC context
+ * @mac_id: mac id
+ * @value: pointer to update tsf2 offset value
+ *
+ * Return: void
+ */
+static inline void
+hal_get_tsf2_offset(hal_soc_handle_t hal_soc_hdl, uint8_t mac_id,
+		    uint64_t *value)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_get_tsf2_scratch_reg)
+		hal_soc->ops->hal_get_tsf2_scratch_reg(hal_soc_hdl, mac_id,
+						       value);
+}
+
+/**
+ * hal_get_tqm_offset() - get tqm offset
+ *
+ * @hal_soc_hdl: HAL SoC context
+ * @value: pointer to update tqm offset value
+ *
+ * Return: void
+ */
+
+static inline void
+hal_get_tqm_offset(hal_soc_handle_t hal_soc_hdl, uint64_t *value)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_get_tqm_scratch_reg)
+		hal_soc->ops->hal_get_tqm_scratch_reg(hal_soc_hdl, value);
 }
 #endif /* HAL_TX_H */

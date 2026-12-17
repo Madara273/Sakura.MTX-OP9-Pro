@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,6 +34,35 @@
 #include <include/wlan_psoc_mlme.h>
 #include <include/wlan_mlme_cmn.h>
 #include <wlan_vdev_mgr_utils_api.h>
+#include "wlan_policy_mgr_api.h"
+
+void
+tgt_vdev_mgr_reset_response_timer_info(struct wlan_objmgr_psoc *psoc)
+{
+	struct psoc_mlme_obj *psoc_mlme;
+	struct vdev_response_timer *vdev_rsp;
+	int i;
+
+	psoc_mlme = mlme_psoc_get_priv(psoc);
+	if (!psoc_mlme) {
+		mlme_err("PSOC_%d PSOC_MLME is NULL",
+			 wlan_psoc_get_id(psoc));
+		return;
+	}
+
+	for (i = 0; i < WLAN_UMAC_PSOC_MAX_VDEVS; i++) {
+		vdev_rsp = &psoc_mlme->psoc_vdev_rt[i];
+		qdf_atomic_set(&vdev_rsp->rsp_timer_inuse, 0);
+		if (vdev_rsp->rt_lock.is_lock_acquired) {
+			vdev_rsp->rt_lock.is_lock_acquired = false;
+			qdf_runtime_pm_allow_suspend(
+					&vdev_rsp->rt_lock.vdev_cmd_rt_lock);
+		}
+		vdev_rsp->psoc = NULL;
+	}
+}
+
+qdf_export_symbol(tgt_vdev_mgr_reset_response_timer_info);
 
 struct vdev_response_timer *
 tgt_vdev_mgr_get_response_timer_info(struct wlan_objmgr_psoc *psoc,
@@ -158,7 +188,7 @@ static QDF_STATUS tgt_vdev_mgr_peer_delete_all_response_handler(
 						    rsp->vdev_id,
 						    WLAN_VDEV_TARGET_IF_ID);
 	if (!vdev) {
-		mlme_err("VDEV is NULL");
+		mlme_err("VDEV is NULL for vdev_id %d", rsp->vdev_id);
 		return QDF_STATUS_E_FAILURE;
 	}
 
@@ -246,7 +276,7 @@ static inline void tgt_vdev_mgr_reg_set_mac_address_response(
 				struct wlan_lmac_if_mlme_rx_ops *mlme_rx_ops)
 {
 	mlme_rx_ops->vdev_mgr_set_mac_addr_response =
-				mlme_vdev_mgr_notify_set_mac_addr_response;
+				wlan_vdev_mlme_notify_set_mac_addr_response;
 }
 #else
 static inline void tgt_vdev_mgr_reg_set_mac_address_response(
@@ -303,6 +333,29 @@ static void tgt_vdev_mgr_set_max_channel_switch_time(
 	}
 }
 
+static QDF_STATUS
+tgt_vdev_mgr_csa_received_handler(struct wlan_objmgr_psoc *psoc,
+				  uint8_t vdev_id,
+				  struct csa_offload_params *csa_event)
+{
+	if (!psoc) {
+		mlme_err("PSOC is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+	if (!csa_event) {
+		mlme_err("CSA IE Received Event is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* If received CSA is with no-TX mode, then only move SAP / GO */
+	if (!csa_event->switch_mode) {
+		mlme_err("CSA IE Received without no-Tx mode, ignoring 1st SAP / GO movement");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return policy_mgr_sta_sap_dfs_scc_conc_check(psoc, vdev_id, csa_event);
+}
+
 #ifdef WLAN_FEATURE_11BE_MLO
 static QDF_STATUS
 tgt_vdev_mgr_quiet_offload_handler(struct wlan_objmgr_psoc *psoc,
@@ -346,6 +399,8 @@ void tgt_vdev_mgr_register_rx_ops(struct wlan_lmac_if_rx_ops *rx_ops)
 		tgt_vdev_mgr_multi_vdev_restart_resp_handler;
 	mlme_rx_ops->vdev_mgr_set_max_channel_switch_time =
 		tgt_vdev_mgr_set_max_channel_switch_time;
+	mlme_rx_ops->vdev_mgr_csa_received =
+		tgt_vdev_mgr_csa_received_handler;
 	tgt_psoc_reg_wakelock_info_rx_op(&rx_ops->mops);
 	tgt_vdev_mgr_reg_set_mac_address_response(mlme_rx_ops);
 	tgt_vdev_mgr_reg_quiet_offload(mlme_rx_ops);

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -94,14 +94,6 @@ void hif_target_register_tbl_attach(struct hif_softc *scn, u32 target_type)
 		scn->target_ce_def = QCA9888_CE_TARGETdef;
 		break;
 #endif
-#ifdef ATH_AHB
-#if defined(IPQ4019_HEADERS_DEF)
-	case TARGET_TYPE_IPQ4019:
-		scn->targetdef = IPQ4019_TARGETdef;
-		scn->target_ce_def = IPQ4019_CE_TARGETdef;
-		break;
-#endif
-#endif
 #if defined(QCA8074_HEADERS_DEF)
 	case TARGET_TYPE_QCA8074:
 		scn->targetdef = QCA8074_TARGETdef;
@@ -159,11 +151,43 @@ void hif_target_register_tbl_attach(struct hif_softc *scn, u32 target_type)
 		break;
 #endif
 
+#if defined(QCN9160_HEADERS_DEF)
+	case TARGET_TYPE_QCN9160:
+		scn->targetdef = QCN9160_TARGETDEF;
+		scn->target_ce_def = QCN9160_CE_TARGETDEF;
+		hif_info("TARGET_TYPE_QCN9160");
+		break;
+#endif
+
+#if defined(QCN6432_HEADERS_DEF)
+	case TARGET_TYPE_QCN6432:
+		scn->targetdef = QCN6432_TARGETDEF;
+		scn->target_ce_def = QCN6432_CE_TARGETDEF;
+		hif_info("TARGET_TYPE_QCN6432");
+		break;
+#endif
+
+#if defined(QCA5424_HEADERS_DEF)
+	case TARGET_TYPE_QCA5424:
+		scn->targetdef = QCA5424_TARGETDEF;
+		scn->target_ce_def = QCA5424_CE_TARGETDEF;
+		hif_info("TARGET_TYPE_QCA5424");
+		break;
+#endif
+
 #if defined(QCA5018_HEADERS_DEF)
 	case TARGET_TYPE_QCA5018:
 		scn->targetdef = QCA5018_TARGETDEF;
 		scn->target_ce_def = QCA5018_CE_TARGETDEF;
 		hif_info("TARGET_TYPE_QCA5018");
+		break;
+#endif
+
+#if defined(QCA5332_HEADERS_DEF)
+	case TARGET_TYPE_QCA5332:
+		scn->targetdef = QCA5332_TARGETDEF;
+		scn->target_ce_def = QCA5332_CE_TARGETDEF;
+		hif_info("TARGET_TYPE_QCA5332");
 		break;
 #endif
 
@@ -189,6 +213,24 @@ void hif_target_register_tbl_attach(struct hif_softc *scn, u32 target_type)
 		scn->target_ce_def = KIWI_CE_TARGETdef;
 		hif_info("TARGET_TYPE_KIWI");
 		break;
+
+	case TARGET_TYPE_MANGO:
+		scn->targetdef = KIWI_TARGETdef;
+		scn->target_ce_def = KIWI_CE_TARGETdef;
+		hif_info("TARGET_TYPE_MANGO");
+		break;
+
+	case TARGET_TYPE_PEACH:
+		scn->targetdef = KIWI_TARGETdef;
+		scn->target_ce_def = KIWI_CE_TARGETdef;
+		hif_info("TARGET_TYPE_PEACH");
+		break;
+
+	case TARGET_TYPE_FIG:
+		scn->targetdef = KIWI_TARGETdef;
+		scn->target_ce_def = KIWI_CE_TARGETdef;
+		hif_info("TARGET_TYPE_FIG");
+		break;
 #endif /* KIWI_HEADERS_DEF */
 
 #if defined(QCA6750_HEADERS_DEF)
@@ -206,6 +248,22 @@ void hif_target_register_tbl_attach(struct hif_softc *scn, u32 target_type)
 		hif_info("TARGET_TYPE_WCN6450");
 		break;
 #endif /* WCN6450_HEADERS_DEF */
+
+#if defined(WCN7750_HEADERS_DEF)
+	case TARGET_TYPE_WCN7750:
+		scn->targetdef = WCN7750_TARGETdef;
+		scn->target_ce_def = WCN7750_CE_TARGETdef;
+		hif_info("TARGET_TYPE_WCN7750");
+		break;
+#endif /* WCN7750_HEADERS_DEF */
+
+#if defined(QCC2072_HEADERS_DEF)
+	case TARGET_TYPE_QCC2072:
+		scn->targetdef = QCC2072_TARGETdef;
+		scn->target_ce_def = QCC2072_CE_TARGETdef;
+		hif_info("TARGET_TYPE_QCC2072");
+		break;
+#endif /* QCC2072_HEADERS_DEF */
 
 	default:
 		break;
@@ -267,13 +325,6 @@ void hif_register_tbl_attach(struct hif_softc *scn, u32 hif_type)
 		break;
 #endif
 
-#ifdef ATH_AHB
-#if defined(IPQ4019_HEADERS_DEF)
-	case HIF_TYPE_IPQ4019:
-		scn->hostdef = IPQ4019_HOSTdef;
-		break;
-#endif
-#endif
 #if defined(QCA8074_HEADERS_DEF)
 	case HIF_TYPE_QCA8074:
 		scn->hostdef = QCA8074_HOSTdef;
@@ -302,6 +353,8 @@ void hif_register_tbl_attach(struct hif_softc *scn, u32 hif_type)
 #endif
 #if defined(QCN9224_HEADERS_DEF)
 	case HIF_TYPE_QCN9224:
+		if (scn->target_info.soc_version == 1)
+			qdf_assert_always(0);
 		scn->hostdef = QCN9224_HOSTDEF;
 		break;
 #endif
@@ -310,9 +363,29 @@ void hif_register_tbl_attach(struct hif_softc *scn, u32 hif_type)
 		scn->hostdef = QCN6122_HOSTDEF;
 		break;
 #endif
+#if defined(QCN9160_HEADERS_DEF)
+	case HIF_TYPE_QCN9160:
+		scn->hostdef = QCN9160_HOSTDEF;
+		break;
+#endif
+#if defined(QCN6432_HEADERS_DEF)
+	case HIF_TYPE_QCN6432:
+		scn->hostdef = QCN6432_HOSTDEF;
+		break;
+#endif
+#if defined(QCA5424_HEADERS_DEF)
+	case HIF_TYPE_QCA5424:
+		scn->hostdef = QCA5424_HOSTDEF;
+		break;
+#endif
 #if defined(QCA5018_HEADERS_DEF)
 	case HIF_TYPE_QCA5018:
 		scn->hostdef = QCA5018_HOSTDEF;
+		break;
+#endif
+#if defined(QCA5332_HEADERS_DEF)
+	case HIF_TYPE_QCA5332:
+		scn->hostdef = QCA5332_HOSTDEF;
 		break;
 #endif
 #if defined(QCA9574_HEADERS_DEF)
@@ -341,6 +414,21 @@ void hif_register_tbl_attach(struct hif_softc *scn, u32 hif_type)
 		scn->hostdef = KIWI_HOSTdef;
 		hif_info("HIF_TYPE_KIWI");
 		break;
+
+	case HIF_TYPE_MANGO:
+		scn->hostdef = KIWI_HOSTdef;
+		hif_info("HIF_TYPE_MANGO");
+		break;
+
+	case HIF_TYPE_PEACH:
+		scn->hostdef = KIWI_HOSTdef;
+		hif_info("HIF_TYPE_PEACH");
+		break;
+
+	case HIF_TYPE_FIG:
+		scn->hostdef = KIWI_HOSTdef;
+		hif_info("HIF_TYPE_FIG");
+		break;
 #endif /* KIWI_HEADERS_DEF */
 
 #if defined(QCA6750_HEADERS_DEF)
@@ -357,6 +445,20 @@ void hif_register_tbl_attach(struct hif_softc *scn, u32 hif_type)
 		hif_info("HIF_TYPE_WCN6450");
 		break;
 #endif /* WCN6450_HEADERS_DEF */
+
+#if defined(WCN7750_HEADERS_DEF)
+	case HIF_TYPE_WCN7750:
+		scn->hostdef = WCN7750_HOSTdef;
+		hif_info("HIF_TYPE_WCN7750");
+		break;
+#endif /* WCN7750_HEADERS_DEF */
+
+#if defined(QCC2072_HEADERS_DEF)
+	case HIF_TYPE_QCC2072:
+		scn->hostdef = QCC2072_HOSTdef;
+		hif_info("HIF_TYPE_QCC2072");
+		break;
+#endif /* QCC2072_HEADERS_DEF */
 
 	default:
 		break;

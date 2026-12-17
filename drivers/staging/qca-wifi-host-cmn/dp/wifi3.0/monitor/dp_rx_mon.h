@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -36,24 +37,57 @@
 /* The maximum buffer length allocated for radiotap for monitor status buffer */
 #define MAX_MONITOR_HEADER (512)
 
+/* l2 header pad byte in case of Raw frame is Zero and 2 in non raw */
+#define DP_RX_MON_RAW_L2_HDR_PAD_BYTE (0)
+#define DP_RX_MON_NONRAW_L2_HDR_PAD_BYTE (2)
+
+/*
+ * The maximum headroom reserved for monitor destination buffer to
+ * accommodate radiotap header and protocol flow tag
+ */
+/*
+ *  -------------------------------------------------
+ * |       Protocol & Flow TAG      | Radiotap header|
+ * |                                |  Length(128 B) |
+ * |  ((4* QDF_NBUF_MAX_FRAGS) * 2) |                |
+ *  -------------------------------------------------
+ */
+#define DP_RX_MON_MAX_RADIO_TAP_HDR (128)
+#define DP_RX_MON_PF_TAG_LEN_PER_FRAG (4)
+#define DP_RX_MON_TOT_PF_TAG_LEN \
+	((DP_RX_MON_PF_TAG_LEN_PER_FRAG) * (QDF_NBUF_MAX_FRAGS))
+#define DP_RX_MON_MAX_MONITOR_HEADER \
+	((DP_RX_MON_TOT_PF_TAG_LEN * 2) + (DP_RX_MON_MAX_RADIO_TAP_HDR))
+
+#define DP_RX_MON_LLC_SIZE 4
+#define DP_RX_MON_SNAP_SIZE 4
+#define DP_RX_MON_DECAP_HDR_SIZE 14
+
+#define DP_RX_MON_FCS_LEN 4
+#define DP_RX_MON_QOS_LEN 2
+#define DP_RX_MON_DSTODS_MASK 0xff00
+#define DP_RX_MON_DSTODS_BITS 8
+
 /**
  * enum dp_mon_reap_status - monitor status ring ppdu status
  *
- * @DP_MON_STATUS_NO_DMA - DMA not done for status ring entry
- * @DP_MON_STATUS_MATCH - status and dest ppdu id mathes
- * @DP_MON_STATUS_LAG - status ppdu id is lagging
- * @DP_MON_STATUS_LEAD - status ppdu id is leading
- * @DP_MON_STATUS_REPLENISH - status ring entry is NULL
+ * @DP_MON_STATUS_NO_DMA: DMA not done for status ring entry
+ * @DP_MON_STATUS_MATCH: status and dest ppdu id matches
+ * @DP_MON_STATUS_LAG: status ppdu id is lagging
+ * @DP_MON_STATUS_LEAD: status ppdu id is leading
+ * @DP_MON_STATUS_REPLENISH: status ring entry is NULL
+ * @DP_MON_STATUS_MAX: max num of different status
  */
 enum dp_mon_reap_status {
 	DP_MON_STATUS_NO_DMA,
 	DP_MON_STATUS_MATCH,
 	DP_MON_STATUS_LAG,
 	DP_MON_STATUS_LEAD,
-	DP_MON_STATUS_REPLENISH
+	DP_MON_STATUS_REPLENISH,
+	DP_MON_STATUS_MAX
 };
 
-/*
+/**
  * dp_rx_mon_status_process() - Process monitor status ring and
  *			TLV in status ring.
  *
@@ -61,20 +95,20 @@ enum dp_mon_reap_status {
  * @int_ctx: interrupt context
  * @mac_id: mac_id which is one of 3 mac_ids
  * @quota: No. of ring entry that can be serviced in one shot.
-
+ *
  * Return: uint32_t: No. of ring entry that is processed.
  */
 uint32_t
 dp_rx_mon_status_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 			 uint32_t mac_id, uint32_t quota);
 
-/*
+/**
  * dp_rx_populate_cbf_hdr - Send CBF frame with htt header
  * @soc: Datapath soc handle
  * @mac_id: Datapath mac id
  * @event: WDI event
- * @mpdu: mpdu buffer
- * @msdu_timesstamp: time stamp
+ * @data: mpdu buffer
+ * @msdu_timestamp: time stamp
  *
  * Return: QDF_STATUS
  */
@@ -83,23 +117,24 @@ QDF_STATUS dp_rx_populate_cbf_hdr(struct dp_soc *soc,
 				  qdf_nbuf_t data, uint32_t msdu_timestamp);
 
 /**
- * dp_rx_mon_handle_status_buf_done () - Handle DMA not done case for
+ * dp_rx_mon_handle_status_buf_done() - Handle DMA not done case for
  * monitor status ring
  *
  * @pdev: DP pdev handle
  * @mon_status_srng: Monitor status SRNG
+ * @mac_id: MAC ID
  *
  * Return: enum dp_mon_reap_status
  */
 enum dp_mon_reap_status
 dp_rx_mon_handle_status_buf_done(struct dp_pdev *pdev,
-				 void *mon_status_srng);
+				 void *mon_status_srng, uint8_t mac_id);
 
 #ifdef QCA_SUPPORT_FULL_MON
 
 /**
  * dp_full_mon_attach() - Full monitor mode attach
- * This API initilises full monitor mode resources
+ * This API initializes full monitor mode resources
  *
  * @pdev: dp pdev object
  *
@@ -120,7 +155,18 @@ void dp_full_mon_attach(struct dp_pdev *pdev);
 void dp_full_mon_detach(struct dp_pdev *pdev);
 
 /**
- * dp_rx_mon_process ()- API to process monitor destination ring for
+ * dp_full_mon_partial_detach() - Full monitor mode detach with no locks
+ * This API deinitilises full monitor mode resources but mon_desc not free
+ *
+ * @pdev: dp pdev object
+ *
+ * Return: void
+ *
+ */
+void dp_full_mon_partial_detach(struct dp_pdev *pdev);
+
+/**
+ * dp_rx_mon_process()- API to process monitor destination ring for
  * full monitor mode
  *
  * @soc: dp soc handle
@@ -186,9 +232,10 @@ uint32_t dp_mon_process(struct dp_soc *soc, struct dp_intr *int_ctx,
 
 QDF_STATUS dp_rx_mon_deliver(struct dp_soc *soc, uint32_t mac_id,
 	qdf_nbuf_t head_msdu, qdf_nbuf_t tail_msdu);
-/*
+
+/**
  * dp_rx_mon_deliver_non_std() - deliver frames for non standard path
- * @soc: core txrx main contex
+ * @soc: core txrx main context
  * @mac_id: MAC ID
  *
  * This function delivers the radio tap and dummy MSDU
@@ -199,7 +246,7 @@ QDF_STATUS dp_rx_mon_deliver(struct dp_soc *soc, uint32_t mac_id,
 QDF_STATUS dp_rx_mon_deliver_non_std(struct dp_soc *soc, uint32_t mac_id);
 
 #ifndef REMOVE_MON_DBG_STATS
-/*
+/**
  * dp_rx_mon_update_dbg_ppdu_stats() - Update status ring TLV count
  * @ppdu_info: HAL RX PPDU info retrieved from status ring TLV
  * @rx_mon_stats: monitor mode status/destination ring PPDU and MPDU count
@@ -238,7 +285,7 @@ dp_rx_mon_update_dbg_ppdu_stats(struct hal_rx_ppdu_info *ppdu_info,
 	}
 }
 
-/*
+/**
  * dp_rx_mon_init_dbg_ppdu_stats() - initialization for monitor mode stats
  * @ppdu_info: HAL RX PPDU info retrieved from status ring TLV
  * @rx_mon_stats: monitor mode status/destination ring PPDU and MPDU count
@@ -272,9 +319,10 @@ dp_rx_mon_init_dbg_ppdu_stats(struct hal_rx_ppdu_info *ppdu_info,
 #ifdef QCA_ENHANCED_STATS_SUPPORT
 void
 dp_rx_populate_rx_rssi_chain(struct hal_rx_ppdu_info *ppdu_info,
-			     struct cdp_rx_indication_ppdu *cdp_rx_ppdu);
+			     struct cdp_rx_indication_ppdu *cdp_rx_ppdu,
+			     struct dp_pdev *pdev);
 
-/*
+/**
  * dp_rx_populate_su_evm_details() - Populate su evm info
  * @ppdu_info: ppdu info structure from ppdu ring
  * @cdp_rx_ppdu: rx ppdu indication structure
@@ -286,7 +334,7 @@ dp_rx_populate_su_evm_details(struct hal_rx_ppdu_info *ppdu_info,
 /**
 * dp_rx_handle_ppdu_stats() - Allocate and deliver ppdu stats to cdp layer
 * @soc: core txrx main context
-* @pdev: pdev strcuture
+* @pdev: pdev structure
 * @ppdu_info: structure for rx ppdu ring
 *
 * Return: none
@@ -335,6 +383,47 @@ dp_rx_handle_ppdu_stats(struct dp_soc *soc, struct dp_pdev *pdev,
 }
 #endif /* QCA_ENHANCED_STATS_SUPPORT */
 
+#ifdef WLAN_SUPPORT_CTRL_FRAME_STATS
+/**
+ * dp_rx_mon_update_user_ctrl_frame_stats() - Function to update Rx control
+ * frame stats per user.
+ * @pdev: DP Pdev Pointer
+ * @ppdu_info: HAL Rx PPDU info Pointer
+ *
+ * Return: None
+ */
+void dp_rx_mon_update_user_ctrl_frame_stats(struct dp_pdev *pdev,
+					    struct hal_rx_ppdu_info *ppdu_info);
+#else
+static inline void
+dp_rx_mon_update_user_ctrl_frame_stats(struct dp_pdev *pdev,
+				       struct hal_rx_ppdu_info *ppdu_info)
+{
+}
+#endif /* WLAN_SUPPORT_CTRL_FRAME_STATS */
+
+#ifdef QCA_UNDECODED_METADATA_SUPPORT
+/**
+ * dp_rx_handle_ppdu_undecoded_metadata() - Allocate and deliver ppdu info
+ * undecoded metadata to cdp layer
+ * @soc: core txrx main context
+ * @pdev: pdev structure
+ * @ppdu_info: structure for rx ppdu ring
+ *
+ * Return: none
+ */
+void
+dp_rx_handle_ppdu_undecoded_metadata(struct dp_soc *soc, struct dp_pdev *pdev,
+				     struct hal_rx_ppdu_info *ppdu_info);
+
+#else
+static inline void
+dp_rx_handle_ppdu_undecoded_metadata(struct dp_soc *soc, struct dp_pdev *pdev,
+				     struct hal_rx_ppdu_info *ppdu_info)
+{
+}
+#endif /* QCA_UNDECODED_METADATA_SUPPORT */
+
 #ifdef QCA_MCOPY_SUPPORT
 /**
  * dp_rx_handle_mcopy_mode() - Allocate and deliver first MSDU payload
@@ -342,7 +431,7 @@ dp_rx_handle_ppdu_stats(struct dp_soc *soc, struct dp_pdev *pdev,
  * @pdev: pdev structure
  * @ppdu_info: structure for rx ppdu ring
  * @nbuf: QDF nbuf
- * @fcs_ok_mpdu_cnt: fcs passsed mpdu index
+ * @fcs_ok_mpdu_cnt: fcs passed mpdu index
  * @deliver_frame: flag to deliver wdi event
  *
  * Return: QDF_STATUS_SUCCESS - If nbuf to be freed by caller
@@ -370,6 +459,7 @@ dp_rx_mcopy_handle_last_mpdu(struct dp_soc *soc, struct dp_pdev *pdev,
 
 /**
  * dp_rx_mcopy_process_ppdu_info() - update mcopy ppdu info
+ * @pdev: pdev structure
  * @ppdu_info: structure for rx ppdu ring
  * @tlv_status: processed TLV status
  *
@@ -423,14 +513,16 @@ dp_rx_process_mcopy_mode(struct dp_soc *soc, struct dp_pdev *pdev,
  * @pdev: Datapath PDEV handle
  * @ppdu_info: Structure for rx ppdu info
  * @nbuf: Qdf nbuf abstraction for linux skb
+ * @mac_id: MAC ID
  *
  * Return: 0 on success, 1 on failure
  */
 int
 dp_rx_handle_smart_mesh_mode(struct dp_soc *soc, struct dp_pdev *pdev,
 			      struct hal_rx_ppdu_info *ppdu_info,
-			      qdf_nbuf_t nbuf);
-/*
+			      qdf_nbuf_t nbuf, uint8_t mac_id);
+
+/**
  * dp_rx_nbuf_prepare() - prepare RX nbuf
  * @soc: core txrx main context
  * @pdev: core txrx pdev context
@@ -445,7 +537,7 @@ dp_rx_nbuf_prepare(struct dp_soc *soc, struct dp_pdev *pdev);
 
 #if defined(WLAN_CFR_ENABLE) && defined(WLAN_ENH_CFR_ENABLE)
 
-/*
+/**
  * dp_rx_mon_handle_cfr_mu_info() - Gather macaddr and ast_index of peer(s) in
  * the PPDU received, this will be used for correlation of CFR data captured
  * for an UL-MU-PPDU
@@ -460,7 +552,7 @@ dp_rx_mon_handle_cfr_mu_info(struct dp_pdev *pdev,
 			     struct hal_rx_ppdu_info *ppdu_info,
 			     struct cdp_rx_indication_ppdu *cdp_rx_ppdu);
 
-/*
+/**
  * dp_rx_mon_populate_cfr_ppdu_info() - Populate cdp ppdu info from hal ppdu
  * info
  * @pdev: pdev ctx
@@ -483,7 +575,7 @@ dp_rx_mon_populate_cfr_ppdu_info(struct dp_pdev *pdev,
 bool
 dp_cfr_rcc_mode_status(struct dp_pdev *pdev);
 
-/*
+/**
  * dp_rx_mon_populate_cfr_info() - Populate cdp ppdu info from hal cfr info
  * @pdev: pdev ctx
  * @ppdu_info: ppdu info structure from ppdu ring
@@ -507,7 +599,7 @@ void
 dp_update_cfr_dbg_stats(struct dp_pdev *pdev,
 			struct hal_rx_ppdu_info *ppdu_info);
 
-/*
+/**
  * dp_rx_handle_cfr() - Gather cfr info from hal ppdu info
  * @soc: core txrx main context
  * @pdev: pdev ctx
@@ -581,7 +673,7 @@ dp_cfr_rcc_mode_status(struct dp_pdev *pdev)
 }
 #endif /* WLAN_CFR_ENABLE && WLAN_ENH_CFR_ENABLE */
 
-/*
+/**
  * dp_rx_mon_deliver(): function to deliver packets to stack
  * @soc: DP soc
  * @mac_id: MAC ID
@@ -596,15 +688,15 @@ QDF_STATUS dp_rx_mon_deliver(struct dp_soc *soc,
 			     qdf_nbuf_t tail_msdu);
 
 /**
-* dp_rx_mon_deliver_non_std()
-* @soc: core txrx main contex
-* @mac_id: MAC ID
-*
-* This function delivers the radio tap and dummy MSDU
-* into user layer application for preamble only PPDU.
-*
-* Return: QDF_STATUS
-*/
+ * dp_rx_mon_deliver_non_std()
+ * @soc: core txrx main context
+ * @mac_id: MAC ID
+ *
+ * This function delivers the radio tap and dummy MSDU
+ * into user layer application for preamble only PPDU.
+ *
+ * Return: QDF_STATUS
+ */
 QDF_STATUS dp_rx_mon_deliver_non_std(struct dp_soc *soc,
 				     uint32_t mac_id);
 
@@ -658,7 +750,7 @@ qdf_frag_t dp_rx_mon_get_nbuf_80211_hdr(qdf_nbuf_t nbuf)
 }
 #endif
 
-/*
+/**
  * dp_rx_mon_process_dest_pktlog(): function to log packet contents to
  * pktlog buffer and send to pktlog module
  * @soc: DP soc
@@ -716,4 +808,60 @@ void
 dp_rx_process_peer_based_pktlog(struct dp_soc *soc,
 				struct hal_rx_ppdu_info *ppdu_info,
 				qdf_nbuf_t status_nbuf, uint32_t pdev_id);
+
+uint32_t dp_mon_rx_add_tlv(uint8_t id, uint16_t len, void *value,
+			   qdf_nbuf_t mpdu_nbuf);
+
+/**
+ * dp_mon_rx_stats_update_rssi_dbm_params() - update rssi calibration
+ *                                      parameters in rx stats
+ * @mon_pdev: monitor pdev
+ * @ppdu_info: Structure for rx ppdu info
+ *
+ * Return: none
+ */
+void
+dp_mon_rx_stats_update_rssi_dbm_params(struct dp_mon_pdev *mon_pdev,
+				       struct hal_rx_ppdu_info *ppdu_info);
+
+#ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
+/* RX header dma length - 256 bytes */
+#define LPC_RX_HDR_DMA_LENGTH 256
+
+/**
+ * dp_rx_handle_local_pkt_capture() - Rx handle for local packet capture
+ * @pdev: Datapath PDEV handle
+ * @ppdu_info: Structure for rx ppdu info
+ * @nbuf: Qdf nbuf abstraction for linux skb
+ * @mac_id: mac id
+ * @tlv_status: TLV status
+ *
+ * Return: 0 on success, 1 on failure
+ */
+int
+dp_rx_handle_local_pkt_capture(struct dp_pdev *pdev,
+			      struct hal_rx_ppdu_info *ppdu_info,
+			      qdf_nbuf_t nbuf, uint8_t mac_id,
+			      uint32_t tlv_status);
+#else
+static inline int
+dp_rx_handle_local_pkt_capture(struct dp_pdev *pdev,
+			      struct hal_rx_ppdu_info *ppdu_info,
+			      qdf_nbuf_t nbuf, uint8_t mac_id,
+			      uint32_t tlv_status)
+{
+	return 0;
+}
+#endif
+
+#ifdef QCA_SUPPORT_MON_FCS_CAP_DBG
+void dp_rx_mon_fcs_cap_debug(struct dp_mon_pdev *mon_pdev,
+			     qdf_nbuf_t mpdu);
+#else
+static inline void
+dp_rx_mon_fcs_cap_debug(struct dp_mon_pdev *mon_pdev,
+			qdf_nbuf_t mpdu)
+{
+}
+#endif /*QCA_SUPPORT_MON_FCS_CAP_DBG */
 #endif /* _DP_RX_MON_H_ */

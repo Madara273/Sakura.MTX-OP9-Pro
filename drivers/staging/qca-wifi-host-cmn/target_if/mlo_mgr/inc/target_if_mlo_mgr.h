@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -27,9 +28,10 @@
 #include <target_if.h>
 #include <wlan_lmac_if_def.h>
 
+#ifdef WLAN_FEATURE_11BE_MLO
 /**
  * target_if_mlo_get_rx_ops() - get rx ops
- * @tx_ops: pointer to target_if tx ops
+ * @psoc: pointer to soc object
  *
  * API to retrieve the MLO rx ops from the psoc context
  *
@@ -51,7 +53,7 @@ target_if_mlo_get_rx_ops(struct wlan_objmgr_psoc *psoc)
 
 /**
  * target_if_mlo_get_tx_ops() - get tx ops
- * @tx_ops: pointer to target_if tx ops
+ * @psoc: pointer to soc object
  *
  * API to retrieve the MLO tx ops from the psoc context
  *
@@ -81,5 +83,146 @@ target_if_mlo_get_tx_ops(struct wlan_objmgr_psoc *psoc)
 QDF_STATUS
 target_if_mlo_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops);
 
-#endif /* __TARGET_IF_MLO_MGR_H__ */
+/**
+ * target_if_mlo_send_link_removal_cmd() - Send WMI command for MLO link removal
+ * @psoc: psoc pointer
+ * @param: MLO link removal command parameters
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS target_if_mlo_send_link_removal_cmd(
+		struct wlan_objmgr_psoc *psoc,
+		const struct mlo_link_removal_cmd_params *param);
 
+/**
+ * target_if_mlo_send_vdev_pause() - Send WMI command for MLO vdev pause
+ * @psoc: psoc pointer
+ * @info: MLO vdev pause information
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS target_if_mlo_send_vdev_pause(struct wlan_objmgr_psoc *psoc,
+					 struct mlo_vdev_pause *info);
+
+/**
+ * target_if_extract_mlo_link_removal_info_mgmt_rx() - Extract MLO link removal
+ * information from MGMT Rx event
+ * @wmi_handle: WMI handle
+ * @evt_buf: Event buffer
+ * @rx_event: MGMT Rx event parameters
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+target_if_extract_mlo_link_removal_info_mgmt_rx(
+		wmi_unified_t wmi_handle,
+		void *evt_buf,
+		struct mgmt_rx_event_params *rx_event);
+
+/**
+ * target_if_mlo_register_mlo_link_state_info_event -
+ *  Register mlo link state event
+ * @wmi_handle: WMI handle
+ */
+void target_if_mlo_register_mlo_link_state_info_event(
+		struct wmi_unified *wmi_handle);
+
+/**
+ * target_if_mlo_unregister_mlo_link_state_info_event -
+ *  Unregister mlo link state event
+ * @wmi_handle: WMI handle
+ */
+void target_if_mlo_unregister_mlo_link_state_info_event(
+		struct wmi_unified *wmi_handle);
+
+/**
+ * target_if_mlo_register_vdev_tid_to_link_map_event() - Register T2LM event
+ * handler.
+ * @wmi_handle: WMI handle
+ *
+ * Return: None
+ */
+void target_if_mlo_register_vdev_tid_to_link_map_event(
+		struct wmi_unified *wmi_handle);
+
+/**
+ * target_if_mlo_unregister_vdev_tid_to_link_map_event() - Unregister T2LM event
+ * handler.
+ * @wmi_handle: WMI handle
+ *
+ * Return: None
+ */
+void target_if_mlo_unregister_vdev_tid_to_link_map_event(
+		struct wmi_unified *wmi_handle);
+
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+/**
+ * target_if_send_link_reconfig_req_cmd() - Send user initiated link reconfig
+ * command handler
+ * @psoc: psoc object
+ * @recfg_req: reconfig request
+ *
+ * Return: None
+ */
+QDF_STATUS
+target_if_send_link_reconfig_req_cmd(struct wlan_objmgr_psoc *psoc,
+				     struct wlan_mlo_link_recfg_req *recfg_req);
+
+/**
+ * target_if_mlo_register_trace_link_set_active_cb() - register/Unregister trace
+ * set link cmd/evt callback
+ * @psoc: psoc object
+ * @trace_link_set_active_cb: callback to trace set link cmd/evt
+ *
+ * Return: None
+ */
+void
+target_if_mlo_register_trace_link_set_active_cb(
+		struct wlan_objmgr_psoc *psoc,
+		trace_link_set_active_cb_type trace_link_set_active_cb);
+#else
+static inline QDF_STATUS
+target_if_send_link_reconfig_req_cmd(struct wlan_objmgr_psoc *psoc,
+				     struct wlan_mlo_link_recfg_req *recfg_req)
+
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+#else
+static inline QDF_STATUS
+target_if_extract_mlo_link_removal_info_mgmt_rx(
+		wmi_unified_t wmi_handle,
+		void *evt_buf,
+		struct mgmt_rx_event_params *rx_event)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+void target_if_mlo_register_vdev_tid_to_link_map_event(
+		struct wmi_unified *wmi_handle)
+{
+}
+
+static inline
+void target_if_mlo_unregister_vdev_tid_to_link_map_event(
+		struct wmi_unified *wmi_handle)
+{
+}
+#endif
+
+#ifdef WLAN_FEATURE_MLO_SAP_LINK_REMOVAL
+/**
+ * target_if_mlo_sap_link_removal_offload_support() - link removal offload
+ * service bit support
+ * @psoc: PSOC object
+ *
+ * API to get service bit of link removal offload support
+ *
+ * Return: true if support, false if not support
+ */
+bool
+target_if_mlo_sap_link_removal_offload_support(struct wlan_objmgr_psoc *psoc);
+#endif
+#endif /* __TARGET_IF_MLO_MGR_H__ */

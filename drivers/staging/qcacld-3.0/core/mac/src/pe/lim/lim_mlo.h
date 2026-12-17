@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -70,6 +71,15 @@ struct pe_session *pe_find_partner_session_by_link_id(
  */
 void lim_get_mlo_vdev_list(struct pe_session *session, uint16_t *vdev_count,
 			   struct wlan_objmgr_vdev **wlan_vdev_list);
+
+/**
+ * lim_mlo_roam_peer_disconn_del - trigger mlo to delete partner peer
+ *                                 This API is only for MLO STA roam.
+ * @vdev: vdev pointer
+ *
+ * Return: void
+ */
+void lim_mlo_roam_peer_disconn_del(struct wlan_objmgr_vdev *vdev);
 
 /**
  * lim_mlo_notify_peer_disconn - trigger mlo to delete partner peer
@@ -228,8 +238,196 @@ QDF_STATUS lim_mlo_assoc_ind_upper_layer(struct mac_context *mac,
 					 struct mlo_partner_info *mlo_info);
 void lim_mlo_save_mlo_info(tpDphHashNode sta_ds,
 			   struct mlo_partner_info *mlo_info);
-#else
 
+/**
+ * lim_mlo_save_eml_info() - Save the eml capability info
+ * @sta_ds: Pointer to internal STA Datastructure
+ * @eml_info: EML capability structure
+ *
+ * Return: void
+ */
+void lim_mlo_save_eml_info(tpDphHashNode sta_ds,
+			   struct wlan_mlo_eml_cap *eml_info);
+
+/**
+ * lim_add_frag_ie_for_sta_profile() - add frag IE if STA prof len more than 255
+ * @data: sta profile ie data
+ * @len: the length of the data
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_add_frag_ie_for_sta_profile(uint8_t *data, uint16_t *len);
+
+/**
+ * lim_fill_complete_mlo_ie() - fill mlo ie to target buffer
+ * @session: pointer to pe_session
+ * @total_len: the total bytes to fill target buffer
+ * @target: the buffer to fill data
+ *
+ * It also will insert the frag IE WLAN_ELEMID_FRAGMENT if the ML IE's length
+ * more than 255 bytes.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_fill_complete_mlo_ie(struct pe_session *session,
+				    uint16_t total_len, uint8_t *target);
+
+/**
+ * lim_caculate_mlo_ie_length() - calculate the ML IE length
+ * @mlo_ie: the pointer to wlan_mlo_ie
+ *
+ * It tries to add the len of frag IE WLAN_ELEMID_FRAGMENT if the ML IE
+ * length more than 255 bytes.
+ *
+ * Return: QDF_STATUS
+ */
+uint16_t lim_caculate_mlo_ie_length(struct wlan_mlo_ie *mlo_ie);
+
+/**
+ * lim_fill_assoc_req_mlo_ie() - Prepare ML IE for assoc req frame
+ * @mac_ctx: pointer to mac_context
+ * @session: pointer to pe_session
+ * @frm: pointer to tDot11fAssocRequest
+ *
+ * Return: the actual ML IE length
+ */
+uint16_t
+lim_fill_assoc_req_mlo_ie(struct mac_context *mac_ctx,
+			  struct pe_session *session,
+			  tDot11fAssocRequest *frm);
+
+/**
+ * lim_send_assoc_rsq_mgmt_frame_mlo() - Prepare ML IE for assoc rsq frame
+ * @mac_ctx: pointer to mac_context
+ * @session: pointer to pe_session
+ * @sta: pointer to tpDphHashNode
+ * @frm: pointer to tDot11fAssocRequest
+ *
+ * Return: the actual ML IE length
+ */
+uint16_t
+lim_send_assoc_rsp_mgmt_frame_mlo(struct mac_context *mac_ctx,
+				  struct pe_session *session,
+				  tpDphHashNode sta,
+				  tDot11fAssocResponse *frm);
+
+/**
+ * lim_send_bcn_frame_mlo() - Prepare ML IE for beacon frame
+ * @mac_ctx: pointer to mac_context
+ * @session: pointer to pe_session
+ *
+ * Return: the actual ML IE length
+ */
+uint16_t
+lim_send_bcn_frame_mlo(struct mac_context *mac_ctx, struct pe_session *session);
+
+/**
+ * lim_send_probe_req_frame_mlo() - Prepare ML IE for probe req frame
+ * @mac_ctx: pointer to mac_context
+ * @session: pointer to pe_session
+ *
+ * Return: the actual ML IE length
+ */
+uint16_t
+lim_send_probe_req_frame_mlo(struct mac_context *mac_ctx,
+			     struct pe_session *session);
+
+/**
+ * lim_send_tdls_mgmt_frame_mlo() - Prepare ML IE for tdls mgmt frame
+ * @mac_ctx: pointer to mac_context
+ * @session: pointer to pe_session
+ *
+ * Return: the actual ML IE length
+ */
+uint16_t lim_send_tdls_mgmt_frame_mlo(struct mac_context *mac_ctx,
+				      struct pe_session *session);
+
+/**
+ * lim_get_frame_mlo_ie_len() - get ML IE length
+ * @session: pointer to pe_session
+ *
+ * Return: the actual ML IE length
+ */
+uint16_t lim_get_frame_mlo_ie_len(struct pe_session *session);
+
+/**
+ * lim_store_mlo_ie_raw_info() - store the ML IE raw info
+ * @ie: pointer the ML IE
+ * @sta_prof_ie: pointer to the first per STA prof
+ * @total_len: the length of ML IE
+ * @mlo_ie: the pointer to wlan_mlo_ie
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_store_mlo_ie_raw_info(uint8_t *ie, uint8_t *sta_prof_ie,
+				     uint32_t total_len,
+				     struct wlan_mlo_ie *mlo_ie);
+
+/**
+ * lim_is_ml_peer_state_disconn() - Check if ML peer state is
+ * ML_PEER_DISCONN_INITIATED
+ * @mac_ctx: pointer to mac_context
+ * @session: pointer to pe_session
+ * @mac_addr: peer mac address
+ *
+ * Return: True if state is ML_PEER_DISCONN_INITIATED, else False
+ */
+bool lim_is_ml_peer_state_disconn(struct mac_context *mac_ctx,
+				  struct pe_session *session,
+				  uint8_t *mac_addr);
+
+bool lim_is_emlsr_band_supported(struct pe_session *session);
+
+/**
+ * lim_get_partner_link_info_from_rnr() - get the cu info from rnr per link id
+ * @rnr: rnr element
+ * @linkid: link id
+ * @bpcc: pointer to save BSS parameters change count
+ * @opclass: pointer to save opclass
+ * @chan: Pointer to save chan index.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_get_partner_link_info_from_rnr(const uint8_t *rnr,
+					      uint8_t linkid, uint8_t *bpcc,
+					      uint8_t *opclass, uint8_t *chan);
+
+/**
+ * lim_mlo_link_add_join_continue() - link add continue after link recfg
+ * response received
+ * @psoc: psoc object
+ * @vdev: vdev id
+ * @recfg_rsp_status: recfg status
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_mlo_link_add_join_continue(struct wlan_objmgr_psoc *psoc,
+					  uint8_t vdev_id,
+					  QDF_STATUS recfg_rsp_status);
+
+/**
+ * lim_get_bpcc_from_mlo_ie() - get the bpcc from mlo_ie info
+ * @bcn: the pointer to tSchBeaconStruct
+ * @bpcc: pbcc pointer to save the fetched value
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_get_bpcc_from_mlo_ie(tSchBeaconStruct *bcn,
+				    uint8_t *bpcc);
+
+/**
+ * lim_check_cu_happens() - check whether cu happens
+ * @vdev: vdev object
+ * @link_id: Link ID to check BPCC for
+ * @new_bpcc: the new bpcc
+ *
+ * Return: bool
+ */
+bool lim_check_cu_happens(struct wlan_objmgr_vdev *vdev,
+			  uint8_t link_id, uint8_t new_bpcc);
+#else
+static inline void lim_mlo_roam_peer_disconn_del(struct wlan_objmgr_vdev *vdev)
+{
+}
 static inline void lim_mlo_notify_peer_disconn(struct pe_session *pe_session,
 					       tpDphHashNode sta_ds)
 {
@@ -297,6 +495,104 @@ static inline QDF_STATUS lim_mlo_assoc_ind_upper_layer(
 static inline void lim_mlo_save_mlo_info(tpDphHashNode sta_ds,
 					 struct mlo_partner_info *mlo_info)
 {
+}
+
+static inline void
+lim_mlo_save_eml_info(tpDphHashNode sta_ds,
+		      struct wlan_mlo_eml_cap *eml_info)
+{
+}
+
+static inline
+QDF_STATUS lim_add_frag_ie_for_sta_profile(uint8_t *data, uint16_t *len)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS lim_fill_complete_mlo_ie(struct pe_session *session,
+				    uint16_t total_len, uint8_t *target)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline uint16_t
+lim_fill_assoc_req_mlo_ie(struct mac_context *mac_ctx,
+			  struct pe_session *session,
+			  tDot11fAssocRequest *frm)
+{
+	return 0;
+}
+
+static inline uint16_t
+lim_send_assoc_rsp_mgmt_frame_mlo(struct mac_context *mac_ctx,
+				  struct pe_session *session,
+				  tpDphHashNode sta,
+				  tDot11fAssocResponse *frm)
+{
+	return 0;
+}
+
+static inline uint16_t
+lim_send_probe_req_frame_mlo(struct mac_context *mac_ctx,
+			     struct pe_session *session)
+{
+	return 0;
+}
+
+static inline uint16_t
+lim_send_bcn_frame_mlo(struct mac_context *mac_ctx, struct pe_session *session)
+{
+	return 0;
+}
+
+static inline uint16_t
+lim_send_tdls_mgmt_frame_mlo(struct mac_context *mac_ctx,
+			     struct pe_session *session)
+{
+	return 0;
+}
+
+static inline
+uint16_t lim_get_frame_mlo_ie_len(struct pe_session *session)
+{
+	return 0;
+}
+
+static inline
+bool lim_is_ml_peer_state_disconn(struct mac_context *mac_ctx,
+				  struct pe_session *session,
+				  uint8_t *mac_addr)
+{
+	return false;
+}
+
+static inline
+bool lim_is_emlsr_band_supported(struct pe_session *session)
+{
+	return false;
+}
+
+static inline
+QDF_STATUS lim_get_partner_link_info_from_rnr(const uint8_t *rnr,
+					      uint8_t linkid, uint8_t *bpcc,
+					      uint8_t *opclass, uint8_t *chan)
+{
+	return QDF_STATUS_E_INVAL;
+}
+
+static inline
+QDF_STATUS lim_get_bpcc_from_mlo_ie(tSchBeaconStruct *bcn,
+				    uint8_t *bpcc)
+{
+	return QDF_STATUS_E_INVAL;
+}
+
+static inline
+bool lim_check_cu_happens(struct wlan_objmgr_vdev *vdev,
+			  uint8_t link_id, uint8_t new_bpcc)
+{
+	return true;
 }
 #endif
 #endif

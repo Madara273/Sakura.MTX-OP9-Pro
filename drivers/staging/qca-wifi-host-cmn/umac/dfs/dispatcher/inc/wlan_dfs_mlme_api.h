@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -45,12 +46,14 @@ void dfs_mlme_start_rcsa(struct wlan_objmgr_pdev *pdev,
  * @freq: Channel frequency.
  * @vhtop_ch_freq_seg2: VHT80 Cfreq2.
  * @flags: channel flags.
+ * @dfs_radar_bitmap: Radar bitmap.
  */
 void dfs_mlme_mark_dfs(struct wlan_objmgr_pdev *pdev,
 			uint8_t ieee,
 			uint16_t freq,
 			uint16_t vhtop_ch_freq_seg2,
-			uint64_t flags);
+			uint64_t flags,
+			uint16_t dfs_radar_bitmap);
 
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
 /**
@@ -70,7 +73,7 @@ dfs_mlme_proc_spoof_success(struct wlan_objmgr_pdev *pdev)
  * @pdev: Pointer to DFS pdev object.
  * @ieee_chan: Channel number.
  * @freq: Channel frequency.
- * @cfreq2: HT80 cfreq2 in Mhz.
+ * @cfreq2_mhz: HT80 cfreq2 in MHz.
  * @flags: channel flags.
  */
 #ifdef CONFIG_CHAN_FREQ_API
@@ -95,7 +98,7 @@ void dfs_mlme_proc_cac(struct wlan_objmgr_pdev *pdev, uint32_t vdev_id);
 void dfs_mlme_deliver_event_up_after_cac(struct wlan_objmgr_pdev *pdev);
 
 /**
- * dfs_mlme_get_extchan() - Get extension channel.
+ * dfs_mlme_get_extchan_for_freq() - Get extension channel.
  * @pdev: Pointer to DFS pdev object.
  * @dfs_chan_freq:                Frequency in Mhz.
  * @dfs_chan_flags:               Channel flags.
@@ -143,19 +146,19 @@ int dfs_mlme_ieee2mhz(struct wlan_objmgr_pdev *pdev,
  * dfs_mlme_find_dot11_chan_for_freq() - Find a channel pointer given the mode,
  * frequency and channel flags.
  * @pdev: Pointer to DFS pdev object.
- * @ch_freq: Channel frequency.
- * @des_cfreq2_mhz: cfreq2 in MHZ.
+ * @chan_freq: Channel frequency.
+ * @des_cfreq2_mhz: cfreq2 in MHz.
  * @mode: Phymode
- * @dfs_chan_freq:                Frequency in Mhz.
+ * @dfs_chan_freq:                Frequency in MHz.
  * @dfs_chan_flags:               Channel flags.
  * @dfs_chan_flagext:             Extended channel flags.
  * @dfs_chan_ieee:                IEEE channel number.
  * @dfs_chan_vhtop_ch_freq_seg1:  Channel Center IEEE for primary 80 segment.
  * @dfs_chan_vhtop_ch_freq_seg2:  Channel Center frequency applicable for
- *                                80+80MHz mode of operation.
+ *                                80+80 MHz mode of operation.
  * @dfs_chan_mhz_freq_seg1:       Channel center frequency of primary 80 segment.
  * @dfs_chan_mhz_freq_seg2:       Channel center frequency for secondary 80
- *                                segment applicable only for 80+80MHZ mode of
+ *                                segment applicable only for 80+80 MHz mode of
  *                                operation.
  *
  * Return:
@@ -226,6 +229,22 @@ void dfs_mlme_channel_change_by_precac(struct wlan_objmgr_pdev *pdev);
 void dfs_mlme_nol_timeout_notification(struct wlan_objmgr_pdev *pdev);
 
 /**
+ * dfs_mlme_nol_alloc_nol() - Allocate a persistent NOL memory.
+ * @pdev: Pointer to DFS pdev object.
+ */
+struct dfsreq_nolinfo *
+dfs_mlme_nol_alloc_nol(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * dfs_mlme_set_tx_flag() - Set the Vap flag to block Tx on Radar detection.
+ * @pdev:            Pointer to DFS pdev object.
+ * @is_tx_allowed:   Flag value to be set.
+ *                   True indicate data Tx is allowed
+ *                   False indicate data Tx is blocked;
+ */
+void dfs_mlme_set_tx_flag(struct wlan_objmgr_pdev *pdev, bool is_tx_allowed);
+
+/**
  * dfs_mlme_clist_update() - Mark the channel as RADAR.
  * @pdev: Pointer to DFS pdev object.
  * @nollist: Pointer to NOL list.
@@ -238,9 +257,9 @@ void dfs_mlme_clist_update(struct wlan_objmgr_pdev *pdev,
 /**
  * dfs_mlme_get_cac_timeout_for_freq() - Get cac_timeout.
  * @pdev: Pointer to DFS pdev object.
- * @dfs_chan_freq:                Frequency in Mhz.
- * @dfs_chan_vhtop_freq_seg2:  Channel Center frequency applicable for 80+80MHz
- *                              mode of operation.
+ * @dfs_chan_freq:                Frequency in MHz.
+ * @dfs_chan_vhtop_freq_seg2_mhz: Channel Center frequency applicable for
+ *                                80+80 MHz mode of operation.
  * @dfs_chan_flags:               Channel flags.
  */
 #ifdef CONFIG_CHAN_FREQ_API
@@ -288,7 +307,7 @@ void dfs_mlme_restart_vaps_with_non_dfs_chan(struct wlan_objmgr_pdev *pdev,
  * dfs_mlme_check_allowed_prim_chanlist() - Check whether the given channel is
  * present in the primary allowed channel list or not
  * @pdev: Pointer to DFS pdev object.
- * @chan_num: Channel number
+ * @chan_freq: Channel frequency
  */
 #if defined(WLAN_SUPPORT_PRIMARY_ALLOWED_CHAN)
 bool dfs_mlme_check_allowed_prim_chanlist(struct wlan_objmgr_pdev *pdev,
@@ -365,4 +384,11 @@ void dfs_mlme_release_radar_mode_switch_lock(struct wlan_objmgr_pdev *pdev)
 {
 }
 #endif
+
+/**
+ * dfs_mlme_is_pdev_valid() - Return true if the given pdev is valid
+ * for the current operating HW mode, false otherwise.
+ * @pdev: Pointer to struct wlan_objmgr_pdev
+ */
+bool dfs_mlme_is_pdev_valid(struct wlan_objmgr_pdev *pdev);
 #endif /* _WLAN_DFS_MLME_API_H_ */

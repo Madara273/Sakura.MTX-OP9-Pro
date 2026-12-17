@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -69,10 +69,15 @@
 #include <cdp_txrx_host_stats.h>
 #include "wlan_mlme_ucfg_api.h"
 #include <wlan_cp_stats_mc_tgt_api.h>
+#include "wma_eht.h"
+#include <target_if_spatial_reuse.h>
+#include "wlan_dp_ucfg_api.h"
+#include "cfg_hif.h"
+#include "wlan_pmo_wow.h"
 
 /* MCS Based rate table */
 /* HT MCS parameters with Nss = 1 */
-static struct index_data_rate_type mcs_nss1[] = {
+static const struct index_data_rate_type mcs_nss1[] = {
 	/* MCS L20  S20   L40   S40 */
 	{0,  {65,  72},  {135,  150 } },
 	{1,  {130, 144}, {270,  300 } },
@@ -85,7 +90,7 @@ static struct index_data_rate_type mcs_nss1[] = {
 };
 
 /* HT MCS parameters with Nss = 2 */
-static struct index_data_rate_type mcs_nss2[] = {
+static const struct index_data_rate_type mcs_nss2[] = {
 	/* MCS L20  S20    L40   S40 */
 	{0,  {130,  144},  {270,  300 } },
 	{1,  {260,  289},  {540,  600 } },
@@ -99,7 +104,7 @@ static struct index_data_rate_type mcs_nss2[] = {
 
 /* MCS Based VHT rate table */
 /* MCS parameters with Nss = 1*/
-static struct index_vht_data_rate_type vht_mcs_nss1[] = {
+static const struct index_vht_data_rate_type vht_mcs_nss1[] = {
 	/* MCS L20  S20    L40   S40    L80   S80    L160  S160*/
 	{0,  {65,   72 }, {135,  150},  {293,  325}, {585, 650} },
 	{1,  {130,  144}, {270,  300},  {585,  650}, {1170, 1300} },
@@ -116,7 +121,7 @@ static struct index_vht_data_rate_type vht_mcs_nss1[] = {
 };
 
 /*MCS parameters with Nss = 2*/
-static struct index_vht_data_rate_type vht_mcs_nss2[] = {
+static const struct index_vht_data_rate_type vht_mcs_nss2[] = {
 	/* MCS L20  S20    L40    S40    L80    S80    L160   S160*/
 	{0,  {130,  144},  {270,  300},  { 585,  650}, {1170, 1300} },
 	{1,  {260,  289},  {540,  600},  {1170, 1300}, {2340, 2600} },
@@ -135,7 +140,7 @@ static struct index_vht_data_rate_type vht_mcs_nss2[] = {
 #ifdef WLAN_FEATURE_11AX
 /* MCS Based HE rate table */
 /* MCS parameters with Nss = 1*/
-static struct index_he_data_rate_type he_mcs_nss1[] = {
+static const struct index_he_data_rate_type he_mcs_nss1[] = {
 /* MCS,  {dcm0:0.8/1.6/3.2}, {dcm1:0.8/1.6/3.2} */
 	{0,  {{86,   81,   73  }, {43,   40,  36 } }, /* HE20 */
 	     {{172,  163,  146 }, {86,   81,  73 } }, /* HE40 */
@@ -196,7 +201,7 @@ static struct index_he_data_rate_type he_mcs_nss1[] = {
 };
 
 /*MCS parameters with Nss = 2*/
-static struct index_he_data_rate_type he_mcs_nss2[] = {
+static const struct index_he_data_rate_type he_mcs_nss2[] = {
 /* MCS,  {dcm0:0.8/1.6/3.2}, {dcm1:0.8/1.6/3.2} */
 	{0,  {{172,   163,   146 }, {86,   81,   73 } }, /* HE20 */
 	     {{344,   325,   293 }, {172,  163,  146} }, /* HE40 */
@@ -283,26 +288,10 @@ void wma_swap_bytes(void *pv, uint32_t n)
 #define SWAPME(x, len) wma_swap_bytes(&x, len)
 #endif /* BIG_ENDIAN_HOST */
 
-/**
- * wma_mcs_rate_match() - find the match mcs rate
- * @raw_rate: the rate to look up
- * @is_he: if it is he rate
- * @nss1_rate: the nss1 rate
- * @nss2_rate: the nss2 rate
- * @nss: the nss in use
- * @guard_interval: to get guard interval from rate
- *
- * This is a helper function to find the match of the tx_rate
- * and return nss/guard interval.
- *
- * Return: the found rate or 0 otherwise
- */
-static inline uint16_t wma_mcs_rate_match(uint16_t raw_rate,
-					  bool is_he,
-					  uint16_t *nss1_rate,
-					  uint16_t *nss2_rate,
-					  uint8_t *nss,
-					  enum txrate_gi *guard_interval)
+uint16_t wma_mcs_rate_match(uint16_t raw_rate, bool is_he,
+			    const uint16_t *nss1_rate,
+			    const uint16_t *nss2_rate,
+			    uint8_t *nss, enum txrate_gi *guard_interval)
 {
 	uint8_t gi_index;
 	uint8_t gi_index_max = 2;
@@ -338,10 +327,10 @@ static inline uint16_t wma_mcs_rate_match(uint16_t raw_rate,
 
 #ifdef WLAN_FEATURE_11AX
 /**
- * wma_get_mcs_idx() - get mcs index
+ * wma_match_he_rate() - get matching rate for HE
  * @raw_rate: raw rate from fw
  * @rate_flags: rate flags
- * @he_mcs_12_13_map: he mcs12/13 map
+ * @is_he_mcs_12_13_supported: is HE MCS12/MCS13 supported
  * @nss: nss
  * @dcm: dcm
  * @guard_interval: guard interval
@@ -362,8 +351,8 @@ static uint16_t wma_match_he_rate(uint16_t raw_rate,
 	uint8_t dcm_index_max = 1;
 	uint8_t dcm_index = 0;
 	uint16_t match_rate = 0;
-	uint16_t *nss1_rate;
-	uint16_t *nss2_rate;
+	const uint16_t *nss1_rate;
+	const uint16_t *nss2_rate;
 
 	*p_index = 0;
 	if (!(rate_flags & (TX_RATE_HE160 | TX_RATE_HE80 | TX_RATE_HE40 |
@@ -483,13 +472,19 @@ uint8_t wma_get_mcs_idx(uint16_t raw_rate, enum tx_rate_info rate_flags,
 	uint8_t  index = 0;
 	uint16_t match_rate = 0;
 	uint8_t max_ht_mcs_idx;
-	uint16_t *nss1_rate;
-	uint16_t *nss2_rate;
+	const uint16_t *nss1_rate;
+	const uint16_t *nss2_rate;
 
 	wma_debug("Rates from FW:  raw_rate:%d rate_flgs: 0x%x is_he_mcs_12_13_supported: %d nss: %d",
 		  raw_rate, rate_flags, is_he_mcs_12_13_supported, *nss);
 
 	*mcs_rate_flag = rate_flags;
+
+	match_rate = wma_match_eht_rate(raw_rate, rate_flags,
+					nss, dcm, guard_interval,
+					mcs_rate_flag, &index);
+	if (match_rate)
+		goto rate_found;
 
 	match_rate = wma_match_he_rate(raw_rate, rate_flags,
 				       is_he_mcs_12_13_supported,
@@ -619,6 +614,7 @@ void wma_lost_link_info_handler(tp_wma_handle wma, uint32_t vdev_id,
 	if (wma_is_vdev_up(vdev_id) &&
 	    (WMI_VDEV_TYPE_STA == wma->interfaces[vdev_id].type) &&
 	    (0 == wma->interfaces[vdev_id].sub_type)) {
+		lim_update_lost_link_rssi(wma->mac_context, rssi);
 		lost_link_info = qdf_mem_malloc(sizeof(*lost_link_info));
 		if (!lost_link_info)
 			return;
@@ -665,7 +661,7 @@ enum eSmpsModeValue host_map_smps_mode(A_UINT32 fw_smps_mode)
 
 /**
  * wma_smps_mode_to_force_mode_param() - Map smps mode to force
- * mode commmand param
+ * mode command param
  * @smps_mode: SMPS mode according to the protocol
  *
  * Return: int > 0 for success else failure
@@ -692,6 +688,126 @@ int wma_smps_mode_to_force_mode_param(uint8_t smps_mode)
 
 #ifdef WLAN_FEATURE_STATS_EXT
 #ifdef FEATURE_STATS_EXT_V2
+#define EXT_STATS_BUF_SIZE 500
+#define EXT_STATS_SINGLE_LINE_SIZE 100
+static void wma_stats_ext_print(wmi_stats_ext_event_vdev_ext_t *vdev_ext_stats)
+{
+	uint8_t i;
+	uint8_t *buf;
+	uint16_t len = 0;
+
+	wma_debug("mpdu_enque 0x%x mpdu_requeue 0x%x rssi %d tx_bytes 0x%x rx_bytes 0x%x freq %d vdev_id %d",
+		  vdev_ext_stats->mpdu_enqueue,
+		  vdev_ext_stats->mpdu_requeued,
+		  vdev_ext_stats->beacon_rssi, vdev_ext_stats->tx_bytes,
+		  vdev_ext_stats->rx_bytes,
+		  vdev_ext_stats->freq,
+		  vdev_ext_stats->vdev_id);
+
+	wma_debug(
+	"BW counts: 20MHz tx %d rx %d, 40MHz tx %d rx %d, 80MHz tx %d rx %d, 160MHz tx %d rx %d, 320MHz tx %d rx %d",
+	vdev_ext_stats->tx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_20MHz],
+	vdev_ext_stats->rx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_20MHz],
+	vdev_ext_stats->tx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_40MHz],
+	vdev_ext_stats->rx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_40MHz],
+	vdev_ext_stats->tx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_80MHz],
+	vdev_ext_stats->rx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_80MHz],
+	vdev_ext_stats->tx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_160MHz],
+	vdev_ext_stats->rx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_160MHz],
+	vdev_ext_stats->tx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_320MHz],
+	vdev_ext_stats->rx_bw[WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_320MHz]);
+
+	buf = qdf_mem_malloc(EXT_STATS_BUF_SIZE);
+	if (!buf)
+		return;
+
+	for (i = 0; i < MAX_MCS; i++) {
+		len += qdf_scnprintf(buf + len, EXT_STATS_BUF_SIZE - len,
+				     "MCS%d: tx %d rx %d, ",
+				      i, vdev_ext_stats->tx_mcs[i],
+				      vdev_ext_stats->rx_mcs[i]);
+
+		if (len > EXT_STATS_SINGLE_LINE_SIZE) {
+			wma_debug("%s", buf);
+			len = 0;
+		}
+	}
+
+	if (len)
+		wma_debug("%s", buf);
+
+	qdf_mem_free(buf);
+}
+
+static void wma_stats_vdev_ext2_print(
+			wmi_stats_ext_event_vdev_ext2_t *vdev_ext2_stats,
+			uint32_t vdev_id)
+{
+	uint8_t i;
+	uint8_t *buf;
+	uint16_t len = 0;
+
+	if (!vdev_ext2_stats) {
+		wma_err("vdev_ext2_stats is NULL");
+		return;
+	}
+
+	wma_nofl_debug(
+	"MPDU BW: 20MHz tx %d rx %d, 40MHz tx %d rx %d, 80MHz tx %d rx %d, 160MHz tx %d rx %d, 320MHz tx %d rx %d vdev_id %d",
+	vdev_ext2_stats->tx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_20MHz],
+	vdev_ext2_stats->rx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_20MHz],
+	vdev_ext2_stats->tx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_40MHz],
+	vdev_ext2_stats->rx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_40MHz],
+	vdev_ext2_stats->tx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_80MHz],
+	vdev_ext2_stats->rx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_80MHz],
+	vdev_ext2_stats->tx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_160MHz],
+	vdev_ext2_stats->rx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_160MHz],
+	vdev_ext2_stats->tx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_320MHz],
+	vdev_ext2_stats->rx_bw_mpdu[
+			WMI_STATS_EXT_EVENT_VDEV_EXT_BW_COUNTERS_320MHz],
+	vdev_id);
+
+	wma_nofl_debug("MPDU NSS0: tx %d rx %d NSS1: tx %d rx %d NSS2: tx %d rx %d NSS3: tx %d rx %d",
+		       vdev_ext2_stats->tx_nss_mpdu[0],
+		       vdev_ext2_stats->rx_nss_mpdu[0],
+		       vdev_ext2_stats->tx_nss_mpdu[1],
+		       vdev_ext2_stats->rx_nss_mpdu[1],
+		       vdev_ext2_stats->tx_nss_mpdu[2],
+		       vdev_ext2_stats->rx_nss_mpdu[2],
+		       vdev_ext2_stats->tx_nss_mpdu[3],
+		       vdev_ext2_stats->rx_nss_mpdu[3]);
+
+	buf = qdf_mem_malloc(EXT_STATS_BUF_SIZE);
+	if (!buf)
+		return;
+
+	for (i = 0; i < MAX_MCS; i++) {
+		len += qdf_scnprintf(buf + len, EXT_STATS_BUF_SIZE - len,
+				     "MPDU MCS %u: tx %u rx %u, ",
+				     i, vdev_ext2_stats->tx_mcs_mpdu[i],
+				     vdev_ext2_stats->rx_mcs_mpdu[i]);
+
+		if (len > EXT_STATS_SINGLE_LINE_SIZE) {
+			wma_nofl_debug("%s", buf);
+			len = 0;
+		}
+	}
+
+	if (len)
+		wma_nofl_debug("%s", buf);
+
+	qdf_mem_free(buf);
+}
+
 int wma_stats_ext_event_handler(void *handle, uint8_t *event_buf,
 				uint32_t len)
 {
@@ -701,9 +817,12 @@ int wma_stats_ext_event_handler(void *handle, uint8_t *event_buf,
 	QDF_STATUS status;
 	struct scheduler_msg cds_msg = {0};
 	uint8_t *buf_ptr;
-	uint32_t alloc_len;
+	uint32_t alloc_len = 0, i, partner_links_data_len = 0;
 	struct cdp_txrx_ext_stats ext_stats = {0};
 	struct cdp_soc_t *soc_hdl = cds_get_context(QDF_MODULE_ID_SOC);
+	wmi_partner_link_stats *link_stats;
+	wmi_stats_ext_event_vdev_ext_t *vdev_ext_stats;
+	wmi_stats_ext_event_vdev_ext2_t *vdev_ext2_stats;
 
 	wma_debug("Posting stats ext event to SME");
 
@@ -713,11 +832,28 @@ int wma_stats_ext_event_handler(void *handle, uint8_t *event_buf,
 		return -EINVAL;
 	}
 
+	if (param_buf->num_partner_link_stats)
+		wma_debug("number of partner link stats:%d",
+			  param_buf->num_partner_link_stats);
+
 	stats_ext_info = param_buf->fixed_param;
 
-	alloc_len = sizeof(tSirStatsExtEvent);
+	alloc_len += sizeof(tSirStatsExtEvent);
 	alloc_len += stats_ext_info->data_len;
 	alloc_len += sizeof(struct cdp_txrx_ext_stats);
+
+	if (param_buf->num_partner_link_stats) {
+		link_stats = param_buf->partner_link_stats;
+		if (link_stats) {
+			for (i = 0; i < param_buf->num_partner_link_stats; i++) {
+				partner_links_data_len += link_stats->data_length;
+				link_stats++;
+			}
+		alloc_len += partner_links_data_len;
+		alloc_len += param_buf->num_partner_link_stats *
+			     sizeof(struct cdp_txrx_ext_stats);
+		}
+	}
 
 	if (stats_ext_info->data_len > (WMI_SVC_MSG_MAX_SIZE -
 	    WMI_TLV_HDR_SIZE - sizeof(*stats_ext_info)) ||
@@ -726,6 +862,15 @@ int wma_stats_ext_event_handler(void *handle, uint8_t *event_buf,
 			stats_ext_info->data_len, param_buf->num_data);
 		return -EINVAL;
 	}
+
+	if ((param_buf->num_partner_link_stats + 1) !=
+	    param_buf->num_stats_ext2_data) {
+		wma_err("Invalid num_stats_ext2_data:%d num_partner_link_stats %d",
+			param_buf->num_stats_ext2_data,
+			param_buf->num_partner_link_stats);
+		return -EINVAL;
+	}
+
 	stats_ext_event = qdf_mem_malloc(alloc_len);
 	if (!stats_ext_event)
 		return -ENOMEM;
@@ -743,6 +888,70 @@ int wma_stats_ext_event_handler(void *handle, uint8_t *event_buf,
 		     &ext_stats, sizeof(struct cdp_txrx_ext_stats));
 
 	stats_ext_event->event_data_len += sizeof(struct cdp_txrx_ext_stats);
+
+	if (param_buf->num_partner_link_stats) {
+		link_stats = param_buf->partner_link_stats;
+		if (link_stats) {
+			for (i = 0; i < param_buf->num_partner_link_stats; i++) {
+				qdf_mem_copy(((uint8_t *)stats_ext_event->event_data) +
+					     stats_ext_event->event_data_len,
+					     param_buf->partner_link_data +
+					     link_stats->offset,
+					     link_stats->data_length);
+
+				stats_ext_event->event_data_len +=
+							link_stats->data_length;
+
+				qdf_mem_copy(stats_ext_event->event_data +
+						stats_ext_event->event_data_len,
+						&ext_stats,
+						sizeof(struct cdp_txrx_ext_stats));
+				stats_ext_event->event_data_len +=
+					sizeof(struct cdp_txrx_ext_stats);
+				link_stats++;
+			}
+		}
+	}
+
+	if (stats_ext_info->data_type ==
+	    WMI_STATS_EXT_EVENT_DATA_TYPE_VDEV_EXT) {
+		vdev_ext_stats = (wmi_stats_ext_event_vdev_ext_t *)buf_ptr;
+		wma_stats_ext_print(vdev_ext_stats);
+
+		link_stats = param_buf->partner_link_stats;
+		if (param_buf->num_partner_link_stats && link_stats) {
+			for (i = 0; i < param_buf->num_partner_link_stats; i++) {
+				vdev_ext_stats =
+					(wmi_stats_ext_event_vdev_ext_t *)
+					(param_buf->partner_link_data +
+					link_stats->offset);
+				wma_stats_ext_print(vdev_ext_stats);
+				link_stats++;
+			}
+		}
+
+	} else {
+		wma_debug("Legacy data structure");
+	}
+
+	if (param_buf->num_stats_ext2_data) {
+		vdev_ext2_stats =
+				(wmi_stats_ext_event_vdev_ext2_t *)
+				param_buf->stats_ext2_data;
+		wma_stats_vdev_ext2_print(vdev_ext2_stats,
+					  stats_ext_info->vdev_id);
+
+		link_stats = param_buf->partner_link_stats;
+		if (param_buf->num_partner_link_stats && link_stats) {
+			for (i = 0; i < param_buf->num_partner_link_stats;
+			     i++) {
+				vdev_ext2_stats++;
+				wma_stats_vdev_ext2_print(vdev_ext2_stats,
+							  link_stats->vdev_id);
+				link_stats++;
+			}
+		}
+	}
 
 	cds_msg.type = eWNI_SME_STATS_EXT_EVENT;
 	cds_msg.bodyptr = (void *)stats_ext_event;
@@ -1135,6 +1344,7 @@ static tSirLLStatsResults *wma_get_ll_stats_ext_buf(uint32_t *len,
  * @fix_param: parameters with fixed length in WMI event
  * @param_buf: parameters without fixed length in WMI event
  * @buf: buffer for TLV parameters
+ * @buf_length: length of @buf
  *
  * Return: QDF_STATUS
  */
@@ -1304,6 +1514,7 @@ wma_fill_tx_stats(struct sir_wifi_ll_ext_stats *ll_stats,
  * @fix_param: parameters with fixed length in WMI event
  * @param_buf: parameters without fixed length in WMI event
  * @buf: buffer for TLV parameters
+ * @buf_length: length of @buf
  *
  * Return: QDF_STATUS
  */
@@ -1433,9 +1644,9 @@ wma_fill_rx_stats(struct sir_wifi_ll_ext_stats *ll_stats,
 
 /**
  * wma_ll_stats_evt_handler() - handler for MAC layer counters.
- * @handle - wma handle
- * @event - FW event
- * @len - length of FW event
+ * @handle: wma handle
+ * @event: FW event
+ * @len: length of FW event
  *
  * return: 0 success.
  */
@@ -1632,6 +1843,51 @@ static int wma_ll_stats_evt_handler(void *handle, u_int8_t *event,
 	return 0;
 }
 
+#ifdef WLAN_FEATURE_11BE_MLO
+static bool wma_get_mlo_per_link_stats_cap(wmi_unified_t wmi_handle)
+{
+	return wmi_service_enabled(wmi_handle,
+				   wmi_service_per_link_stats_support);
+}
+#else
+static inline bool wma_get_mlo_per_link_stats_cap(wmi_unified_t wmi_handle)
+{
+	return false;
+}
+#endif
+
+/**
+ * wma_get_dp_peer_stats() - get host dp peer stats
+ * @wmi_handle: wmi handle
+ * @dp_stats: buffer to store stats
+ * @peer_mac: peer mac address
+ *
+ * Return: 0 on success or error code
+ */
+static QDF_STATUS wma_get_dp_peer_stats(wmi_unified_t wmi_handle,
+					struct cdp_peer_stats *dp_stats,
+					uint8_t *peer_mac)
+{
+	void *dp_soc = cds_get_context(QDF_MODULE_ID_SOC);
+	uint8_t vdev_id;
+	QDF_STATUS status;
+
+	status = cdp_peer_get_vdevid(dp_soc, peer_mac, &vdev_id);
+	if (!QDF_IS_STATUS_SUCCESS(status)) {
+		wma_err("Unable to find peer ["QDF_MAC_ADDR_FMT"]",
+			QDF_MAC_ADDR_REF(peer_mac));
+		return status;
+	}
+
+	if (!wma_get_mlo_per_link_stats_cap(wmi_handle))
+		return cdp_host_get_peer_stats(dp_soc, vdev_id,
+					       peer_mac, dp_stats);
+
+	return ucfg_dp_get_per_link_peer_stats(dp_soc, vdev_id, peer_mac,
+					       dp_stats, CDP_WILD_PEER_TYPE,
+					       DP_STAT_NUM_SINGLE_LINK);
+}
+
 /**
  * wma_unified_link_peer_stats_event_handler() - peer stats event handler
  * @handle:          wma handle
@@ -1644,12 +1900,13 @@ static int wma_unified_link_peer_stats_event_handler(void *handle,
 						     uint8_t *cmd_param_info,
 						     uint32_t len)
 {
+	tp_wma_handle wma_handle = (tp_wma_handle)handle;
 	WMI_PEER_LINK_STATS_EVENTID_param_tlvs *param_tlvs;
 	wmi_peer_stats_event_fixed_param *fixed_param;
 	wmi_peer_link_stats *peer_stats, *temp_peer_stats;
 	wmi_rate_stats *rate_stats;
 	tSirLLStatsResults *link_stats_results;
-	uint8_t *results, *t_peer_stats, *t_rate_stats;
+	uint8_t *results, *t_peer_stats, *t_rate_stats, *peer_mac;
 	uint32_t count, rate_cnt;
 	uint32_t total_num_rates = 0;
 	uint32_t next_res_offset, next_peer_offset, next_rate_offset;
@@ -1658,7 +1915,6 @@ static int wma_unified_link_peer_stats_event_handler(void *handle,
 	bool excess_data = false;
 	uint32_t buf_len = 0;
 	struct cdp_peer_stats *dp_stats;
-	void *dp_soc = cds_get_context(QDF_MODULE_ID_SOC);
 	QDF_STATUS status;
 	uint8_t mcs_index;
 
@@ -1775,10 +2031,9 @@ static int wma_unified_link_peer_stats_event_handler(void *handle,
 			     t_peer_stats + next_peer_offset, peer_info_size);
 		next_res_offset += peer_info_size;
 
-		status = cdp_host_get_peer_stats(dp_soc,
-				       link_stats_results->ifaceId,
-				       (uint8_t *)&peer_stats->peer_mac_address,
-				       dp_stats);
+		peer_mac = (uint8_t *)&peer_stats->peer_mac_address;
+		status = wma_get_dp_peer_stats(wma_handle->wmi_handle,
+					       dp_stats, peer_mac);
 
 		/* Copy rate stats associated with this peer */
 		for (count = 0; count < peer_stats->num_rates; count++) {
@@ -1818,7 +2073,7 @@ static int wma_unified_link_peer_stats_event_handler(void *handle,
 
 /**
  * wma_unified_link_stats_results_mem_free() - Free link stats results memory
- * #link_stats_results: pointer to link stats result
+ * @link_stats_results: pointer to link stats result
  *
  * Return: 0 on success, error number otherwise.
  */
@@ -2106,6 +2361,16 @@ static int wma_copy_chan_stats(uint32_t num_chan,
 	return 0;
 }
 
+#define WMI_MAX_RADIO_STATS_LOGS 350
+
+/*
+ * Consider 4 char each for center_freq, channel_width, center_freq0,
+ * center_freq1 and 10 char each for radio_awake_time, cca_busy_time,
+ * tx_time and rx_time 14 char for parenthesis, 1 for space and 1 to
+ * end string, making it a total of 72 chars.
+ */
+#define WMI_MAX_RADIO_SINGLE_STATS_LEN 72
+
 static int
 __wma_unified_link_radio_stats_event_handler(tp_wma_handle wma_handle,
 					     uint8_t *cmd_param_info,
@@ -2126,7 +2391,9 @@ __wma_unified_link_radio_stats_event_handler(tp_wma_handle wma_handle,
 	struct wifi_channel_stats *channels_in_this_event;
 	bool per_chan_rx_tx_time_enabled = false;
 	int32_t status;
-
+	uint8_t *info;
+	uint32_t stats_len = 0;
+	int ret;
 	struct mac_context *mac = cds_get_context(QDF_MODULE_ID_PE);
 
 	if (!mac) {
@@ -2287,20 +2554,43 @@ __wma_unified_link_radio_stats_event_handler(tp_wma_handle wma_handle,
 		chn_results =
 			(struct wifi_channel_stats *)&channels_in_this_event[0];
 		next_chan_offset = WMI_TLV_HDR_SIZE;
-		wma_debug("Channel Stats Info, radio id %d",
-			  radio_stats->radio_id);
+		wma_debug("Channel Stats Info, radio id %d, total channels %d",
+			  radio_stats->radio_id, radio_stats->num_channels);
+
+		info = qdf_mem_malloc(WMI_MAX_RADIO_STATS_LOGS);
+		if (!info) {
+			qdf_mem_free(channels_in_this_event);
+			return -ENOMEM;
+		}
+
 		for (count = 0; count < radio_stats->num_channels; count++) {
-			wma_nofl_debug("freq %u width %u freq0 %u freq1 %u awake time %u cca busy time %u",
-				       channel_stats->center_freq,
-				       channel_stats->channel_width,
-				       channel_stats->center_freq0,
-				       channel_stats->center_freq1,
-				       channel_stats->radio_awake_time,
-				       channel_stats->cca_busy_time);
-			if (per_chan_rx_tx_time_enabled) {
-				wma_nofl_debug("tx time %u rx time %u",
-					       channel_stats->tx_time,
-					       channel_stats->rx_time);
+			ret = qdf_scnprintf(info + stats_len,
+					WMI_MAX_RADIO_STATS_LOGS - stats_len,
+					" %d[%d][%d][%d]",
+					channel_stats->center_freq,
+					channel_stats->channel_width,
+					channel_stats->center_freq0,
+					channel_stats->center_freq1);
+			if (ret <= 0)
+				break;
+			stats_len += ret;
+
+			ret = qdf_scnprintf(info + stats_len,
+					WMI_MAX_RADIO_STATS_LOGS - stats_len,
+					"[%d][%d][%d][%d]",
+					channel_stats->radio_awake_time,
+					channel_stats->cca_busy_time,
+					channel_stats->tx_time,
+					channel_stats->rx_time);
+			if (ret <= 0)
+				break;
+			stats_len += ret;
+
+			if (stats_len >= (WMI_MAX_RADIO_STATS_LOGS -
+					WMI_MAX_RADIO_SINGLE_STATS_LEN)) {
+				wmi_nofl_debug("freq[width][freq0][freq1][awake time][cca busy time][tx time][rx time] :%s",
+					       info);
+				stats_len = 0;
 			}
 
 			channel_stats++;
@@ -2308,9 +2598,16 @@ __wma_unified_link_radio_stats_event_handler(tp_wma_handle wma_handle,
 			qdf_mem_copy(chn_results,
 				     t_channel_stats + next_chan_offset,
 				     chan_stats_size);
+
 			chn_results++;
 			next_chan_offset += sizeof(*channel_stats);
 		}
+
+		if (stats_len)
+			wmi_nofl_debug("freq[width][freq0][freq1][awake time][cca busy time][tx time][rx time] :%s",
+				       info);
+
+		qdf_mem_free(info);
 
 		status = wma_copy_chan_stats(num_chan_in_this_event,
 					     channels_in_this_event,
@@ -2447,7 +2744,7 @@ static int wma_peer_ps_evt_handler(void *handle, u_int8_t *event,
 	link_stats_results->moreResultToFollow = 0;
 
 	peer_stat = (struct wifi_peer_stat *)link_stats_results->results;
-	peer_stat->numPeers = 1;
+	peer_stat->num_peers = 1;
 	peer_info = (struct wifi_peer_info *)peer_stat->peer_info;
 	qdf_mem_copy(&peer_info->peer_macaddr,
 		     &mac_address,
@@ -2605,11 +2902,10 @@ QDF_STATUS wma_process_ll_stats_set_req(tp_wma_handle wma,
 #ifdef FEATURE_CLUB_LL_STATS_AND_GET_STATION
 static QDF_STATUS
 wma_send_ll_stats_get_cmd(tp_wma_handle wma_handle,
-			  struct ll_stats_get_params *cmd)
+			  struct ll_stats_get_params *cmd,
+			  bool is_unified_ll_stats)
 {
-	if (!(cfg_get(wma_handle->psoc, CFG_CLUB_LL_STA_AND_GET_STATION) &&
-	      wmi_service_enabled(wma_handle->wmi_handle,
-				  wmi_service_get_station_in_ll_stats_req) &&
+	if (!(is_unified_ll_stats &&
 	      wma_handle->interfaces[cmd->vdev_id].type == WMI_VDEV_TYPE_STA))
 		return wmi_unified_process_ll_stats_get_cmd(
 						wma_handle->wmi_handle, cmd);
@@ -2620,10 +2916,51 @@ wma_send_ll_stats_get_cmd(tp_wma_handle wma_handle,
 #else
 static QDF_STATUS
 wma_send_ll_stats_get_cmd(tp_wma_handle wma_handle,
-			  struct ll_stats_get_params *cmd)
+			  struct ll_stats_get_params *cmd,
+			  bool is_unified_ll_stats)
 {
 	return wmi_unified_process_ll_stats_get_cmd(wma_handle->wmi_handle,
 						    cmd);
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+static QDF_STATUS
+wma_update_params_for_mlo_stats(tp_wma_handle wma,
+				const tpSirLLStatsGetReq getReq,
+				struct ll_stats_get_params *cmd)
+{
+	struct wlan_objmgr_vdev *vdev;
+	uint8_t *mld_addr;
+
+	cmd->is_mlo_req = getReq->is_mlo_req;
+
+	vdev = wma->interfaces[getReq->staId].vdev;
+	if (!vdev) {
+		wma_err("Failed to get vdev for vdev_%d", getReq->staId);
+		return QDF_STATUS_E_FAILURE;
+	}
+	if (getReq->is_mlo_req) {
+		cmd->vdev_id_bitmap = getReq->mlo_vdev_id_bitmap;
+		mld_addr = wlan_vdev_mlme_get_mldaddr(vdev);
+		if (!mld_addr) {
+			wma_err("Failed to get mld_macaddr for vdev_%d",
+				getReq->staId);
+			return QDF_STATUS_E_FAILURE;
+		}
+		qdf_mem_copy(cmd->mld_macaddr.bytes, mld_addr,
+			     QDF_MAC_ADDR_SIZE);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+wma_update_params_for_mlo_stats(tp_wma_handle wma,
+				const tpSirLLStatsGetReq getReq,
+				struct ll_stats_get_params *cmd)
+{
+	return QDF_STATUS_SUCCESS;
 }
 #endif
 
@@ -2634,6 +2971,7 @@ QDF_STATUS wma_process_ll_stats_get_req(tp_wma_handle wma,
 	uint8_t *addr;
 	struct ll_stats_get_params cmd = {0};
 	int ret;
+	QDF_STATUS status;
 
 	if (!getReq || !wma) {
 		wma_err("input pointer is NULL");
@@ -2660,7 +2998,17 @@ QDF_STATUS wma_process_ll_stats_get_req(tp_wma_handle wma,
 		return QDF_STATUS_E_FAILURE;
 	}
 	qdf_mem_copy(cmd.peer_macaddr.bytes, addr, QDF_MAC_ADDR_SIZE);
-	ret = wma_send_ll_stats_get_cmd(wma, &cmd);
+
+	if (getReq->mlo_vdev_id_bitmap) {
+		status = wma_update_params_for_mlo_stats(wma, getReq, &cmd);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			wma_err("Failed to update params for mlo_stats");
+			return status;
+		}
+	}
+
+	ret = wma_send_ll_stats_get_cmd(wma, &cmd,
+					getReq->is_unified_ll_stats);
 	if (ret) {
 		wma_err("Failed to send get link stats request");
 		return QDF_STATUS_E_FAILURE;
@@ -2671,7 +3019,7 @@ QDF_STATUS wma_process_ll_stats_get_req(tp_wma_handle wma,
 
 /**
  * wma_unified_link_iface_stats_event_handler() - link iface stats event handler
- * @wma:wma handle
+ * @handle: wma handle
  * @cmd_param_info: data from event
  * @len: length
  *
@@ -2687,6 +3035,7 @@ int wma_unified_link_iface_stats_event_handler(void *handle,
 	wmi_iface_link_stats *link_stats, *iface_link_stats;
 	wmi_wmm_ac_stats *ac_stats, *iface_ac_stats;
 	wmi_iface_offload_stats *offload_stats, *iface_offload_stats;
+	wmi_iface_powersave_stats *powersave_stats;
 	tSirLLStatsResults *link_stats_results;
 	struct wifi_interface_stats *iface_stat;
 	uint32_t count;
@@ -2823,6 +3172,13 @@ int wma_unified_link_iface_stats_event_handler(void *handle,
 		iface_offload_stats++;
 	}
 
+	powersave_stats = param_tlvs->iface_powersave_stats;
+	if (powersave_stats)
+		iface_stat->powersave_stats = *powersave_stats;
+
+	/* Copying vdev_id info into the iface_stat for MLO*/
+	iface_stat->vdev_id = fixed_param->vdev_id;
+
 	/* call hdd callback with Link Layer Statistics
 	 * vdev_id/ifacId in link_stats_results will be
 	 * used to retrieve the correct HDD context
@@ -2839,7 +3195,7 @@ int wma_unified_link_iface_stats_event_handler(void *handle,
 /**
  * wma_config_stats_ext_threshold - set threthold for MAC counters
  * @wma: wma handler
- * @threshold: threhold for MAC counters
+ * @thresh: threshold for MAC counters
  *
  * For each MAC layer counter, FW holds two copies. One is the current value.
  * The other is the last report. Once a current counter's increment is larger
@@ -3548,30 +3904,15 @@ uint8_t *wma_get_vdev_address_by_vdev_id(uint8_t vdev_id)
 	return wlan_vdev_mlme_get_macaddr(vdev);
 }
 
-QDF_STATUS wma_get_connection_info(uint8_t vdev_id,
-		struct policy_mgr_vdev_entry_info *conn_table_entry)
-{
-	struct wma_txrx_node *wma_conn_table_entry;
-
-	wma_conn_table_entry = wma_get_interface_by_vdev_id(vdev_id);
-	if (!wma_conn_table_entry) {
-		wma_err("can't find vdev_id %d in WMA table", vdev_id);
-		return QDF_STATUS_E_FAILURE;
-	}
-	conn_table_entry->chan_width = wma_conn_table_entry->chan_width;
-	conn_table_entry->mac_id = wma_conn_table_entry->mac_id;
-	conn_table_entry->mhz = wma_conn_table_entry->ch_freq;
-	conn_table_entry->sub_type = wma_conn_table_entry->sub_type;
-	conn_table_entry->type = wma_conn_table_entry->type;
-	conn_table_entry->ch_flagext = wma_conn_table_entry->ch_flagext;
-
-	return QDF_STATUS_SUCCESS;
-}
-
 QDF_STATUS wma_ndi_update_connection_info(uint8_t vdev_id,
 				struct nan_datapath_channel_info *ndp_chan_info)
 {
 	struct wma_txrx_node *wma_iface_entry;
+	tp_wma_handle wma;
+
+	wma = cds_get_context(QDF_MODULE_ID_WMA);
+	if (!wma)
+		return QDF_STATUS_E_FAILURE;
 
 	wma_iface_entry = wma_get_interface_by_vdev_id(vdev_id);
 	if (!wma_iface_entry) {
@@ -3592,7 +3933,7 @@ QDF_STATUS wma_ndi_update_connection_info(uint8_t vdev_id,
 	wma_iface_entry->chan_width = ndp_chan_info->ch_width;
 	wma_iface_entry->ch_freq = ndp_chan_info->freq;
 	wma_iface_entry->nss = ndp_chan_info->nss;
-	wma_iface_entry->mac_id = ndp_chan_info->mac_id;
+	wlan_mlme_set_vdev_mac_id(wma->pdev, vdev_id, ndp_chan_info->mac_id);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -3667,19 +4008,13 @@ void wma_update_intf_hw_mode_params(uint32_t vdev_id, uint32_t mac_id,
 			 cfgd_hw_mode_index);
 		return;
 	}
-	wma->interfaces[vdev_id].mac_id = mac_id;
+	wlan_mlme_set_vdev_mac_id(wma->pdev, vdev_id, mac_id);
 	if (mac_id == 0)
 		wma->interfaces[vdev_id].tx_streams =
 			hw_mode.mac0_tx_ss;
 	else
 		wma->interfaces[vdev_id].tx_streams =
 			hw_mode.mac1_tx_ss;
-
-	wma_debug("vdev %d, update tx ss:%d mac %d hw_mode_id %d",
-		 vdev_id,
-		 wma->interfaces[vdev_id].tx_streams,
-		 mac_id,
-		 cfgd_hw_mode_index);
 }
 
 /**
@@ -4021,24 +4356,22 @@ int wma_rcpi_event_handler(void *handle, uint8_t *cmd_param_info,
 
 QDF_STATUS wma_send_vdev_down_to_fw(t_wma_handle *wma, uint8_t vdev_id)
 {
-	QDF_STATUS status = QDF_STATUS_E_FAILURE;
 	struct wma_txrx_node *iface = &wma->interfaces[vdev_id];
 	struct vdev_mlme_obj *vdev_mlme;
+	struct wlan_objmgr_vdev *vdev = iface->vdev;
 
 	if (!wma_is_vdev_valid(vdev_id)) {
 		wma_err("Invalid vdev id:%d", vdev_id);
-		return status;
+		return QDF_STATUS_E_FAILURE;
 	}
 
-	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(iface->vdev);
+	vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(vdev);
 	if (!vdev_mlme) {
 		wma_err("Failed to get vdev mlme obj for vdev id %d", vdev_id);
-		return status;
+		return QDF_STATUS_E_FAILURE;
 	}
 
-	status = vdev_mgr_down_send(vdev_mlme);
-
-	return status;
+	return vdev_mgr_down_send(vdev_mlme);
 }
 
 #ifdef WLAN_FEATURE_LINK_LAYER_STATS
@@ -4076,7 +4409,7 @@ QDF_STATUS wma_set_vc_mode_config(void *wma_handle,
 {
 	int32_t ret;
 	tp_wma_handle wma = (tp_wma_handle)wma_handle;
-	struct pdev_params pdevparam;
+	struct pdev_params pdevparam = {};
 
 	pdevparam.param_id = WMI_PDEV_UPDATE_WDCVS_ALGO;
 	pdevparam.param_value = vc_bitmap;
@@ -4269,6 +4602,8 @@ void wma_remove_bss_peer_on_failure(tp_wma_handle wma, uint8_t vdev_id)
 		return;
 	}
 
+	wma_delete_peer_mlo(wma->psoc, bss_peer.bytes);
+
 	wma_remove_peer(wma, bss_peer.bytes, vdev_id, false);
 }
 
@@ -4309,6 +4644,8 @@ QDF_STATUS wma_remove_bss_peer_before_join(
 	}
 	mac_addr = bssid.bytes;
 
+	wma_delete_peer_mlo(wma->psoc, mac_addr);
+
 	qdf_status = wma_remove_peer(wma, mac_addr, vdev_id, false);
 
 	if (QDF_IS_STATUS_ERROR(qdf_status)) {
@@ -4325,7 +4662,7 @@ QDF_STATUS wma_remove_bss_peer_before_join(
 		del_req = wma_fill_hold_req(wma, vdev_id,
 					    WMA_DELETE_STA_REQ,
 					    WMA_DELETE_STA_CONNECT_RSP,
-					    cm_join_req,
+					    mac_addr, cm_join_req,
 					    WMA_DELETE_STA_TIMEOUT);
 		if (!del_req) {
 			wma_err("Failed to allocate request. vdev_id %d",
@@ -4469,9 +4806,7 @@ QDF_STATUS wma_ap_mlme_vdev_down_send(struct vdev_mlme_obj *vdev_mlme,
 	if (!wma)
 		return QDF_STATUS_E_INVAL;
 
-	wma_send_vdev_down(wma, data);
-
-	return QDF_STATUS_SUCCESS;
+	return wma_send_vdev_down(wma, data);
 }
 
 QDF_STATUS
@@ -4500,10 +4835,18 @@ wma_mlme_vdev_notify_down_complete(struct vdev_mlme_obj *vdev_mlme,
 	status = mlme_get_vdev_stop_type(wma->interfaces[resp->vdev_id].vdev,
 					 &vdev_stop_type);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		wma_err("Failed to get msg_type");
+		wma_err("Failed to get vdev stop type for vdev_id: %d",
+			resp->vdev_id);
 		status = QDF_STATUS_E_INVAL;
 		goto end;
 	}
+
+	/*
+	 * Need reset vdev_stop_type to 0 here, otherwise the vdev_stop_type
+	 * would be taken to next BSS stop in some stress test, then cause
+	 * unexpected behavior.
+	 */
+	mlme_set_vdev_stop_type(wma->interfaces[resp->vdev_id].vdev, 0);
 
 	if (vdev_stop_type == WMA_DELETE_BSS_HO_FAIL_REQ) {
 		resp->status = QDF_STATUS_SUCCESS;
@@ -4566,7 +4909,7 @@ QDF_STATUS wma_mon_mlme_vdev_start_continue(struct vdev_mlme_obj *vdev_mlme,
 
 	/* Cancel periodic pdev stats update if running for other mac */
 	status = wma_cli_set_command(vdev_mlme->vdev->vdev_objmgr.vdev_id,
-				     WMI_PDEV_PARAM_PDEV_STATS_UPDATE_PERIOD,
+				     wmi_pdev_param_pdev_stats_update_period,
 				     0, PDEV_CMD);
 	if (status != QDF_STATUS_SUCCESS)
 		pe_err("failed to clear fw stats request = %d", status);
@@ -4581,7 +4924,7 @@ QDF_STATUS wma_mon_mlme_vdev_start_continue(struct vdev_mlme_obj *vdev_mlme,
 		pe_err("failed to send fw stats request = %d", status);
 
 	status = wma_cli_set2_command(vdev_mlme->vdev->vdev_objmgr.vdev_id,
-				      WMI_PDEV_PARAM_PDEV_STATS_UPDATE_PERIOD,
+				      wmi_pdev_param_pdev_stats_update_period,
 				      interval * 2000, pdev, PDEV_CMD);
 	if (status != QDF_STATUS_SUCCESS)
 		pe_err("failed to send fw stats request = %d", status);
@@ -4678,6 +5021,26 @@ QDF_STATUS wma_mon_mlme_vdev_down_send(struct vdev_mlme_obj *vdev_mlme,
 				      NULL);
 
 	return status;
+}
+
+QDF_STATUS wma_mon_mlme_vdev_stop_resp(struct vdev_mlme_obj *vdev_mlme)
+{
+	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
+	struct scheduler_msg sme_msg = {0};
+
+	sme_msg.type = eWNI_SME_MONITOR_MODE_VDEV_STOP;
+	sme_msg.bodyptr = NULL;
+	sme_msg.bodyval = wlan_vdev_get_id(vdev_mlme->vdev);
+
+	qdf_status = scheduler_post_message(QDF_MODULE_ID_WMA,
+					    QDF_MODULE_ID_SME,
+					    QDF_MODULE_ID_SME, &sme_msg);
+	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
+		wma_err("Fail to post set vdev stop response");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return QDF_STATUS_SUCCESS;
 }
 
 #ifdef FEATURE_WLM_STATS
@@ -4917,6 +5280,38 @@ int wma_latency_level_event_handler(void *wma_ctx, uint8_t *event_buff,
 }
 #endif
 
+#ifdef FEATURE_SMEM_MAILBOX
+static int wma_oem_smem_event_handler(tp_wma_handle wma,
+				      struct mac_context *pmac,
+				      struct oem_data *oem_event_data)
+{
+	if (!cfg_get(wma->psoc, CFG_ENABLE_SMEM_MAILBOX)) {
+		QDF_DEBUG_PANIC("SMEM MAILBOX support not enabled");
+		return QDF_STATUS_E_FAILURE;
+	}
+	if (pmo_get_wow_suspend_type(wma->psoc) ==
+	    QDF_SYSTEM_SUSPEND) {
+		if (pmac->sme.oem_data_smem_event_handler_cb)
+			pmac->sme.oem_data_smem_event_handler_cb(
+				oem_event_data);
+	} else {
+		if (pmac->sme.oem_data_async_event_handler_cb)
+			pmac->sme.oem_data_async_event_handler_cb(
+					oem_event_data);
+	}
+	return QDF_STATUS_SUCCESS;
+}
+
+#elif defined FEATURE_OEM_DATA
+static int wma_oem_smem_event_handler(tp_wma_handle wma,
+				      struct mac_context *pmac,
+				      struct oem_data *oem_event_data)
+{
+	QDF_DEBUG_PANIC("SMEM MAILBOX support not included");
+	return QDF_STATUS_E_FAILURE;
+}
+#endif
+
 #ifdef FEATURE_OEM_DATA
 int wma_oem_event_handler(void *wma_ctx, uint8_t *event_buff, uint32_t len)
 {
@@ -4925,14 +5320,17 @@ int wma_oem_event_handler(void *wma_ctx, uint8_t *event_buff, uint32_t len)
 		(struct mac_context *)cds_get_context(QDF_MODULE_ID_PE);
 	wmi_oem_data_event_fixed_param *event;
 	struct oem_data oem_event_data;
+	tp_wma_handle wma;
 
-	if (!pmac) {
-		wma_err("NULL mac handle");
+	wma = cds_get_context(QDF_MODULE_ID_WMA);
+
+	if (!wma) {
+		wma_err("NULL wma handle");
 		return -EINVAL;
 	}
 
-	if (!pmac->sme.oem_data_event_handler_cb) {
-		wma_err("oem data handler cb is not registered");
+	if (!pmac) {
+		wma_err("NULL mac handle");
 		return -EINVAL;
 	}
 
@@ -4957,44 +5355,87 @@ int wma_oem_event_handler(void *wma_ctx, uint8_t *event_buff, uint32_t len)
 
 	oem_event_data.data_len = event->data_len;
 	oem_event_data.data = param_buf->data;
-	pmac->sme.oem_data_event_handler_cb(&oem_event_data,
-					    pmac->sme.oem_data_vdev_id);
+
+	if (param_buf->num_file_name) {
+		oem_event_data.file_name = param_buf->file_name;
+		oem_event_data.file_name_len = param_buf->num_file_name;
+	}
+
+	if (event->event_cause == WMI_OEM_DATA_EVT_CAUSE_UNSPECIFIED) {
+		if (pmac->sme.oem_data_event_handler_cb)
+			pmac->sme.oem_data_event_handler_cb(
+					&oem_event_data,
+					pmac->sme.oem_data_vdev_id);
+		else if (pmac->sme.oem_data_async_event_handler_cb)
+			pmac->sme.oem_data_async_event_handler_cb(
+					&oem_event_data);
+	} else if (event->event_cause == WMI_OEM_DATA_EVT_CAUSE_CMD_REQ) {
+		if (pmac->sme.oem_data_event_handler_cb)
+			pmac->sme.oem_data_event_handler_cb(
+					&oem_event_data,
+					pmac->sme.oem_data_vdev_id);
+	} else if (event->event_cause == WMI_OEM_DATA_EVT_CAUSE_ASYNC) {
+		if (pmac->sme.oem_data_async_event_handler_cb)
+			pmac->sme.oem_data_async_event_handler_cb(
+					&oem_event_data);
+	} else if (event->event_cause == WMI_OEM_DATA_EVT_CAUSE_SMEM_MAILBOX) {
+		if (wma_oem_smem_event_handler(wma, pmac, &oem_event_data))
+			return QDF_STATUS_E_FAILURE;
+	} else {
+		return QDF_STATUS_E_FAILURE;
+	}
 
 	return QDF_STATUS_SUCCESS;
 }
 #endif
 
-/**
- * wma_get_eht_ch_width - return eht channel width
- *
- * Return: return eht channel width
- */
 #ifdef WLAN_FEATURE_11BE
+uint32_t wma_get_orig_eht_ch_width(void)
+{
+	tDot11fIEeht_cap eht_cap;
+	tp_wma_handle wma;
+	QDF_STATUS status;
+
+	wma = cds_get_context(QDF_MODULE_ID_WMA);
+	if (qdf_unlikely(!wma)) {
+		wma_err_rl("wma handle is NULL");
+		goto vht_ch_width;
+	}
+
+	status = mlme_cfg_get_orig_eht_caps(wma->psoc, &eht_cap);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wma_err_rl("Failed to get eht caps");
+		goto vht_ch_width;
+	}
+
+	if (eht_cap.support_320mhz_6ghz)
+		return WNI_CFG_EHT_CHANNEL_WIDTH_320MHZ;
+
+vht_ch_width:
+	return wma_get_vht_ch_width();
+}
+
 uint32_t wma_get_eht_ch_width(void)
 {
-#ifdef TBD
-	uint32_t fw_ch_wd = WNI_CFG_EHT_CHANNEL_WIDTH_80MHZ;
-	tp_wma_handle wm_hdl = cds_get_context(QDF_MODULE_ID_WMA);
-	struct target_psoc_info *tgt_hdl;
-	int eht_cap_info;
+	tDot11fIEeht_cap eht_cap;
+	tp_wma_handle wma;
 
-	if (!wm_hdl)
-		return fw_ch_wd;
+	wma = cds_get_context(QDF_MODULE_ID_WMA);
+	if (qdf_unlikely(!wma)) {
+		wma_err_rl("wma handle is NULL");
+		goto vht_ch_width;
+	}
 
-	tgt_hdl = wlan_psoc_get_tgt_if_handle(wm_hdl->psoc);
-	if (!tgt_hdl)
-		return fw_ch_wd;
+	if (QDF_IS_STATUS_ERROR(mlme_cfg_get_eht_caps(wma->psoc, &eht_cap))) {
+		wma_err_rl("Failed to get eht caps");
+		goto vht_ch_width;
+	}
 
-	eht_cap_info = target_if_get_eht_cap_info(tgt_hdl);
-	if (eht_cap_info & WMI_EHT_CAP_CH_WIDTH_160MHZ)
-		fw_ch_wd = WNI_CFG_EHT_CHANNEL_WIDTH_160MHZ;
-	else if (eht_cap_info & WMI_EHT_CAP_CH_WIDTH_320MHZ)
-		fw_ch_wd = WNI_CFG_EHT_CHANNEL_WIDTH_320MHZ;
+	if (eht_cap.support_320mhz_6ghz)
+		return WNI_CFG_EHT_CHANNEL_WIDTH_320MHZ;
 
-	return fw_ch_wd;
-#else
-	return WNI_CFG_EHT_CHANNEL_WIDTH_320MHZ;
-#endif
+vht_ch_width:
+	return wma_get_vht_ch_width();
 }
 #endif
 

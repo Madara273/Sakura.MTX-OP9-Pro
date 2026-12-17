@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -31,13 +31,6 @@
 #include <wlan_vdev_mgr_ucfg_api.h>
 #include <cdp_txrx_cmn_struct.h>
 
-/* The total time required to receive CSA event handler from FW with CSA count
- * 0, plus, time required to process the CSA event, plus, time required to
- * send multi-vdev restart request on the new channel and send updated beacon
- * template is approximately 1 second (considered 16 AP vaps).
- */
-#define VDEV_RESTART_TIME 1
-
 /* Convert seconds to milliseconds */
 #define SECONDS_TO_MS(seconds) ((seconds) * 1000)
 
@@ -60,7 +53,7 @@ enum wlan_op_subtype
 wlan_util_vdev_get_cdp_txrx_subtype(struct wlan_objmgr_vdev *vdev);
 
 /**
- * wlan_util_vdev_mlme_set_ratemask_config) – common MLME API to set
+ * wlan_util_vdev_mlme_set_ratemask_config() - common MLME API to set
  * ratemask configuration and send it to FW
  * @vdev_mlme: pointer to vdev_mlme object
  * @index: ratemask array index
@@ -72,20 +65,7 @@ wlan_util_vdev_mlme_set_ratemask_config(struct vdev_mlme_obj *vdev_mlme,
 					uint8_t index);
 
 /**
- * wlan_util_vdev_mlme_set_param() – common MLME API to fill common
- * parameters of vdev_mlme object
- * @vdev_mlme: pointer to vdev_mlme object
- * @param_id: param id for which the value should be set
- * @param_value: value that should bem set to the parameter
- *
- * Return: QDF_STATUS - Success or Failure
- */
-QDF_STATUS wlan_util_vdev_mlme_set_param(struct vdev_mlme_obj *vdev_mlme,
-					 enum wlan_mlme_cfg_id param_id,
-					 struct wlan_vdev_mgr_cfg mlme_cfg);
-
-/**
- * wlan_util_vdev_mlme_get_param() – common MLME API to get common
+ * wlan_util_vdev_mlme_get_param() - common MLME API to get common
  * parameters of vdev_mlme object
  * @vdev_mlme: pointer to vdev_mlme object
  * @param_id: param id for which the value should be set
@@ -98,7 +78,7 @@ void wlan_util_vdev_mlme_get_param(struct vdev_mlme_obj *vdev_mlme,
 				   uint32_t *param_value);
 
 /**
- * wlan_util_vdev_get_param() – common MLME API to get common
+ * wlan_util_vdev_get_param() - common MLME API to get common
  * parameters of vdev_mlme object
  * @vdev: pointer to vdev object
  * @param_id: param id for which the value should be set
@@ -171,6 +151,23 @@ void wlan_util_vdev_mgr_set_cac_timeout_for_vdev(struct wlan_objmgr_vdev *vdev,
 						 uint32_t new_chan_cac_ms);
 #endif /* MOBILE_DFS_SUPPORT */
 
+/**
+ * wlan_util_vdev_mgr_set_acs_mode_for_vdev() - set if the SAP is started in ACS
+ * @vdev: Pointer to vdev object.
+ * @is_acs_mode: Indicates true if the SAP is started in ACS
+ *
+ * Return: void
+ */
+void wlan_util_vdev_mgr_set_acs_mode_for_vdev(struct wlan_objmgr_vdev *vdev,
+					      bool is_acs_mode);
+
+/**
+ * wlan_util_vdev_mgr_get_acs_mode_for_vdev() - Get the SAP start mode
+ * @vdev: Pointer to vdev object.
+ *
+ * Return: true if the SAP is started in ACS
+ */
+bool wlan_util_vdev_mgr_get_acs_mode_for_vdev(struct wlan_objmgr_vdev *vdev);
 #ifdef WLAN_FEATURE_11BE_MLO
 /**
  * wlan_util_vdev_mgr_quiet_offload() - set quiet status for given link
@@ -183,4 +180,18 @@ QDF_STATUS wlan_util_vdev_mgr_quiet_offload(
 				struct wlan_objmgr_psoc *psoc,
 				struct vdev_sta_quiet_event *quiet_event);
 #endif /* WLAN_FEATURE_11BE_MLO */
+
+/**
+ * wlan_util_vdev_peer_set_param_send() - send peer param
+ * @vdev: Pointer to vdev object.
+ * @peer_mac_addr: peer mac address
+ * @param_id: peer param id
+ * @param_value: peer param value
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_util_vdev_peer_set_param_send(struct wlan_objmgr_vdev *vdev,
+					      uint8_t *peer_mac_addr,
+					      uint32_t param_id,
+					      uint32_t param_value);
 #endif /* __WLAN_VDEV_MGR_UTILS_API_H__ */

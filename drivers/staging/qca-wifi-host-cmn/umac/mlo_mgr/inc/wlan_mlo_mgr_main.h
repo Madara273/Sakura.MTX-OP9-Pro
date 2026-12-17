@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -461,6 +461,118 @@ void copied_conn_req_lock_release(struct wlan_mlo_sta *sta_ctx)
 {
 	qdf_spin_unlock_bh(&sta_ctx->copied_conn_req_lock);
 }
+
+/**
+ * tsf_recalculation_lock_create - Create TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * Creates mutex/spinlock
+ *
+ * Return: void
+ */
+static inline void
+tsf_recalculation_lock_create(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_spinlock_create(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * tsf_recalculation_lock_destroy - Destroy TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * Destroy mutex/spinlock
+ *
+ * Return: void
+ */
+static inline void
+tsf_recalculation_lock_destroy(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_spinlock_destroy(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * tsf_recalculation_lock_acquire - Acquire TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * Acquire mutex/spinlock
+ *
+ * return: void
+ */
+static inline
+void tsf_recalculation_lock_acquire(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_spin_lock_bh(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * tsf_recalculation_lock_release - Release TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * release mutex/spinlock
+ *
+ * return: void
+ */
+static inline
+void tsf_recalculation_lock_release(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_spin_unlock_bh(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * mlo_ap_lock_create - Create MLO AP mutex/spinlock
+ * @ap_ctx:  ML device AP context
+ *
+ * Creates mutex/spinlock
+ *
+ * Return: void
+ */
+static inline
+void mlo_ap_lock_create(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_spinlock_create(&ap_ctx->mlo_ap_lock);
+}
+
+/**
+ * mlo_ap_lock_destroy - Destroy MLO AP mutex/spinlock
+ * @ap_ctx:  ML device AP context
+ *
+ * Destroy mutex/spinlock
+ *
+ * Return: void
+ */
+static inline
+void mlo_ap_lock_destroy(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_spinlock_destroy(&ap_ctx->mlo_ap_lock);
+}
+
+/**
+ * mlo_ap_lock_acquire - Acquire MLO AP mutex/spinlock
+ * @ap_ctx:  ML device AP context
+ *
+ * acquire mutex/spinlock
+ *
+ * return: void
+ */
+static inline
+void mlo_ap_lock_acquire(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_spin_lock_bh(&ap_ctx->mlo_ap_lock);
+}
+
+/**
+ * mlo_ap_lock_release - Release MLO AP mutex/spinlock
+ * @ap_ctx:  ML device AP context
+ *
+ * release mutex/spinlock
+ *
+ * return: void
+ */
+static inline
+void mlo_ap_lock_release(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_spin_unlock_bh(&ap_ctx->mlo_ap_lock);
+}
 #else /* WLAN_MLO_USE_SPINLOCK */
 static inline
 void ml_link_lock_create(struct mlo_mgr_context *mlo_ctx)
@@ -627,6 +739,86 @@ void copied_conn_req_lock_release(struct wlan_mlo_sta *sta_ctx)
 {
 	qdf_mutex_release(&sta_ctx->copied_conn_req_lock);
 }
+
+/**
+ * tsf_recalculation_lock_create - Create TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * Creates mutex/spinlock
+ *
+ * Return: void
+ */
+static inline void
+tsf_recalculation_lock_create(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_mutex_create(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * tsf_recalculation_lock_destroy - Destroy TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * Destroy mutex/spinlock
+ *
+ * Return: void
+ */
+static inline void
+tsf_recalculation_lock_destroy(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_mutex_destroy(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * tsf_recalculation_lock_acquire - Acquire TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * Acquire mutex/spinlock
+ *
+ * return: void
+ */
+static inline
+void tsf_recalculation_lock_acquire(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_mutex_acquire(&mldev->tsf_recalculation_lock);
+}
+
+/**
+ * tsf_recalculation_lock_release - Release TSF recalculation mutex/spinlock
+ * @mldev:  ML device context
+ *
+ * release mutex/spinlock
+ *
+ * return: void
+ */
+static inline
+void tsf_recalculation_lock_release(struct wlan_mlo_dev_context *mldev)
+{
+	qdf_mutex_release(&mldev->tsf_recalculation_lock);
+}
+
+static inline
+void mlo_ap_lock_create(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_mutex_create(&ap_ctx->mlo_ap_lock);
+}
+
+static inline
+void mlo_ap_lock_destroy(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_mutex_destroy(&ap_ctx->mlo_ap_lock);
+}
+
+static inline
+void mlo_ap_lock_acquire(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_mutex_acquire(&ap_ctx->mlo_ap_lock);
+}
+
+static inline
+void mlo_ap_lock_release(struct wlan_mlo_ap *ap_ctx)
+{
+	qdf_mutex_release(&ap_ctx->mlo_ap_lock);
+}
 #endif /* WLAN_MLO_USE_SPINLOCK */
 
 /**
@@ -660,6 +852,215 @@ QDF_STATUS wlan_mlo_mgr_psoc_disable(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS wlan_mlo_mgr_update_mld_addr(struct qdf_mac_addr *old_mac,
 					struct qdf_mac_addr *new_mac);
+
+/**
+ * wlan_mlo_is_mld_ctx_exist() - check whether MLD exist with MLD MAC address
+ * @mldaddr: MLD MAC address
+ *
+ * API to check whether MLD is present with MLD MAC address.
+ *
+ * Return: true, if it is present
+ *         false, if it is not present
+ */
+bool wlan_mlo_is_mld_ctx_exist(struct qdf_mac_addr *mldaddr);
+
+/**
+ * wlan_mlo_get_sta_mld_ctx_count() - Get number of sta mld device context
+ *
+ * API to get number of sta mld device context
+ *
+ * Return: number of sta mld device context
+ */
+uint8_t wlan_mlo_get_sta_mld_ctx_count(void);
+
+/**
+ * wlan_mlo_get_mld_ctx_by_mldaddr() - Get mld device context using mld
+ *                                     MAC address
+ *
+ * @mldaddr: MAC address of the MLD device
+ *
+ * API to get mld device context using the mld mac address
+ *
+ * Return: Pointer to mlo device context
+ */
+struct wlan_mlo_dev_context
+*wlan_mlo_get_mld_ctx_by_mldaddr(struct qdf_mac_addr *mldaddr);
+
+/**
+ * wlan_mlo_list_peek_head() - Returns the head of linked list
+ *
+ * @ml_list: Pointer to the list of MLDs
+ *
+ * API to retrieve the head from the list of active MLDs
+ *
+ * Return: Pointer to mlo device context
+ */
+struct wlan_mlo_dev_context *wlan_mlo_list_peek_head(qdf_list_t *ml_list);
+
+/**
+ * wlan_mlo_get_next_mld_ctx() - Return next mlo dev node from the list
+ *
+ * @ml_list:  Pointer to the list of MLDs
+ * @mld_cur: Pointer to the current mlo dev node
+ *
+ * API to retrieve the next node from the list of active MLDs
+ *
+ * Return: Pointer to mlo device context
+ */
+struct wlan_mlo_dev_context *wlan_mlo_get_next_mld_ctx(qdf_list_t *ml_list,
+					struct wlan_mlo_dev_context *mld_cur);
+
+/**
+ * wlan_mlo_check_valid_config() - Check vap config is valid for mld
+ *
+ * @ml_dev: Pointer to structure of mlo device context
+ * @pdev: Reference pdev to check against MLD list
+ * @opmode: Operating mode of vdev (SAP/STA etc..)
+ *
+ * API to check if vaps config is valid
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_mlo_check_valid_config(struct wlan_mlo_dev_context *ml_dev,
+				       struct wlan_objmgr_pdev *pdev,
+				       enum QDF_OPMODE opmode);
+
+/**
+ * mlo_mgr_ml_peer_exist_on_diff_ml_ctx() - Check if MAC address matches any
+ * MLD address
+ * @peer_addr: Address to search for a match
+ * @peer_vdev_id: vdev ID of peer
+ *
+ * The API iterates through all the ML dev ctx in the global MLO
+ * manager to check if MAC address pointed by @peer_addr matches
+ * the MLD address of any ML dev context or its ML peers.
+ * If @peer_vdev_id is a valid pointer address, then API returns
+ * true only if the matching MAC address is not part of the same
+ * ML dev context.
+ *
+ * Return: True if a matching entity is found else false.
+ */
+bool mlo_mgr_ml_peer_exist_on_diff_ml_ctx(uint8_t *peer_addr,
+					  uint8_t *peer_vdev_id);
+
+/**
+ * wlan_mlo_update_action_frame_from_user() - Change MAC address in WLAN frame
+ * received from userspace.
+ * @vdev: VDEV objmgr pointer.
+ * @frame: Pointer to start of WLAN MAC frame.
+ * @frame_len: Length of the frame.
+ *
+ * The API will translate MLD address in the SA, DA, BSSID for the action
+ * frames received from userspace with link address to send over the air.
+ * The API will not modify if the frame is a Public Action category frame and
+ * for VDEV other then STA mode.
+ *
+ * Return: void
+ */
+void wlan_mlo_update_action_frame_from_user(struct wlan_objmgr_vdev *vdev,
+					    uint8_t *frame,
+					    uint32_t frame_len);
+
+/**
+ * wlan_mlo_update_action_frame_to_user() - Change MAC address in WLAN frame
+ * received over the air.
+ * @vdev: VDEV objmgr pointer.
+ * @frame: Pointer to start of WLAN MAC frame.
+ * @frame_len: Length of the frame.
+ *
+ * The API will translate link address in the SA, DA, BSSID for the action
+ * frames received over the air with MLD address to send to userspace.
+ * The API will not modify if the frame is a Public Action category frame and
+ * for VDEV other then STA mode.
+ *
+ * Return: void
+ */
+void wlan_mlo_update_action_frame_to_user(struct wlan_objmgr_vdev *vdev,
+					  uint8_t *frame,
+					  uint32_t frame_len);
+
+/**
+ * wlan_mlo_mgr_mld_vdev_attach() - Attach VDEV to MLD
+ * @vdev: VDEV object
+ * @mld_addr: MLD address of MLD, where this VDEV should be attached
+ *
+ * API to set MLD MAC address and  Attaches VDEV to existing MLD.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_mlo_mgr_mld_vdev_attach(struct wlan_objmgr_vdev *vdev,
+					struct qdf_mac_addr *mld_addr);
+
+/**
+ * wlan_mlo_mgr_mld_vdev_detach() - Detach VDEV from MLD
+ * @vdev: VDEV object
+ *
+ * API to reset MLD MAC address and  Detaches VDEV from its MLD.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_mlo_mgr_mld_vdev_detach(struct wlan_objmgr_vdev *vdev);
+
+#ifdef WLAN_MLO_MULTI_CHIP
+/**
+ * mlo_mgr_is_mld_has_active_link() - Check if any MLD has active link
+ *
+ * @is_active: Buffer indicating links are active or not
+ *
+ * The API iterates through all the ML dev ctx in the global MLO
+ * manager to check if there is atleast one active link present in
+ * any of the MLDs
+ *
+ * Return: QDF_STATUS_SUCCESS if link information is retrieved
+ *         successfully else QDF_STATUS_E*.
+ */
+QDF_STATUS mlo_mgr_is_mld_has_active_link(bool *is_active);
+
+#ifdef WLAN_WSI_STATS_SUPPORT
+/**
+ * mlo_wsi_link_info_update_soc() - Update PSOC group in WSI stats
+ * @psoc: PSOC object
+ * @grp_id: Group ID
+ *
+ * API to update PSOC group id in WSI statas.
+ *
+ * Return: void
+ */
+void mlo_wsi_link_info_update_soc(struct wlan_objmgr_psoc *psoc,
+				  uint8_t grp_id);
+#else
+static void mlo_wsi_link_info_update_soc(struct wlan_objmgr_psoc *psoc,
+					 uint8_t grp_id)
+{
+}
+#endif
+#else
+static inline
+QDF_STATUS mlo_mgr_is_mld_has_active_link(bool *is_active)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+#endif
+
+/**
+ * mlo_t2lm_reset_established_and_upcoming_mapping() - API to initialize the
+ * established and upcoming mapping to default values.
+ * @ml_dev: Pointer to ML Dev context
+ *
+ * Return: None
+ */
+void mlo_t2lm_reset_established_and_upcoming_mapping(
+	struct wlan_mlo_dev_context *ml_dev);
+
+/**
+ * ucfg_mlo_get_active_vdev_id() - This API wrapper for
+ * "wlan_mlo_get_active_vdev_id"
+ *
+ * @vdev: VDEV object
+ *
+ * Return: VDEV ID
+ */
+uint8_t ucfg_mlo_get_active_vdev_id(struct wlan_objmgr_vdev *vdev);
 #else
 static inline QDF_STATUS wlan_mlo_mgr_init(void)
 {
@@ -676,6 +1077,58 @@ wlan_mlo_mgr_update_mld_addr(struct qdf_mac_addr *old_mac,
 			     struct qdf_mac_addr *new_mac)
 {
 	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+bool mlo_mgr_ml_peer_exist_on_diff_ml_ctx(uint8_t *peer_addr,
+					  uint8_t *peer_vdev_id)
+{
+	return false;
+}
+
+static inline
+void wlan_mlo_update_action_frame_from_user(struct wlan_objmgr_vdev *vdev,
+					    uint8_t *frame,
+					    uint32_t frame_len)
+{
+}
+
+static inline
+void wlan_mlo_update_action_frame_to_user(struct wlan_objmgr_vdev *vdev,
+					  uint8_t *frame,
+					  uint32_t frame_len)
+{
+}
+
+static inline
+uint8_t wlan_mlo_get_sta_mld_ctx_count(void)
+{
+	return 0;
+}
+
+static inline
+QDF_STATUS wlan_mlo_mgr_mld_vdev_attach(struct wlan_objmgr_vdev *vdev,
+					struct qdf_mac_addr *mld_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS wlan_mlo_mgr_mld_vdev_detach(struct wlan_objmgr_vdev *vdev)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+uint8_t ucfg_mlo_get_active_vdev_id(struct wlan_objmgr_vdev *vdev)
+{
+	return WLAN_UMAC_VDEV_ID_MAX;
+}
+
+static inline struct wlan_mlo_dev_context *
+wlan_mlo_get_mld_ctx_by_mldaddr(struct qdf_mac_addr *mldaddr)
+{
+	return NULL;
 }
 #endif
 #endif

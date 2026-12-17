@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -140,6 +140,9 @@ static void mlme_vdev_state_init_exit(void *ctx)
 /**
  * mlme_vdev_state_init_event() - Init State event handler
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in INIT state
  *
@@ -153,6 +156,7 @@ static bool mlme_vdev_state_init_event(void *ctx, uint16_t event,
 	struct vdev_mlme_obj *vdev_mlme = (struct vdev_mlme_obj *)ctx;
 	bool status;
 	enum QDF_OPMODE mode;
+	QDF_STATUS sm_status;
 
 	mode = wlan_vdev_mlme_get_opmode(vdev_mlme->vdev);
 
@@ -185,8 +189,10 @@ static bool mlme_vdev_state_init_event(void *ctx, uint16_t event,
 		}
 		break;
 
-	case WLAN_VDEV_SM_EV_DOWN_COMPLETE:
 	case WLAN_VDEV_SM_EV_DOWN:
+		mlme_vdev_init_down(vdev_mlme);
+		fallthrough;
+	case WLAN_VDEV_SM_EV_DOWN_COMPLETE:
 	case WLAN_VDEV_SM_EV_START_REQ_FAIL:
 		/* already in down state, notify DOWN command is completed */
 		/* NOTE: Keep this function call always at the end, to allow
@@ -208,9 +214,17 @@ static bool mlme_vdev_state_init_event(void *ctx, uint16_t event,
 		 */
 		if (wlan_vdev_mlme_is_mlo_link_vdev(vdev_mlme->vdev)) {
 			mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_UP);
-			mlme_vdev_sm_deliver_event(vdev_mlme, event,
-						   event_data_len, event_data);
-			status = true;
+			sm_status = mlme_vdev_sm_deliver_event(vdev_mlme, event,
+							       event_data_len,
+							       event_data);
+			status = !sm_status;
+			/*
+			 * Error in handling link-vdev roam event, move the
+			 * SM back to INIT.
+			 */
+			if (QDF_IS_STATUS_ERROR(sm_status))
+				mlme_vdev_sm_transition_to(vdev_mlme,
+							   WLAN_VDEV_S_INIT);
 		} else {
 			status = false;
 		}
@@ -256,6 +270,9 @@ static void mlme_vdev_state_start_exit(void *ctx)
 /**
  * mlme_vdev_state_start_event() - Start State event handler
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in START state
  *
@@ -335,6 +352,9 @@ static void mlme_vdev_state_dfs_cac_wait_exit(void *ctx)
 /**
  * mlme_vdev_state_dfs_cac_wait_event() - DFS CAC WAIT State event handler
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in DFS CAC WAIT state
  *
@@ -370,8 +390,8 @@ static bool mlme_vdev_state_dfs_cac_wait_event(void *ctx, uint16_t event,
 		/* stop the CAC timer, then notify state machine */
 		mlme_vdev_dfs_cac_timer_stop(vdev_mlme, event_data_len,
 					     event_data);
-		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_STOP);
-		mlme_vdev_sm_deliver_event(vdev_mlme, WLAN_VDEV_SM_EV_STOP_REQ,
+		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_SUSPEND);
+		mlme_vdev_sm_deliver_event(vdev_mlme, WLAN_VDEV_SM_EV_DOWN,
 					   event_data_len, event_data);
 		status = true;
 		break;
@@ -443,6 +463,9 @@ static void mlme_vdev_state_up_exit(void *ctx)
 /**
  * mlme_vdev_state_up_event() - UP State event handler
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in UP state
  *
@@ -456,18 +479,24 @@ static bool mlme_vdev_state_up_event(void *ctx, uint16_t event,
 	enum QDF_OPMODE mode;
 	struct wlan_objmgr_vdev *vdev;
 	bool status;
+	QDF_STATUS sm_status;
 
 	vdev = vdev_mlme->vdev;
 	mode = wlan_vdev_mlme_get_opmode(vdev);
 
 	switch (event) {
 	case WLAN_VDEV_SM_EV_START_SUCCESS:
-		if (wlan_vdev_mlme_is_mlo_ap(vdev))
+		if (wlan_vdev_mlme_is_mlo_ap(vdev) &&
+		    !wlan_vdev_mlme_is_mlo_ap_sync_disabled(vdev)) {
 			mlme_vdev_sm_transition_to(vdev_mlme,
 						   WLAN_VDEV_SS_MLO_SYNC_WAIT);
-		else
+
+			mlme_vdev_notify_mlo_sync_wait_entry(vdev_mlme);
+		} else {
 			mlme_vdev_sm_transition_to(vdev_mlme,
 						   WLAN_VDEV_SS_UP_ACTIVE);
+		}
+
 		mlme_vdev_sm_deliver_event(vdev_mlme, event,
 					   event_data_len, event_data);
 		status = true;
@@ -497,9 +526,10 @@ static bool mlme_vdev_state_up_event(void *ctx, uint16_t event,
 		if (wlan_vdev_mlme_is_mlo_link_vdev(vdev_mlme->vdev)) {
 			mlme_vdev_sm_transition_to(vdev_mlme,
 						   WLAN_VDEV_SS_UP_ACTIVE);
-			mlme_vdev_sm_deliver_event(vdev_mlme, event,
-						   event_data_len, event_data);
-			status = true;
+			sm_status = mlme_vdev_sm_deliver_event(vdev_mlme, event,
+							       event_data_len,
+							       event_data);
+			status = !sm_status;
 		} else {
 			status = false;
 		}
@@ -545,6 +575,9 @@ static void mlme_vdev_state_suspend_exit(void *ctx)
 /**
  * mlme_vdev_state_suspend_event() - Suspend State event handler
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in SUSPEND state
  *
@@ -640,6 +673,9 @@ static void mlme_vdev_state_stop_exit(void *ctx)
 /**
  * mlme_vdev_state_stop_event() - Stop State event handler
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in STOP state
  *
@@ -694,6 +730,9 @@ static void mlme_vdev_subst_start_start_progress_exit(void *ctx)
  * mlme_vdev_subst_start_start_progress_event() - Event handler API for Start
  *                                                Progress substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in START-PROGRESS substate
  *
@@ -798,6 +837,9 @@ static void mlme_vdev_subst_start_restart_progress_exit(void *ctx)
  * mlme_vdev_subst_start_restart_progress_event() - Event handler API for
  *                                                  Restart Progress substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in RESTART-PROGRESS substate
  *
@@ -905,6 +947,9 @@ static void mlme_vdev_subst_start_conn_progress_exit(void *ctx)
  * mlme_vdev_subst_start_conn_progress_event() - Event handler API for Conn.
  *                                                Progress substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in CONN-PROGRESS substate
  *
@@ -1030,6 +1075,9 @@ static void mlme_vdev_subst_start_disconn_progress_exit(void *ctx)
  * mlme_vdev_subst_start_disconn_progress_event() - Event handler API for Discon
  *                                                Progress substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in DISCONN-PROGRESS substate
  *
@@ -1120,6 +1168,9 @@ static void mlme_vdev_subst_suspend_suspend_down_exit(void *ctx)
  * mlme_vdev_subst_suspend_suspend_down_event() - Event handler API for Suspend
  *                                                down substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in SUSPEND-DOWN substate
  *
@@ -1136,7 +1187,7 @@ static bool mlme_vdev_subst_suspend_suspend_down_event(void *ctx,
 	case WLAN_VDEV_SM_EV_DOWN:
 	case WLAN_VDEV_SM_EV_RESTART_REQ_FAIL:
 		mlme_vdev_disconnect_peers(vdev_mlme,
-					   event_data_len, event_data);
+					   event_data_len, event_data, false);
 		status = true;
 		break;
 
@@ -1196,6 +1247,9 @@ static void mlme_vdev_subst_suspend_suspend_restart_exit(void *ctx)
  * mlme_vdev_subst_suspend_suspend_restart_event() - Event handler API for
  *                                                   Suspend restart substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in SUSPEND-RESTART substate
  *
@@ -1211,7 +1265,7 @@ static bool mlme_vdev_subst_suspend_suspend_restart_event(void *ctx,
 	switch (event) {
 	case WLAN_VDEV_SM_EV_SUSPEND_RESTART:
 		mlme_vdev_disconnect_peers(vdev_mlme,
-					   event_data_len, event_data);
+					   event_data_len, event_data, false);
 		status = true;
 		break;
 
@@ -1236,6 +1290,12 @@ static bool mlme_vdev_subst_suspend_suspend_restart_event(void *ctx,
 		mlme_vdev_sm_deliver_event(vdev_mlme,
 					   WLAN_VDEV_SM_EV_CSA_RESTART,
 					   event_data_len, event_data);
+		status = true;
+		break;
+
+	case WLAN_VDEV_SM_EV_SUSPEND_CSA_RESTART:
+		mlme_vdev_disconnect_peers(vdev_mlme,
+					   event_data_len, event_data, true);
 		status = true;
 		break;
 
@@ -1284,9 +1344,12 @@ static void mlme_vdev_subst_suspend_host_restart_exit(void *ctx)
 }
 
 /**
- * mlme_vdev_subst_suspend_host_restart_entry() - Event handler API for Host
+ * mlme_vdev_subst_suspend_host_restart_event() - Event handler API for Host
  *                                                restart substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in HOST-RESTART substate
  *
@@ -1301,7 +1364,7 @@ static bool mlme_vdev_subst_suspend_host_restart_event(void *ctx,
 	switch (event) {
 	case WLAN_VDEV_SM_EV_HOST_RESTART:
 		mlme_vdev_disconnect_peers(vdev_mlme,
-					   event_data_len, event_data);
+					   event_data_len, event_data, false);
 		status = true;
 		break;
 
@@ -1377,6 +1440,9 @@ static void mlme_vdev_subst_suspend_csa_restart_exit(void *ctx)
  * mlme_vdev_subst_suspend_csa_restart_event() - Event handler API for CSA
  *                                               restart substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in CSA-RESTART substate
  *
@@ -1387,8 +1453,8 @@ static bool mlme_vdev_subst_suspend_csa_restart_event(void *ctx,
 		uint16_t event, uint16_t event_data_len, void *event_data)
 {
 	struct vdev_mlme_obj *vdev_mlme = (struct vdev_mlme_obj *)ctx;
-	bool status;
 	struct wlan_objmgr_psoc *psoc = wlan_vdev_get_psoc(vdev_mlme->vdev);
+	bool status;
 
 	switch (event) {
 	case WLAN_VDEV_SM_EV_CHAN_SWITCH_DISABLED:
@@ -1423,7 +1489,7 @@ static bool mlme_vdev_subst_suspend_csa_restart_event(void *ctx,
 				(vdev_mlme,
 				 WLAN_VDEV_SS_SUSPEND_SUSPEND_RESTART);
 			mlme_vdev_sm_deliver_event
-				(vdev_mlme, WLAN_VDEV_SM_EV_SUSPEND_RESTART,
+				(vdev_mlme, WLAN_VDEV_SM_EV_SUSPEND_CSA_RESTART,
 				 event_data_len, event_data);
 		}
 		status = true;
@@ -1492,6 +1558,9 @@ static void mlme_vdev_subst_stop_stop_progress_exit(void *ctx)
  * mlme_vdev_subst_stop_stop_progress_event() - Event handler API for Stop
  *                                                Progress substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in STOP-PROGRESS substate
  *
@@ -1590,6 +1659,9 @@ static void mlme_vdev_subst_stop_down_progress_exit(void *ctx)
  * mlme_vdev_subst_stop_down_progress_event() - Event handler API for Down
  *                                                Progress substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in DOWN-PROGRESS substate
  *
@@ -1668,15 +1740,43 @@ static void mlme_vdev_subst_mlo_sync_wait_entry(void *ctx)
  *
  * Return: void
  */
+#ifdef WLAN_FEATURE_11BE_MLO
+static void mlme_vdev_subst_mlo_sync_wait_exit(void *ctx)
+{
+	struct vdev_mlme_obj *vdev_mlme = (struct vdev_mlme_obj *)ctx;
+	struct wlan_objmgr_vdev *vdev = vdev_mlme->vdev;
+	struct wlan_mlo_dev_context *mld_ctx = vdev->mlo_dev_ctx;
+	enum QDF_OPMODE mode;
+	uint8_t idx;
+
+	if (!vdev->mlo_dev_ctx)
+		return;
+
+	idx = mlo_get_link_vdev_ix(mld_ctx, vdev);
+	if (idx == MLO_INVALID_LINK_IDX)
+		return;
+
+	mode = wlan_vdev_mlme_get_opmode(vdev);
+	if (mode != QDF_SAP_MODE)
+		return;
+
+	wlan_util_change_map_index(mld_ctx->ap_ctx->mlo_vdev_up_bmap,
+				   idx, 0);
+}
+#else
 static void mlme_vdev_subst_mlo_sync_wait_exit(void *ctx)
 {
 	/* NONE */
 }
+#endif
 
 /**
  * mlme_vdev_subst_mlo_sync_wait_event() - Event handler API for mlo sync wait
  *                                         substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in MLO-SYNC-WAIT substate
  *
@@ -1692,7 +1792,11 @@ static bool mlme_vdev_subst_mlo_sync_wait_event(void *ctx, uint16_t event,
 
 	switch (event) {
 	case WLAN_VDEV_SM_EV_START_SUCCESS:
-		mlme_vdev_up_notify_mlo_mgr(vdev_mlme);
+		if (mlme_vdev_up_notify_mlo_mgr(vdev_mlme))
+			mlme_vdev_sm_deliver_event(
+					vdev_mlme,
+					WLAN_VDEV_SM_EV_MLO_SYNC_COMPLETE,
+					event_data_len, event_data);
 		status = true;
 		break;
 
@@ -1704,13 +1808,15 @@ static bool mlme_vdev_subst_mlo_sync_wait_event(void *ctx, uint16_t event,
 		break;
 
 	case WLAN_VDEV_SM_EV_DOWN:
-		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_STOP);
-		mlme_vdev_sm_deliver_event(vdev_mlme, WLAN_VDEV_SM_EV_STOP_REQ,
+		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_SUSPEND);
+		mlme_vdev_sm_deliver_event(vdev_mlme, event,
 					   event_data_len, event_data);
 		status = true;
 		break;
 
 	case WLAN_VDEV_SM_EV_RADAR_DETECTED:
+	case WLAN_VDEV_SM_EV_CSA_RESTART:
+	case WLAN_VDEV_SM_EV_FW_VDEV_RESTART:
 		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_START);
 		mlme_vdev_sm_deliver_event(vdev_mlme,
 					   WLAN_VDEV_SM_EV_RESTART_REQ,
@@ -1763,6 +1869,9 @@ static void mlme_vdev_subst_up_active_exit(void *ctx)
 /**
  * mlme_vdev_subst_up_active_event() - Event handler API for up active substate
  * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
  *
  * API to handle events in UP-ACTIVE substate
  *
@@ -1777,13 +1886,15 @@ static bool mlme_vdev_subst_up_active_event(void *ctx, uint16_t event,
 	enum QDF_OPMODE mode;
 	struct wlan_objmgr_vdev *vdev;
 	bool status;
+	QDF_STATUS sm_status;
 
 	vdev = vdev_mlme->vdev;
 	mode = wlan_vdev_mlme_get_opmode(vdev);
 
 	switch (event) {
 	case WLAN_VDEV_SM_EV_START_SUCCESS:
-		if (wlan_vdev_mlme_is_mlo_ap(vdev))
+		if (wlan_vdev_mlme_is_mlo_ap(vdev) &&
+		    !wlan_vdev_mlme_is_mlo_ap_sync_disabled(vdev))
 			QDF_BUG(0);
 		fallthrough;
 	case WLAN_VDEV_SM_EV_MLO_SYNC_COMPLETE:
@@ -1815,7 +1926,12 @@ static bool mlme_vdev_subst_up_active_event(void *ctx, uint16_t event,
 					   event_data_len, event_data);
 		status = true;
 		break;
-
+	case WLAN_VDEV_SM_EV_REMOVAL:
+		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_SS_UP_REMOVAL);
+		mlme_vdev_sm_deliver_event(vdev_mlme, event,
+					   event_data_len, event_data);
+		status = true;
+		break;
 	case WLAN_VDEV_SM_EV_RADAR_DETECTED:
 		/* These events are not supported in STA mode */
 		if (mode == QDF_STA_MODE)
@@ -1855,9 +1971,10 @@ static bool mlme_vdev_subst_up_active_event(void *ctx, uint16_t event,
 		break;
 
 	case WLAN_VDEV_SM_EV_ROAM:
-		mlme_vdev_notify_roam_start(vdev_mlme, event_data_len,
-					    event_data);
-		status = true;
+		sm_status = mlme_vdev_notify_roam_start(vdev_mlme,
+							event_data_len,
+							event_data);
+		status = !sm_status;
 		break;
 
 	default:
@@ -1868,6 +1985,84 @@ static bool mlme_vdev_subst_up_active_event(void *ctx, uint16_t event,
 	return status;
 }
 
+/**
+ * mlme_vdev_subst_up_removal_entry() - Entry API for up removal sub state
+ * @ctx: VDEV MLME object
+ *
+ * API to perform operations on moving to UP-REMOVAL substate
+ *
+ * Return: void
+ */
+static void mlme_vdev_subst_up_removal_entry(void *ctx)
+{
+	struct vdev_mlme_obj *vdev_mlme = (struct vdev_mlme_obj *)ctx;
+	struct wlan_objmgr_vdev *vdev;
+
+	vdev = vdev_mlme->vdev;
+
+	if (wlan_vdev_mlme_get_state(vdev) != WLAN_VDEV_S_UP)
+		QDF_BUG(0);
+
+	mlme_vdev_set_substate(vdev, WLAN_VDEV_SS_UP_REMOVAL);
+}
+
+/**
+ * mlme_vdev_subst_up_removal_exit() - Exit API for up active sub state
+ * @ctx: VDEV MLME object
+ *
+ * API to perform operations on moving out of UP-ACTIVE substate
+ *
+ * Return: void
+ */
+static void mlme_vdev_subst_up_removal_exit(void *ctx)
+{
+	/* NONE */
+}
+
+/**
+ * mlme_vdev_subst_up_removal_event() - Event handler for up removal substate
+ * @ctx: VDEV MLME object
+ * @event: MLME event
+ * @event_data_len: data size
+ * @event_data: event data
+ *
+ * API to handle events in UP-REMOVAL substate
+ *
+ * Return: SUCCESS: on handling event
+ *         FAILURE: on ignoring the event
+ */
+static bool mlme_vdev_subst_up_removal_event(void *ctx, uint16_t event,
+					     uint16_t event_data_len,
+					     void *event_data)
+{
+	struct vdev_mlme_obj *vdev_mlme = (struct vdev_mlme_obj *)ctx;
+	enum QDF_OPMODE mode;
+	struct wlan_objmgr_vdev *vdev;
+	bool status;
+
+	vdev = vdev_mlme->vdev;
+	mode = wlan_vdev_mlme_get_opmode(vdev);
+
+	switch (event) {
+	case WLAN_VDEV_SM_EV_DOWN:
+		mlme_vdev_sm_transition_to(vdev_mlme, WLAN_VDEV_S_SUSPEND);
+		mlme_vdev_sm_deliver_event(vdev_mlme, event,
+					   event_data_len, event_data);
+		status = true;
+		break;
+
+	case WLAN_VDEV_SM_EV_REMOVAL:
+		mlme_vdev_link_reconfig_remove(vdev_mlme, event_data_len,
+					       event_data);
+		status = true;
+		break;
+	default:
+		status = false;
+		break;
+	}
+
+	return status;
+}
 
 static const char *vdev_sm_event_names[] = {
 	"EV_START",
@@ -1902,6 +2097,8 @@ static const char *vdev_sm_event_names[] = {
 	"EV_STOP_REQ",
 	"EV_CHAN_SWITCH_DISABLED",
 	"EV_MLO_SYNC_COMPLETE",
+	"EV_SUSPEND_CSA_RESTART",
+	"EV_AP_LINK_REMOVAL"
 };
 
 struct wlan_sm_state_info sm_info[] = {
@@ -2090,7 +2287,7 @@ struct wlan_sm_state_info sm_info[] = {
 		(uint8_t)WLAN_VDEV_S_UP,
 		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
 		false,
-		"UP-MLO-SYNC-WAIT",
+		"UP-MLO_SYNC_WAIT",
 		mlme_vdev_subst_mlo_sync_wait_entry,
 		mlme_vdev_subst_mlo_sync_wait_exit,
 		mlme_vdev_subst_mlo_sync_wait_event
@@ -2100,10 +2297,20 @@ struct wlan_sm_state_info sm_info[] = {
 		(uint8_t)WLAN_VDEV_S_UP,
 		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
 		false,
-		"UP-UP-ACTIVE",
+		"UP-UP_ACTIVE",
 		mlme_vdev_subst_up_active_entry,
 		mlme_vdev_subst_up_active_exit,
 		mlme_vdev_subst_up_active_event
+	},
+	{
+		(uint8_t)WLAN_VDEV_SS_UP_REMOVAL,
+		(uint8_t)WLAN_VDEV_S_UP,
+		(uint8_t)WLAN_SM_ENGINE_STATE_NONE,
+		false,
+		"UP-UP_REMOVAL",
+		mlme_vdev_subst_up_removal_entry,
+		mlme_vdev_subst_up_removal_exit,
+		mlme_vdev_subst_up_removal_event
 	},
 	{
 		(uint8_t)WLAN_VDEV_SS_MAX,
@@ -2125,38 +2332,6 @@ QDF_STATUS mlme_vdev_sm_deliver_event(struct vdev_mlme_obj *vdev_mlme,
 				event_data_len, event_data);
 }
 
-void mlme_vdev_sm_print_state_event(struct vdev_mlme_obj *vdev_mlme,
-				    enum wlan_vdev_sm_evt event)
-{
-	enum wlan_vdev_state state;
-	enum wlan_vdev_state substate;
-	struct wlan_objmgr_vdev *vdev;
-
-	vdev = vdev_mlme->vdev;
-
-	state = wlan_vdev_mlme_get_state(vdev);
-	substate = wlan_vdev_mlme_get_substate(vdev);
-
-	mlme_nofl_debug("[%s]%s - %s, %s", vdev_mlme->sm_hdl->name,
-			sm_info[state].name, sm_info[substate].name,
-			vdev_sm_event_names[event]);
-}
-
-void mlme_vdev_sm_print_state(struct vdev_mlme_obj *vdev_mlme)
-{
-	enum wlan_vdev_state state;
-	enum wlan_vdev_state substate;
-	struct wlan_objmgr_vdev *vdev;
-
-	vdev = vdev_mlme->vdev;
-
-	state = wlan_vdev_mlme_get_state(vdev);
-	substate = wlan_vdev_mlme_get_substate(vdev);
-
-	mlme_nofl_debug("[%s]%s - %s", vdev_mlme->sm_hdl->name,
-			sm_info[state].name, sm_info[substate].name);
-}
-
 #ifdef SM_ENG_HIST_ENABLE
 void mlme_vdev_sm_history_print(struct vdev_mlme_obj *vdev_mlme)
 {
@@ -2170,8 +2345,7 @@ QDF_STATUS mlme_vdev_sm_create(struct vdev_mlme_obj *vdev_mlme)
 	uint8_t name[WLAN_SM_ENGINE_MAX_NAME];
 	struct wlan_objmgr_vdev *vdev = vdev_mlme->vdev;
 
-	qdf_scnprintf(name, sizeof(name), "VDEV%d-MLME",
-		      wlan_vdev_get_id(vdev_mlme->vdev));
+	qdf_scnprintf(name, sizeof(name), "VM-%d", wlan_vdev_get_id(vdev));
 	sm = wlan_sm_create(name, vdev_mlme,
 			    WLAN_VDEV_S_INIT,
 			    sm_info,

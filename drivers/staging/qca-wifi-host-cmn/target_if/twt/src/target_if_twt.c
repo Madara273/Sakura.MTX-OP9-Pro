@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -22,19 +22,14 @@
 #include <target_if_twt_cmd.h>
 #include <target_if_twt_evt.h>
 #include <target_if_ext_twt.h>
-#include "wlan_twt_common.h"
-#include "wlan_twt_priv.h"
+#include "twt/core/src/wlan_twt_common.h"
+#include "twt/core/src/wlan_twt_priv.h"
 
 QDF_STATUS
 target_if_twt_register_events(struct wlan_objmgr_psoc *psoc)
 {
 	QDF_STATUS status;
 	struct wmi_unified *wmi_handle;
-
-	if (!psoc) {
-		target_if_err("psoc obj is null!");
-		return QDF_STATUS_E_NULL_VALUE;
-	}
 
 	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
 	if (!wmi_handle) {
@@ -48,6 +43,8 @@ target_if_twt_register_events(struct wlan_objmgr_psoc *psoc)
 					WMI_RX_WORK_CTX);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to register twt enable event cb");
+		if (status ==  QDF_STATUS_E_NOSUPPORT)
+			status = QDF_STATUS_SUCCESS;
 		return status;
 	}
 
@@ -57,12 +54,16 @@ target_if_twt_register_events(struct wlan_objmgr_psoc *psoc)
 				WMI_RX_WORK_CTX);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to register twt disable event cb");
+		if (status ==  QDF_STATUS_E_NOSUPPORT)
+			status = QDF_STATUS_SUCCESS;
 		return status;
 	}
 
 	status = target_if_twt_register_ext_events(psoc);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to register twt ext events");
+		if (status ==  QDF_STATUS_E_NOSUPPORT)
+			status = QDF_STATUS_SUCCESS;
 		return status;
 	}
 
@@ -90,6 +91,8 @@ target_if_twt_deregister_events(struct wlan_objmgr_psoc *psoc)
 					wmi_twt_enable_complete_event_id);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to deregister twt enable event cb");
+		if (status ==  QDF_STATUS_E_NOSUPPORT)
+			status = QDF_STATUS_SUCCESS;
 		return status;
 	}
 
@@ -97,12 +100,16 @@ target_if_twt_deregister_events(struct wlan_objmgr_psoc *psoc)
 					 wmi_twt_disable_complete_event_id);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to deregister twt disable event cb");
+		if (status ==  QDF_STATUS_E_NOSUPPORT)
+			status = QDF_STATUS_SUCCESS;
 		return status;
 	}
 
 	status = target_if_twt_deregister_ext_events(psoc);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		target_if_err("Failed to deregister twt ext events");
+		if (status ==  QDF_STATUS_E_NOSUPPORT)
+			status = QDF_STATUS_SUCCESS;
 		return status;
 	}
 
@@ -139,21 +146,37 @@ QDF_STATUS
 target_if_twt_set_twt_ack_support(struct wlan_objmgr_psoc *psoc,
 				  bool val)
 {
-	struct twt_psoc_priv_obj *twt_psoc;
-
-	if (!psoc) {
-		target_if_err("null psoc");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	twt_psoc = wlan_objmgr_psoc_get_comp_private_obj(psoc,
-							 WLAN_UMAC_COMP_TWT);
+	struct twt_psoc_priv_obj *twt_psoc =
+		wlan_objmgr_psoc_get_comp_private_obj(psoc, WLAN_UMAC_COMP_TWT);
 	if (!twt_psoc) {
 		target_if_err("null twt psoc priv obj");
 		return QDF_STATUS_E_FAILURE;
 	}
 
 	twt_psoc->twt_caps.twt_ack_supported = val;
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+target_if_twt_set_wake_dur_and_wake_intvl(
+				struct wlan_objmgr_psoc *psoc,
+				uint16_t min_wake_dur,
+				uint16_t max_wake_dur,
+				uint16_t min_wake_intvl,
+				uint16_t max_wake_intvl)
+{
+	struct twt_psoc_priv_obj *twt_psoc =
+		wlan_objmgr_psoc_get_comp_private_obj(psoc, WLAN_UMAC_COMP_TWT);
+	if (!twt_psoc) {
+		target_if_err("null twt psoc priv obj");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	twt_psoc->twt_caps.min_wake_dur = min_wake_dur;
+	twt_psoc->twt_caps.max_wake_dur = max_wake_dur;
+	twt_psoc->twt_caps.min_wake_intvl = min_wake_intvl;
+	twt_psoc->twt_caps.max_wake_intvl = max_wake_intvl;
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -218,6 +241,23 @@ target_if_twt_fill_tgt_caps(struct wlan_objmgr_psoc *psoc,
 	else
 		caps->twt_stats_enabled = false;
 
+	if (wmi_service_enabled(wmi_handle, wmi_service_restricted_twt))
+		caps->restricted_twt_support = true;
+	else
+		caps->restricted_twt_support = false;
+
+	if (wmi_service_enabled(wmi_handle,
+				wmi_service_twt_p2p_go_concurrency_support))
+		caps->p2p_go_concurrency_support = true;
+	else
+		caps->p2p_go_concurrency_support = false;
+
+	if (wmi_service_enabled(wmi_handle,
+				wmi_service_per_vdev_twt_resp_disable_support))
+		caps->twt_resp_disable_per_vdev =  true;
+	else
+		caps->twt_resp_disable_per_vdev =  false;
+
 	target_if_debug("req:%d res:%d legacy_bcast_twt_support:%d",
 		caps->twt_requestor,
 		caps->twt_responder,
@@ -229,6 +269,10 @@ target_if_twt_fill_tgt_caps(struct wlan_objmgr_psoc *psoc,
 		caps->twt_nudge_enabled,
 		caps->all_twt_enabled,
 		caps->twt_stats_enabled);
+	target_if_debug("restricted_twt_support:%d p2p_go_concurrency_support %d twt_resp_disable_per_vdev %d",
+			caps->restricted_twt_support,
+			caps->p2p_go_concurrency_support,
+			caps->twt_resp_disable_per_vdev);
+
 	return QDF_STATUS_SUCCESS;
 }
-

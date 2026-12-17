@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,7 +21,15 @@
 #define _HAL_BE_RX_H_
 
 #include "hal_be_hw_headers.h"
+#include "hal_be_rx_tlv.h"
 #include "hal_rx.h"
+#include <wbm_release_ring_rx.h>
+
+#define HAL_RX_DA_IDX_CHIP_ID_OFFSET    14
+#define HAL_RX_DA_IDX_CHIP_ID_MASK      0x3
+
+#define HAL_RX_DA_IDX_PEER_ID_MASK    0x3fff
+#define HAL_RX_DA_IDX_ML_PEER_MASK    0x2000
 
 /*
  * macro to set the cookie into the rxdma ring entry
@@ -66,10 +75,17 @@
 
 /* TODO: Convert the following structure fields accesseses to offsets */
 
+#ifdef CONFIG_BORON
+#define HAL_RX_REO_BUF_COOKIE_GET(reo_desc)	\
+	(HAL_RX_BUF_COOKIE_GET(&		\
+	(((struct reo_destination_ring *)	\
+		reo_desc)->buf_or_link_desc_virt_addr_or_addr_info)))
+#else
 #define HAL_RX_REO_BUF_COOKIE_GET(reo_desc)	\
 	(HAL_RX_BUF_COOKIE_GET(&		\
 	(((struct reo_destination_ring *)	\
 		reo_desc)->buf_or_link_desc_addr_info)))
+#endif
 
 #define HAL_RX_MSDU_DESC_IP_CHKSUM_FAIL_GET(msdu_desc_info_ptr)	\
 	(_HAL_MS((*_OFFSET_TO_WORD_PTR((msdu_desc_info_ptr),	\
@@ -181,6 +197,11 @@
 		RX_MSDU_DESC_INFO_INTRA_BSS_OFFSET)) &	\
 		RX_MSDU_DESC_INFO_INTRA_BSS_MASK)
 
+#define HAL_RX_MSDU_DEST_CHIP_ID_GET(msdu_info_ptr) \
+	((*_OFFSET_TO_WORD_PTR(msdu_info_ptr,		\
+		RX_MSDU_DESC_INFO_DEST_CHIP_ID_OFFSET)) & \
+		RX_MSDU_DESC_INFO_DEST_CHIP_ID_MASK)
+
 #define HAL_RX_MPDU_ENCRYPT_TYPE_GET(_rx_mpdu_info)	\
 	(_HAL_MS((*_OFFSET_TO_WORD_PTR(_rx_mpdu_info,	\
 	RX_MPDU_INFO_ENCRYPT_TYPE_OFFSET)),		\
@@ -195,25 +216,44 @@
 	HAL_RX_FLD_SET(_mpdu_info_ptr, RX_MPDU_DESC_INFO,		\
 			_field, _val)
 
+#define HAL_RX_MSDU_REO_DST_IND_SET(_msdu_ext_desc_info_ptr, _field, _val)  \
+	HAL_RX_FLD_SET(_msdu_ext_desc_info_ptr, RX_MSDU_EXT_DESC_INFO,	    \
+			_field, _val)
+
 #define HAL_RX_REO_MSDU_REO_DST_IND_GET(reo_desc)	\
 	(HAL_RX_MSDU_REO_DST_IND_GET(&		\
 	(((struct reo_destination_ring *)	\
 	   reo_desc)->rx_msdu_desc_info_details)))
 
+#define HAL_RX_DEST_CHIP_ID_GET(msdu_metadata) \
+	(((msdu_metadata)->da_idx >> HAL_RX_DA_IDX_CHIP_ID_OFFSET) &	\
+	 HAL_RX_DA_IDX_CHIP_ID_MASK)
+
+#define HAL_RX_PEER_ID_GET(msdu_metadata) \
+	(((msdu_metadata)->da_idx) & HAL_RX_DA_IDX_PEER_ID_MASK)
+
+#define HAL_RX_TLV_DEST_CHIP_ID_GET(_rx_pkt_tlv)	\
+	HAL_RX_MSDU_END(_rx_pkt_tlv).dest_chip_id
+
+#ifdef INTRA_BSS_FWD_OFFLOAD
+#define HAL_RX_TLV_DEST_CHIP_PMAC_ID_GET(_rx_pkt_tlv)	\
+	HAL_RX_MSDU_END(_rx_pkt_tlv).dest_chip_pmac_id
+#endif
+
 /**
  * enum hal_be_rx_wbm_error_source: Indicates which module initiated the
  * release of this buffer or descriptor
  *
- * @ HAL_BE_RX_WBM_ERR_SRC_RXDMA: RXDMA released this buffer or descriptor
- * @ HAL_BE_RX_WBM_ERR_SRC_REO: REO released this buffer or descriptor
- * @ HAL_BE_RX_WBM_ERR_SRC_FW_RX: FW released this buffer or descriptor from the
+ * @HAL_BE_RX_WBM_ERR_SRC_RXDMA: RXDMA released this buffer or descriptor
+ * @HAL_BE_RX_WBM_ERR_SRC_REO: REO released this buffer or descriptor
+ * @HAL_BE_RX_WBM_ERR_SRC_FW_RX: FW released this buffer or descriptor from the
  *				RX path
- * @ HAL_BE_RX_WBM_ERR_SRC_SW_RX: SW released this buffer or descriptor from the
+ * @HAL_BE_RX_WBM_ERR_SRC_SW_RX: SW released this buffer or descriptor from the
  *				RX path
- * @ HAL_BE_RX_WBM_ERR_SRC_TQM : TQM released this buffer or descriptor
- * @ HAL_BE_RX_WBM_ERR_SRC_FW_TX: FW released this buffer or descriptor from the
+ * @HAL_BE_RX_WBM_ERR_SRC_TQM : TQM released this buffer or descriptor
+ * @HAL_BE_RX_WBM_ERR_SRC_FW_TX: FW released this buffer or descriptor from the
  *				RX path
- * @ HAL_BE_RX_WBM_ERR_SRC_SW_TX: SW released this buffer or descriptor from the
+ * @HAL_BE_RX_WBM_ERR_SRC_SW_TX: SW released this buffer or descriptor from the
  *				RX path
  */
 enum hal_be_rx_wbm_error_source {
@@ -323,13 +363,12 @@ static inline uintptr_t hal_rx_wbm_get_desc_va(void *hal_desc)
 {
 	uint64_t va_from_desc;
 
-	va_from_desc = HAL_RX_GET(hal_desc,
-				  WBM2SW_COMPLETION_RING_RX,
-				  BUFFER_VIRT_ADDR_31_0) |
-			(((uint64_t)HAL_RX_GET(hal_desc,
-					       WBM2SW_COMPLETION_RING_RX,
-					       BUFFER_VIRT_ADDR_63_32)) << 32);
-
+	va_from_desc = qdf_le64_to_cpu(HAL_RX_GET(hal_desc,
+				       WBM2SW_COMPLETION_RING_RX,
+				       BUFFER_VIRT_ADDR_31_0) |
+				       (((uint64_t)HAL_RX_GET(hal_desc,
+				       WBM2SW_COMPLETION_RING_RX,
+				       BUFFER_VIRT_ADDR_63_32)) << 32));
 	return (uintptr_t)va_from_desc;
 }
 
@@ -345,10 +384,28 @@ static inline uintptr_t hal_rx_wbm_get_desc_va(void *hal_desc)
 	WBM_RELEASE_RING_LAST_MSDU_MASK) >>		\
 	WBM_RELEASE_RING_LAST_MSDU_LSB)
 
+#define HAL_RX_WBM_BUF_ADDR_39_32_GET(wbm_desc)	\
+	(HAL_RX_BUFFER_ADDR_39_32_GET(&			\
+	(((struct wbm_release_ring_rx *) \
+	wbm_desc)->released_buff_or_desc_addr_info)))
+
+#define HAL_RX_WBM_BUF_ADDR_31_0_GET(wbm_desc)	\
+	(HAL_RX_BUFFER_ADDR_31_0_GET(&			\
+	(((struct wbm_release_ring_rx *) \
+	wbm_desc)->released_buff_or_desc_addr_info)))
+
 #define HAL_RX_WBM_BUF_COOKIE_GET(wbm_desc) \
-	HAL_RX_BUF_COOKIE_GET(&((struct wbm_release_ring *) \
+	HAL_RX_BUF_COOKIE_GET(&((struct wbm_release_ring_rx *) \
 	wbm_desc)->released_buff_or_desc_addr_info)
 
+#define HAL_RX_WBM_COMP_BUF_ADDR_31_0_GET(wbm_desc) \
+	HAL_RX_GET(wbm_desc, WBM2SW_COMPLETION_RING_RX, BUFFER_PHYS_ADDR_31_0)
+
+#define HAL_RX_WBM_COMP_BUF_ADDR_39_32_GET(wbm_desc) \
+	HAL_RX_GET(wbm_desc, WBM2SW_COMPLETION_RING_RX, BUFFER_PHYS_ADDR_39_32)
+
+#define HAL_RX_WBM_COMP_BUF_COOKIE_GET(wbm_desc) \
+	HAL_RX_GET(wbm_desc, WBM2SW_COMPLETION_RING_RX, SW_BUFFER_COOKIE)
 /**
  * hal_rx_msdu_flags_get_be() - Get msdu flags from ring desc
  * @msdu_desc_info_hdl: msdu desc info handle
@@ -434,6 +491,7 @@ hal_rx_msdu_desc_info_get_be(void *desc_addr,
 	msdu_desc_info->msdu_len = HAL_RX_MSDU_PKT_LENGTH_GET(msdu_info);
 }
 
+#ifdef CONFIG_BORON
 /**
  * hal_rx_get_reo_desc_va() - Get Desc virtual address within REO Desc
  * @reo_desc: REO2SW ring descriptor pointer
@@ -444,15 +502,31 @@ static inline uintptr_t hal_rx_get_reo_desc_va(void *reo_desc)
 {
 	uint64_t va_from_desc;
 
-	va_from_desc = HAL_RX_GET(reo_desc,
-				  REO_DESTINATION_RING,
-				  BUFFER_VIRT_ADDR_31_0) |
-		(((uint64_t)HAL_RX_GET(reo_desc,
-				       REO_DESTINATION_RING,
-				       BUFFER_VIRT_ADDR_63_32)) << 32);
+	/* first 64 bits block for VA */
+	va_from_desc = qdf_le64_to_cpu(*(uint64_t *)reo_desc);
 
 	return (uintptr_t)va_from_desc;
 }
+#else
+/**
+ * hal_rx_get_reo_desc_va() - Get Desc virtual address within REO Desc
+ * @reo_desc: REO2SW ring descriptor pointer
+ *
+ * Return: RX descriptor virtual address
+ */
+static inline uintptr_t hal_rx_get_reo_desc_va(void *reo_desc)
+{
+	uint64_t va_from_desc;
+
+	va_from_desc = qdf_le64_to_cpu(HAL_RX_GET(reo_desc,
+				       REO_DESTINATION_RING,
+				       BUFFER_VIRT_ADDR_31_0) |
+				       (((uint64_t)HAL_RX_GET(reo_desc,
+				       REO_DESTINATION_RING,
+				       BUFFER_VIRT_ADDR_63_32)) << 32));
+	return (uintptr_t)va_from_desc;
+}
+#endif
 
 /**
  * hal_rx_sw_exception_get_be() - Get sw_exception bit value from REO Desc
@@ -466,5 +540,89 @@ static inline uintptr_t hal_rx_get_reo_desc_va(void *reo_desc)
 static inline uint8_t hal_rx_sw_exception_get_be(void *reo_desc)
 {
 	return HAL_RX_GET(reo_desc, REO_DESTINATION_RING, SW_EXCEPTION);
+}
+
+#ifdef INTRA_BSS_FWD_OFFLOAD
+/**
+ * hal_rx_tlv_get_dest_chip_pmac_id() - Get destination chip and PMAC ID
+ * @buf: Rx TLV buffer
+ * @d_chip_id: chip id being filled in
+ * @d_chip_pmac_id: chip pmac id being filled in
+ *
+ * Return: void
+ */
+static inline void
+hal_rx_tlv_get_dest_chip_pmac_id(uint8_t *buf,
+				 uint8_t *d_chip_id, uint8_t *d_chip_pmac_id)
+{
+	struct rx_pkt_tlvs *rx_pkt_tlvs = (struct rx_pkt_tlvs *)buf;
+
+	*d_chip_id = HAL_RX_TLV_DEST_CHIP_ID_GET(rx_pkt_tlvs);
+	*d_chip_pmac_id = HAL_RX_TLV_DEST_CHIP_PMAC_ID_GET(rx_pkt_tlvs);
+}
+#endif /* INTRA_BSS_FWD_OFFLOAD */
+
+static inline uint8_t hal_rx_get_reo_push_rsn(void *desc_addr)
+{
+	struct reo_destination_ring *reo_dst_ring;
+
+	reo_dst_ring = (struct reo_destination_ring *)desc_addr;
+	return reo_dst_ring->reo_push_reason;
+}
+
+/**
+ * hal_rx_get_mpdu_msdu_desc_info_be() - get msdu, mpdu, peer meta data info
+ *					 from HAL Desc.
+ * @desc_addr: REO ring descriptor addr
+ * @mpdu_info: pointer to MPDU info
+ * @peer_mdata: pointer to peer meta data info
+ * @msdu_info: pointer to msdu info
+ *
+ * Return: void
+ */
+static inline void
+hal_rx_get_mpdu_msdu_desc_info_be(void *desc_addr,
+				  uint32_t *mpdu_info,
+				  uint32_t *peer_mdata,
+				  uint32_t *msdu_info)
+{
+	struct reo_destination_ring *reo_dst_ring;
+
+	reo_dst_ring = (struct reo_destination_ring *)desc_addr;
+	*mpdu_info = *(uint32_t *)(&reo_dst_ring->rx_mpdu_desc_info_details);
+	*peer_mdata = *((uint32_t *)
+			&reo_dst_ring->rx_mpdu_desc_info_details + 1);
+	*msdu_info = *(uint32_t *)(&reo_dst_ring->rx_msdu_desc_info_details);
+}
+
+/**
+ * hal_rx_wbm_err_mpdu_msdu_info_get_be() - Copies wbm, msdu, mpdu info
+ *                                          from HAL desc
+ * @desc_addr: WBM2SW Rx Error ring descriptor addr
+ * @wbm_err_info: Holds WBM Error info from HAL Rx descriptor
+ * @mpdu_info: Holds MPDU descriptor info from HAL Rx descriptor
+ * @msdu_info: Holds MSDU descriptor info from HAL Rx descriptor
+ * @peer_meta_data: Holds Peer Meta data from HAL Rx descriptor
+ *
+ * This function copies the WBM error information, MSDU desc info,
+ * MPDU Desc info and peer meta data from HAL RX Desc.
+ *
+ * Return: void
+ */
+static inline void
+hal_rx_wbm_err_mpdu_msdu_info_get_be(void *desc_addr,
+				     uint32_t *wbm_err_info,
+				     uint32_t *mpdu_info,
+				     uint32_t *msdu_info,
+				     uint32_t *peer_meta_data)
+{
+	struct wbm2sw_completion_ring_rx *wbm_rx_err_ring;
+
+	wbm_rx_err_ring = (struct wbm2sw_completion_ring_rx *)desc_addr;
+	*msdu_info = *(uint32_t *)&wbm_rx_err_ring->rx_msdu_desc_info_details;
+	*mpdu_info = *(uint32_t *)&wbm_rx_err_ring->rx_mpdu_desc_info_details;
+	*peer_meta_data =
+		*((uint32_t *)&wbm_rx_err_ring->rx_mpdu_desc_info_details + 1);
+	*wbm_err_info = *((uint32_t *)wbm_rx_err_ring + 2);
 }
 #endif /* _HAL_BE_RX_H_ */

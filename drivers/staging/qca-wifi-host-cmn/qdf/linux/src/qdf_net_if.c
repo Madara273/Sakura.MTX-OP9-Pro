@@ -116,6 +116,28 @@ qdf_net_if_release_dev(struct qdf_net_if  *nif)
 
 qdf_export_symbol(qdf_net_if_release_dev);
 
+QDF_STATUS
+qdf_net_if_hold_dev(struct qdf_net_if  *nif)
+{
+	return __qdf_net_if_hold_dev(nif);
+}
+
+qdf_export_symbol(qdf_net_if_hold_dev);
+
+/**
+ * qdf_net_if_is_vlan_dev() - Abstraction of is_vlan_dev API
+ * @nif: network device
+ *
+ * Return: true if network device is vlan else false
+ */
+bool
+qdf_net_if_is_vlan_dev(struct qdf_net_if *nif)
+{
+	return __qdf_net_if_is_vlan_dev(nif);
+}
+
+qdf_export_symbol(qdf_net_if_is_vlan_dev);
+
 /**
  * qdf_net_update_net_device_dev_addr() - update net_device dev_addr
  * @ndev: net_device
@@ -136,3 +158,32 @@ qdf_net_update_net_device_dev_addr(struct net_device *ndev,
 }
 
 qdf_export_symbol(qdf_net_update_net_device_dev_addr);
+
+void qdf_napi_enable(struct napi_struct *napi)
+{
+	__qdf_napi_enable(napi);
+}
+
+qdf_export_symbol(qdf_napi_enable);
+
+void qdf_napi_disable(struct napi_struct *napi)
+{
+	__qdf_napi_disable(napi);
+}
+
+qdf_export_symbol(qdf_napi_disable);
+
+void qdf_netif_napi_add(struct net_device *netdev, struct napi_struct *napi,
+			int (*poll)(struct napi_struct *, int), int weight)
+{
+	__qdf_netif_napi_add(netdev, napi, poll, weight);
+}
+
+qdf_export_symbol(qdf_netif_napi_add);
+
+void qdf_netif_napi_del(struct napi_struct *napi)
+{
+	__qdf_netif_napi_del(napi);
+}
+
+qdf_export_symbol(qdf_netif_napi_del);

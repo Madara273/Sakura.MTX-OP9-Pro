@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -21,6 +22,292 @@
 #include <dp_rx_mon.h>
 #include <dp_mon_filter.h>
 #include <dp_mon.h>
+#ifdef WLAN_LOCAL_PKT_CAPTURE_SUBFILTER
+#include "dp_peer.h"
+#endif
+
+/*
+ * dp_mon_filter_mode_type_to_str
+ * Monitor Filter mode to string
+ */
+int8_t *dp_mon_filter_mode_type_to_str[DP_MON_FILTER_MAX_MODE] = {
+#ifdef QCA_ENHANCED_STATS_SUPPORT
+	"DP MON FILTER ENHACHED STATS MODE",
+#endif /* QCA_ENHANCED_STATS_SUPPORT */
+#ifdef QCA_MCOPY_SUPPORT
+	"DP MON FILTER MCOPY MODE",
+#endif /* QCA_MCOPY_SUPPORT */
+#if defined(ATH_SUPPORT_NAC_RSSI) || defined(ATH_SUPPORT_NAC)
+	"DP MON FILTER SMART MONITOR MODE",
+#endif /* ATH_SUPPORT_NAC_RSSI || ATH_SUPPORT_NAC */
+	"DP_MON FILTER MONITOR MODE",
+#ifdef WLAN_RX_PKT_CAPTURE_ENH
+	"DP MON FILTER RX CAPTURE MODE",
+#endif /* WLAN_RX_PKT_CAPTURE_ENH */
+#ifdef WDI_EVENT_ENABLE
+	"DP MON FILTER PKT LOG FULL MODE",
+	"DP MON FILTER PKT LOG LITE MODE",
+	"DP MON FILTER PKT LOG CBF MODE",
+#ifdef BE_PKTLOG_SUPPORT
+	"DP MON FILTER PKT LOG HYBRID MODE",
+#endif
+#endif /* WDI_EVENT_ENABLE */
+#ifdef QCA_UNDECODED_METADATA_SUPPORT
+	"DP MON FILTER RX UNDECODED METADATA CAPTURE MODE",
+#endif
+};
+
+#if defined(WLAN_PKT_CAPTURE_RX_2_0) || defined(CONFIG_WORD_BASED_TLV) || \
+	defined(WLAN_FEATURE_LOCAL_PKT_CAPTURE)
+static inline
+void dp_mon_filter_show_filter_1(struct htt_rx_ring_tlv_filter *tlv_filter)
+{
+	DP_MON_FILTER_PRINT("rx_hdr_length: %d", tlv_filter->rx_hdr_length);
+	DP_MON_FILTER_PRINT("mgmt_dma_length: %d", tlv_filter->mgmt_dma_length);
+	DP_MON_FILTER_PRINT("ctrl_dma_length: %d", tlv_filter->ctrl_dma_length);
+	DP_MON_FILTER_PRINT("data_dma_length: %d", tlv_filter->data_dma_length);
+}
+#else
+static inline
+void dp_mon_filter_show_filter_1(struct htt_rx_ring_tlv_filter *tlv_filter)
+{
+}
+#endif
+
+void dp_mon_filter_show_filter(struct dp_mon_pdev *mon_pdev,
+			       enum dp_mon_filter_mode mode,
+			       struct dp_mon_filter *filter)
+{
+	struct htt_rx_ring_tlv_filter *tlv_filter = &filter->tlv_filter;
+
+	DP_MON_FILTER_PRINT("[%s]: Valid: %d",
+			    dp_mon_filter_mode_type_to_str[mode],
+			    filter->valid);
+	dp_mon_filter_show_filter_1(tlv_filter);
+	DP_MON_FILTER_PRINT("mpdu_start: %d", tlv_filter->mpdu_start);
+	DP_MON_FILTER_PRINT("msdu_start: %d", tlv_filter->msdu_start);
+	DP_MON_FILTER_PRINT("packet: %d", tlv_filter->packet);
+	DP_MON_FILTER_PRINT("msdu_end: %d", tlv_filter->msdu_end);
+	DP_MON_FILTER_PRINT("mpdu_end: %d", tlv_filter->mpdu_end);
+	DP_MON_FILTER_PRINT("packet_header: %d",
+			    tlv_filter->packet_header);
+	DP_MON_FILTER_PRINT("attention: %d", tlv_filter->attention);
+	DP_MON_FILTER_PRINT("ppdu_start: %d", tlv_filter->ppdu_start);
+	DP_MON_FILTER_PRINT("ppdu_end: %d", tlv_filter->ppdu_end);
+	DP_MON_FILTER_PRINT("ppdu_end_user_stats: %d",
+			    tlv_filter->ppdu_end_user_stats);
+	DP_MON_FILTER_PRINT("ppdu_end_user_stats_ext: %d",
+			    tlv_filter->ppdu_end_user_stats_ext);
+	DP_MON_FILTER_PRINT("ppdu_end_status_done: %d",
+			    tlv_filter->ppdu_end_status_done);
+	DP_MON_FILTER_PRINT("ppdu_start_user_info: %d",
+			    tlv_filter->ppdu_start_user_info);
+	DP_MON_FILTER_PRINT("header_per_msdu: %d", tlv_filter->header_per_msdu);
+	DP_MON_FILTER_PRINT("enable_fp: %d", tlv_filter->enable_fp);
+	DP_MON_FILTER_PRINT("enable_md: %d", tlv_filter->enable_md);
+	DP_MON_FILTER_PRINT("enable_mo: %d", tlv_filter->enable_mo);
+	DP_MON_FILTER_PRINT("fp_mgmt_filter: 0x%x", tlv_filter->fp_mgmt_filter);
+	DP_MON_FILTER_PRINT("mo_mgmt_filter: 0x%x", tlv_filter->mo_mgmt_filter);
+	DP_MON_FILTER_PRINT("fp_ctrl_filter: 0x%x", tlv_filter->fp_ctrl_filter);
+	DP_MON_FILTER_PRINT("mo_ctrl_filter: 0x%x", tlv_filter->mo_ctrl_filter);
+	DP_MON_FILTER_PRINT("fp_data_filter: 0x%x", tlv_filter->fp_data_filter);
+	DP_MON_FILTER_PRINT("mo_data_filter: 0x%x", tlv_filter->mo_data_filter);
+	DP_MON_FILTER_PRINT("md_data_filter: 0x%x", tlv_filter->md_data_filter);
+	DP_MON_FILTER_PRINT("md_mgmt_filter: 0x%x", tlv_filter->md_mgmt_filter);
+	DP_MON_FILTER_PRINT("md_ctrl_filter: 0x%x", tlv_filter->md_ctrl_filter);
+#ifdef QCA_UNDECODED_METADATA_SUPPORT
+	DP_MON_FILTER_PRINT("fp_phy_err: %d", tlv_filter->fp_phy_err);
+	DP_MON_FILTER_PRINT("fp_phy_err_buf_src: %d",
+			    tlv_filter->fp_phy_err_buf_src);
+	DP_MON_FILTER_PRINT("fp_phy_err_buf_dest: %d",
+			    tlv_filter->fp_phy_err_buf_dest);
+	DP_MON_FILTER_PRINT("phy_err_mask: 0x%x", tlv_filter->phy_err_mask);
+	DP_MON_FILTER_PRINT("phy_err_mask_cont: 0x%x",
+			    tlv_filter->phy_err_mask_cont);
+#endif
+	DP_MON_FILTER_PRINT("mon_mac_filter: %d",
+			    tlv_filter->enable_mon_mac_filter);
+}
+
+#ifdef QCA_UNDECODED_METADATA_SUPPORT
+static inline void
+dp_mon_set_fp_phy_err_filter(struct htt_rx_ring_tlv_filter *tlv_filter,
+			     struct dp_mon_filter *mon_filter)
+{
+	if (mon_filter->tlv_filter.phy_err_filter_valid) {
+		tlv_filter->fp_phy_err =
+			mon_filter->tlv_filter.fp_phy_err;
+		tlv_filter->fp_phy_err_buf_src =
+			mon_filter->tlv_filter.fp_phy_err_buf_src;
+		tlv_filter->fp_phy_err_buf_dest =
+			mon_filter->tlv_filter.fp_phy_err_buf_dest;
+		tlv_filter->phy_err_mask =
+			mon_filter->tlv_filter.phy_err_mask;
+		tlv_filter->phy_err_mask_cont =
+			mon_filter->tlv_filter.phy_err_mask_cont;
+		tlv_filter->phy_err_filter_valid =
+			mon_filter->tlv_filter.phy_err_filter_valid;
+	}
+}
+#else
+static inline void
+dp_mon_set_fp_phy_err_filter(struct htt_rx_ring_tlv_filter *tlv_filter,
+			     struct dp_mon_filter *mon_filter)
+{
+}
+#endif
+
+void dp_mon_filter_h2t_setup(struct dp_soc *soc, struct dp_pdev *pdev,
+			     enum dp_mon_filter_srng_type srng_type,
+			     struct dp_mon_filter *filter)
+{
+	int32_t current_mode = 0;
+	struct htt_rx_ring_tlv_filter *tlv_filter = &filter->tlv_filter;
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	/*
+	 * Loop through all the modes.
+	 */
+	for (current_mode = 0; current_mode < DP_MON_FILTER_MAX_MODE;
+						current_mode++) {
+		struct dp_mon_filter *mon_filter =
+			&mon_pdev->filter[current_mode][srng_type];
+		uint32_t src_filter = 0, dst_filter = 0;
+
+		/*
+		 * Check if the correct mode is enabled or not.
+		 */
+		if (!mon_filter->valid)
+			continue;
+
+		filter->valid = true;
+
+		/*
+		 * Set the super bit fields
+		 */
+		src_filter =
+			DP_MON_FILTER_GET(&mon_filter->tlv_filter, FILTER_TLV);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_TLV);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_TLV, dst_filter);
+
+		/*
+		 * Set the filter management filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_FP_MGMT);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_FP_MGMT);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_FP_MGMT, dst_filter);
+
+		/*
+		 * Set the monitor other management filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_MO_MGMT);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_MO_MGMT);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_MO_MGMT, dst_filter);
+
+		/*
+		 * Set the filter pass control filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_FP_CTRL);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_FP_CTRL);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_FP_CTRL, dst_filter);
+
+		/*
+		 * Set the monitor other control filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_MO_CTRL);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_MO_CTRL);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_MO_CTRL, dst_filter);
+
+		/*
+		 * Set the filter pass data filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_FP_DATA);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter,
+					       FILTER_FP_DATA);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter,
+				  FILTER_FP_DATA, dst_filter);
+
+		/*
+		 * Set the monitor other data filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_MO_DATA);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_MO_DATA);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_MO_DATA, dst_filter);
+
+		/*
+		 * Set the monitor direct data filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_MD_DATA);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter,
+					       FILTER_MD_DATA);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter,
+				  FILTER_MD_DATA, dst_filter);
+
+		/*
+		 * Set the monitor direct management filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_MD_MGMT);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_MD_MGMT);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_MD_MGMT, dst_filter);
+
+		/*
+		 * Set the monitor direct management filter.
+		 */
+		src_filter = DP_MON_FILTER_GET(&mon_filter->tlv_filter,
+					       FILTER_MD_CTRL);
+		dst_filter = DP_MON_FILTER_GET(tlv_filter, FILTER_MD_CTRL);
+		dst_filter |= src_filter;
+		DP_MON_FILTER_SET(tlv_filter, FILTER_MD_CTRL, dst_filter);
+
+		dp_mon_set_fp_phy_err_filter(tlv_filter, mon_filter);
+		tlv_filter->enable_mon_mac_filter =
+				mon_filter->tlv_filter.enable_mon_mac_filter;
+		DP_RX_MON_FILTER_SET_RX_HDR_LEN(tlv_filter,
+						mon_filter->tlv_filter);
+		DP_RX_MON_FILTER_SET_WMASK(tlv_filter,
+					   mon_filter->tlv_filter);
+	}
+
+	dp_mon_filter_show_filter(mon_pdev, 0, filter);
+}
+
+/**
+ * dp_update_num_mac_rings() - Update number of MAC rings based on connection
+ *                             mode and DBS check
+ * @soc: DP soc context
+ * @mon_mac_rings: Pointer to variable for number of mac rings
+ *
+ * Return: None
+ */
+static void
+dp_update_num_mac_rings(struct dp_soc *soc, int *mon_mac_rings)
+{
+	if (soc->cdp_soc.ol_ops->get_con_mode &&
+	    soc->cdp_soc.ol_ops->get_con_mode() ==
+	    QDF_GLOBAL_MISSION_MODE &&
+	    (QDF_MONITOR_FLAG_OTHER_BSS & soc->mon_flags)) {
+		*mon_mac_rings = 1;
+	} else {
+		dp_update_num_mac_rings_for_dbs(soc, mon_mac_rings);
+	}
+}
 
 QDF_STATUS
 dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
@@ -31,12 +318,19 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
 	int mac_id;
 	int max_mac_rings = wlan_cfg_get_num_mac_rings(pdev->wlan_cfg_ctx);
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	uint32_t target_type = hal_get_target_type(soc->hal_soc);
+
+	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_BUF &&
+	    dp_mon_mode_local_pkt_capture(soc)) {
+		dp_mon_filter_info("skip rxdma_buf filter cfg for lpc mode");
+		return QDF_STATUS_SUCCESS;
+	}
 
 	/*
 	 * Overwrite the max_mac_rings for the status rings.
 	 */
 	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS)
-		dp_update_num_mac_rings_for_dbs(soc, &max_mac_rings);
+		dp_update_num_mac_rings(soc, &max_mac_rings);
 
 	dp_mon_filter_info("%pK: srng type %d Max_mac_rings %d ",
 			   soc, srng_type, max_mac_rings);
@@ -54,9 +348,16 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
 
 		switch (srng_type) {
 		case DP_MON_FILTER_SRNG_TYPE_RXDMA_BUF:
-			hal_ring_hdl = pdev->rx_mac_buf_ring[lmac_id].hal_srng;
+			if (target_type == TARGET_TYPE_QCN9160) {
+				hal_ring_hdl =
+				soc->rx_refill_buf_ring[lmac_id].hal_srng;
+				ring_buf_size = RX_MONITOR_BUFFER_SIZE;
+			} else {
+				hal_ring_hdl =
+					pdev->rx_mac_buf_ring[lmac_id].hal_srng;
+				ring_buf_size = RX_DATA_BUFFER_SIZE;
+			}
 			hal_ring_type = RXDMA_BUF;
-			ring_buf_size = RX_DATA_BUFFER_SIZE;
 			break;
 
 		case DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS:
@@ -84,9 +385,15 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
 			hal_ring_hdl =
 				soc->rxdma_mon_buf_ring[lmac_id].hal_srng;
 			hal_ring_type = RXDMA_MONITOR_BUF;
-			ring_buf_size = RX_DATA_BUFFER_SIZE;
+			ring_buf_size = RX_MONITOR_BUFFER_SIZE;
 			break;
 
+		case DP_MON_FILTER_SRNG_TYPE_RXMON_DEST:
+			hal_ring_hdl =
+				soc->rxdma_mon_dst_ring[lmac_id].hal_srng;
+			hal_ring_type = RXDMA_MONITOR_DST;
+			ring_buf_size = RX_MONITOR_BUFFER_SIZE;
+			break;
 		default:
 			return QDF_STATUS_E_FAILURE;
 		}
@@ -124,6 +431,26 @@ void dp_mon_filter_reset_enhanced_stats(struct dp_pdev *pdev)
 		mon_ops->mon_filter_reset_enhanced_stats(pdev);
 }
 #endif /* QCA_ENHANCED_STATS_SUPPORT */
+
+#ifdef QCA_UNDECODED_METADATA_SUPPORT
+void dp_mon_filter_setup_undecoded_metadata_mode(struct dp_pdev *pdev)
+{
+	struct dp_mon_ops *mon_ops = NULL;
+
+	mon_ops = dp_mon_ops_get(pdev->soc);
+	if (mon_ops && mon_ops->mon_filter_setup_undecoded_metadata_capture)
+		mon_ops->mon_filter_setup_undecoded_metadata_capture(pdev);
+}
+
+void dp_mon_filter_reset_undecoded_metadata_mode(struct dp_pdev *pdev)
+{
+	struct dp_mon_ops *mon_ops = NULL;
+
+	mon_ops = dp_mon_ops_get(pdev->soc);
+	if (mon_ops && mon_ops->mon_filter_reset_undecoded_metadata_capture)
+		mon_ops->mon_filter_reset_undecoded_metadata_capture(pdev);
+}
+#endif /* QCA_UNDECODED_METADATA_SUPPORT */
 
 #ifdef QCA_MCOPY_SUPPORT
 void dp_mon_filter_setup_mcopy_mode(struct dp_pdev *pdev)
@@ -165,6 +492,15 @@ void dp_mon_filter_reset_smart_monitor(struct dp_pdev *pdev)
 }
 #endif /* ATH_SUPPORT_NAC_RSSI || ATH_SUPPORT_NAC */
 
+void dp_mon_filter_set_reset_mon_mac_filter(struct dp_pdev *pdev, bool val)
+{
+	struct dp_mon_ops *mon_ops = NULL;
+
+	mon_ops = dp_mon_ops_get(pdev->soc);
+	if (mon_ops && mon_ops->mon_filter_set_reset_mon_mac_filter)
+		mon_ops->mon_filter_set_reset_mon_mac_filter(pdev, val);
+}
+
 #ifdef WLAN_RX_PKT_CAPTURE_ENH
 void dp_mon_filter_setup_rx_enh_capture(struct dp_pdev *pdev)
 {
@@ -190,8 +526,26 @@ void dp_mon_filter_setup_mon_mode(struct dp_pdev *pdev)
 	struct dp_mon_ops *mon_ops = NULL;
 
 	mon_ops = dp_mon_ops_get(pdev->soc);
-	if (mon_ops && mon_ops->mon_filter_setup_mon_mode)
-		mon_ops->mon_filter_setup_mon_mode(pdev);
+	if (mon_ops && mon_ops->mon_filter_setup_rx_mon_mode)
+		mon_ops->mon_filter_setup_rx_mon_mode(pdev);
+}
+
+void dp_mon_filter_setup_tx_mon_mode(struct dp_pdev *pdev)
+{
+	struct dp_mon_ops *mon_ops = NULL;
+
+	mon_ops = dp_mon_ops_get(pdev->soc);
+	if (mon_ops && mon_ops->mon_filter_setup_tx_mon_mode)
+		mon_ops->mon_filter_setup_tx_mon_mode(pdev);
+}
+
+void dp_mon_filter_reset_tx_mon_mode(struct dp_pdev *pdev)
+{
+	struct dp_mon_ops *mon_ops = NULL;
+
+	mon_ops = dp_mon_ops_get(pdev->soc);
+	if (mon_ops && mon_ops->mon_filter_reset_tx_mon_mode)
+		mon_ops->mon_filter_reset_tx_mon_mode(pdev);
 }
 
 void dp_mon_filter_reset_mon_mode(struct dp_pdev *pdev)
@@ -199,9 +553,27 @@ void dp_mon_filter_reset_mon_mode(struct dp_pdev *pdev)
 	struct dp_mon_ops *mon_ops = NULL;
 
 	mon_ops = dp_mon_ops_get(pdev->soc);
-	if (mon_ops && mon_ops->mon_filter_reset_mon_mode)
-		mon_ops->mon_filter_reset_mon_mode(pdev);
+	if (mon_ops && mon_ops->mon_filter_reset_rx_mon_mode)
+		mon_ops->mon_filter_reset_rx_mon_mode(pdev);
 }
+
+#if defined(WLAN_PKT_CAPTURE_RX_2_0) || defined(CONFIG_WORD_BASED_TLV) || \
+	defined(WLAN_FEATURE_LOCAL_PKT_CAPTURE)
+void dp_rx_mon_hdr_length_set(uint32_t *msg_word,
+			      struct htt_rx_ring_tlv_filter *tlv_filter)
+{
+	if (!msg_word || !tlv_filter)
+		return;
+
+	HTT_RX_RING_SELECTION_CFG_RX_HDR_LEN_SET(*msg_word,
+						 tlv_filter->rx_hdr_length);
+}
+#else
+void dp_rx_mon_hdr_length_set(uint32_t *msg_word,
+			      struct htt_rx_ring_tlv_filter *tlv_filter)
+{
+}
+#endif
 
 #ifdef WDI_EVENT_ENABLE
 void dp_mon_filter_setup_rx_pkt_log_full(struct dp_pdev *pdev)
@@ -258,7 +630,7 @@ void dp_mon_filter_reset_rx_pktlog_cbf(struct dp_pdev *pdev)
 		mon_ops->mon_filter_reset_rx_pkt_log_cbf(pdev);
 }
 
-#ifdef QCA_WIFI_QCN9224
+#ifdef BE_PKTLOG_SUPPORT
 void dp_mon_filter_setup_pktlog_hybrid(struct dp_pdev *pdev)
 {
 	struct dp_mon_ops *mon_ops = NULL;
@@ -284,11 +656,45 @@ QDF_STATUS dp_mon_filter_update(struct dp_pdev *pdev)
 	struct dp_mon_ops *mon_ops = NULL;
 
 	mon_ops = dp_mon_ops_get(pdev->soc);
-	if (mon_ops && mon_ops->mon_filter_update)
-		return mon_ops->mon_filter_update(pdev);
+	if (!mon_ops) {
+		dp_mon_filter_err("Rx mon filter update failed ops uninitialized");
+		return QDF_STATUS_E_FAILURE;
+	}
 
-	return QDF_STATUS_E_FAILURE;
+	if (mon_ops && mon_ops->rx_mon_filter_update)
+		mon_ops->rx_mon_filter_update(pdev);
+
+	return QDF_STATUS_SUCCESS;
 }
+
+QDF_STATUS dp_tx_mon_filter_update(struct dp_pdev *pdev)
+{
+	struct dp_mon_ops *mon_ops = NULL;
+
+	mon_ops = dp_mon_ops_get(pdev->soc);
+	if (!mon_ops) {
+		dp_mon_filter_err("Tx mon filter update failed ops uninitialized");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (mon_ops && mon_ops->tx_mon_filter_update)
+		mon_ops->tx_mon_filter_update(pdev);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#ifdef QCA_ENHANCED_STATS_SUPPORT
+void dp_mon_filters_reset(struct dp_pdev *pdev)
+{
+	dp_mon_filter_reset_enhanced_stats(pdev);
+	dp_mon_filter_reset_mon_mode(pdev);
+	dp_mon_filter_update(pdev);
+}
+#else
+void dp_mon_filters_reset(struct dp_pdev *pdev)
+{
+}
+#endif
 
 void
 dp_mon_filter_reset_mon_srng(struct dp_soc *soc, struct dp_pdev *pdev,
@@ -298,14 +704,46 @@ dp_mon_filter_reset_mon_srng(struct dp_soc *soc, struct dp_pdev *pdev,
 
 	if (dp_mon_ht2_rx_ring_cfg(soc, pdev, mon_srng_type,
 				   &tlv_filter) != QDF_STATUS_SUCCESS) {
-		dp_mon_filter_err("%pK: Monitor destinatin ring filter setting failed",
+		dp_mon_filter_err("%pK: Monitor destination ring filter setting failed",
 				  soc);
 	}
 }
 
-void dp_mon_filter_set_mon_cmn(struct dp_mon_pdev *mon_pdev,
+/**
+ * dp_mon_filter_adjust() - adjust the mon filters per target basis
+ * @pdev: DP pdev handle
+ * @filter: DP mon filter
+ *
+ * Return: None
+ */
+static inline
+void dp_mon_filter_adjust(struct dp_pdev *pdev, struct dp_mon_filter *filter)
+{
+	struct dp_soc *soc = pdev->soc;
+
+	switch (hal_get_target_type(soc->hal_soc)) {
+	case TARGET_TYPE_KIWI:
+	case TARGET_TYPE_MANGO:
+	case TARGET_TYPE_PEACH:
+	case TARGET_TYPE_WCN7750:
+	case TARGET_TYPE_QCC2072:
+	case TARGET_TYPE_FIG:
+		filter->tlv_filter.msdu_start = 0;
+		filter->tlv_filter.mpdu_end = 0;
+		filter->tlv_filter.packet_header = 0;
+		filter->tlv_filter.attention = 0;
+		dp_htt_rxdma_ring_wmask_cfg(soc, &filter->tlv_filter);
+		break;
+	default:
+		break;
+	}
+}
+
+void dp_mon_filter_set_mon_cmn(struct dp_pdev *pdev,
 			       struct dp_mon_filter *filter)
 {
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
 	filter->tlv_filter.mpdu_start = 1;
 	filter->tlv_filter.msdu_start = 1;
 	filter->tlv_filter.packet = 1;
@@ -331,6 +769,7 @@ void dp_mon_filter_set_mon_cmn(struct dp_mon_pdev *mon_pdev,
 	filter->tlv_filter.mo_ctrl_filter = mon_pdev->mo_ctrl_filter;
 	filter->tlv_filter.mo_data_filter = mon_pdev->mo_data_filter;
 	filter->tlv_filter.offset_valid = false;
+	dp_mon_filter_adjust(pdev, filter);
 }
 
 void dp_mon_filter_set_status_cmn(struct dp_mon_pdev *mon_pdev,
@@ -347,6 +786,7 @@ void dp_mon_filter_set_status_cmn(struct dp_mon_pdev *mon_pdev,
 	filter->tlv_filter.ppdu_end_user_stats = 1;
 	filter->tlv_filter.ppdu_end_user_stats_ext = 1;
 	filter->tlv_filter.ppdu_end_status_done = 1;
+	filter->tlv_filter.ppdu_start_user_info = 1;
 	filter->tlv_filter.enable_fp = 1;
 	filter->tlv_filter.enable_md = 0;
 	filter->tlv_filter.fp_mgmt_filter = FILTER_MGMT_ALL;
@@ -378,6 +818,7 @@ void dp_mon_filter_set_status_cbf(struct dp_pdev *pdev,
 	filter->tlv_filter.ppdu_end_user_stats = 1;
 	filter->tlv_filter.ppdu_end_user_stats_ext = 1;
 	filter->tlv_filter.ppdu_end_status_done = 1;
+	filter->tlv_filter.ppdu_start_user_info = 1;
 	filter->tlv_filter.enable_fp = 1;
 	filter->tlv_filter.enable_md = 0;
 	filter->tlv_filter.fp_mgmt_filter = FILTER_MGMT_ACT_NO_ACK;
@@ -401,6 +842,7 @@ void dp_mon_filter_set_cbf_cmn(struct dp_pdev *pdev,
 	filter->tlv_filter.ppdu_end_user_stats = 0;
 	filter->tlv_filter.ppdu_end_user_stats_ext = 0;
 	filter->tlv_filter.ppdu_end_status_done = 0;
+	filter->tlv_filter.ppdu_start_user_info = 0;
 	filter->tlv_filter.enable_fp = 1;
 	filter->tlv_filter.enable_md = 0;
 	filter->tlv_filter.fp_mgmt_filter = FILTER_MGMT_ACT_NO_ACK;
@@ -408,11 +850,6 @@ void dp_mon_filter_set_cbf_cmn(struct dp_pdev *pdev,
 	filter->tlv_filter.enable_mo = 0;
 }
 
-/**
- * dp_mon_filter_dealloc() - Deallocate the filter objects to be stored in
- * the radio object.
- * @pdev: DP pdev handle
- */
 void dp_mon_filter_dealloc(struct dp_mon_pdev *mon_pdev)
 {
 	enum dp_mon_filter_mode mode;
@@ -429,7 +866,7 @@ void dp_mon_filter_dealloc(struct dp_mon_pdev *mon_pdev)
 	 * Check if the monitor filters are already allocated to the mon_pdev.
 	 */
 	if (!mon_filter) {
-		dp_mon_filter_err("Found NULL memmory for the Monitor filter");
+		dp_mon_filter_err("Found NULL memory for the Monitor filter");
 		return;
 	}
 
@@ -449,11 +886,6 @@ void dp_mon_filter_dealloc(struct dp_mon_pdev *mon_pdev)
 	mon_pdev->filter = NULL;
 }
 
-/**
- * dp_mon_filter_alloc() - Allocate the filter objects to be stored in
- * the radio object.
- * @mon_pdev: Monitor pdev handle
- */
 struct dp_mon_filter **dp_mon_filter_alloc(struct dp_mon_pdev *mon_pdev)
 {
 	struct dp_mon_filter **mon_filter = NULL;
@@ -494,3 +926,465 @@ fail:
 	dp_mon_filter_dealloc(mon_pdev);
 	return NULL;
 }
+
+#ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
+QDF_STATUS dp_mon_set_local_pkt_capture_running(struct dp_mon_pdev *mon_pdev,
+						bool val)
+{
+	if (!mon_pdev) {
+		dp_mon_filter_err("Invalid monitor pdev");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mon_pdev->is_local_pkt_capture_running = val;
+	dp_mon_filter_debug("local_pkt_capture_running is set to %d", val);
+	return QDF_STATUS_SUCCESS;
+}
+
+bool dp_mon_get_is_local_pkt_capture_running(struct cdp_soc_t *cdp_soc,
+					     uint8_t pdev_id)
+{
+	struct dp_soc *soc = (struct dp_soc *)cdp_soc;
+	struct dp_pdev *pdev =
+		dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_mon_pdev *mon_pdev;
+
+	if (!pdev || !pdev->monitor_pdev) {
+		dp_mon_filter_err("Invalid pdev_id %u", pdev_id);
+		return false;
+	}
+
+	mon_pdev = pdev->monitor_pdev;
+
+	return mon_pdev->is_local_pkt_capture_running;
+}
+
+static void
+dp_mon_set_local_pkt_capture_rx_filter(struct dp_pdev *pdev,
+				       struct cdp_monitor_filter *src_filter)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	enum dp_mon_filter_mode mode = DP_MON_FILTER_MONITOR_MODE;
+	enum dp_mon_filter_srng_type srng_type;
+	struct dp_mon_filter dst_filter = {0};
+
+	dst_filter.valid = true;
+	dp_mon_filter_set_status_cmn(mon_pdev, &dst_filter);
+
+	dst_filter.tlv_filter.packet_header = 1;
+	dst_filter.tlv_filter.header_per_msdu =
+			src_filter->mode & MON_FILTER_OTHER ? 0 : 1;
+	dst_filter.tlv_filter.rx_hdr_length = RX_HDR_DMA_LENGTH_256B;
+	if (src_filter->mode & MON_FILTER_PASS) {
+		dst_filter.tlv_filter.fp_mgmt_filter = src_filter->fp_mgmt;
+		dst_filter.tlv_filter.fp_ctrl_filter = src_filter->fp_ctrl;
+		dst_filter.tlv_filter.fp_data_filter = src_filter->fp_data;
+		dst_filter.tlv_filter.enable_fp = 1;
+	}
+	if (src_filter->mode & MON_FILTER_OTHER) {
+		dst_filter.tlv_filter.mo_mgmt_filter = src_filter->mo_mgmt;
+		dst_filter.tlv_filter.mo_ctrl_filter = src_filter->mo_ctrl;
+		dst_filter.tlv_filter.mo_data_filter = src_filter->mo_data;
+		dst_filter.tlv_filter.enable_mo = 1;
+	}
+	dst_filter.tlv_filter.enable_md = 0;
+
+	dp_mon_filter_show_filter(mon_pdev, mode, &dst_filter);
+
+	/* Store the above filter */
+	srng_type = DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS;
+	mon_pdev->filter[mode][srng_type] = dst_filter;
+}
+
+static void dp_mon_clear_local_pkt_capture_rx_filter(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	enum dp_mon_filter_mode mode = DP_MON_FILTER_MONITOR_MODE;
+	enum dp_mon_filter_srng_type srng_type =
+				DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS;
+	struct dp_mon_filter filter = {0};
+
+	mon_pdev->filter[mode][srng_type] = filter;
+}
+
+static void dp_mon_reset_local_pkt_capture_rx_filter(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	enum dp_mon_filter_mode mode = DP_MON_FILTER_MONITOR_MODE;
+	enum dp_mon_filter_srng_type srng_type =
+				DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS;
+	struct dp_mon_filter filter = {0};
+
+	filter.valid = true;
+	mon_pdev->filter[mode][srng_type] = filter;
+	dp_mon_pdev_filter_init(mon_pdev);
+}
+
+#ifdef FEATURE_ML_LOCAL_PKT_CAPTURE
+static inline void
+dp_mon_init_local_pkt_capture_queue(struct dp_pdev *pdev)
+{
+	uint8_t mac_id;
+	struct dp_mon_mac *mon_mac;
+
+	for (mac_id = 0; mac_id < MAX_NUM_LMAC_HW; mac_id++) {
+		mon_mac = dp_get_mon_mac(pdev, mac_id);
+		qdf_spin_lock_bh(&mon_mac->lpc_lock);
+		qdf_nbuf_queue_init(&mon_mac->msdu_queue);
+		qdf_nbuf_queue_init(&mon_mac->mpdu_queue);
+		mon_mac->first_mpdu = true;
+		qdf_spin_unlock_bh(&mon_mac->lpc_lock);
+	}
+}
+
+static inline void
+dp_mon_free_local_pkt_capture_queue(struct dp_pdev *pdev)
+{
+	uint8_t mac_id;
+	struct dp_mon_mac *mon_mac;
+
+	for (mac_id = 0; mac_id < MAX_NUM_LMAC_HW; mac_id++) {
+		mon_mac = dp_get_mon_mac(pdev, mac_id);
+		qdf_spin_lock_bh(&mon_mac->lpc_lock);
+		qdf_nbuf_queue_free(&mon_mac->msdu_queue);
+		qdf_nbuf_queue_free(&mon_mac->mpdu_queue);
+		qdf_spin_unlock_bh(&mon_mac->lpc_lock);
+	}
+}
+#else
+static inline void
+dp_mon_init_local_pkt_capture_queue(struct dp_pdev *pdev)
+{
+	uint8_t mac_id = 0;
+	struct dp_mon_mac *mon_mac;
+
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
+	qdf_spin_lock_bh(&mon_mac->lpc_lock);
+	qdf_nbuf_queue_init(&mon_mac->msdu_queue);
+	qdf_nbuf_queue_init(&mon_mac->mpdu_queue);
+	mon_mac->first_mpdu = true;
+	qdf_spin_unlock_bh(&mon_mac->lpc_lock);
+}
+
+static inline void
+dp_mon_free_local_pkt_capture_queue(struct dp_pdev *pdev)
+{
+	uint8_t mac_id = 0;
+	struct dp_mon_mac *mon_mac;
+
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
+	qdf_spin_lock_bh(&mon_mac->lpc_lock);
+	qdf_nbuf_queue_free(&mon_mac->msdu_queue);
+	qdf_nbuf_queue_free(&mon_mac->mpdu_queue);
+	qdf_spin_unlock_bh(&mon_mac->lpc_lock);
+}
+#endif
+
+QDF_STATUS dp_mon_start_local_pkt_capture(struct cdp_soc_t *cdp_soc,
+					  uint8_t pdev_id,
+					  struct cdp_monitor_filter *filter)
+{
+	bool local_pkt_capture_running;
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(cdp_soc);
+	struct dp_pdev *pdev = dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_mon_pdev *mon_pdev;
+	struct dp_mon_mac *mon_mac;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	uint8_t mac_id = 0;
+
+	if (!pdev) {
+		dp_mon_filter_err("pdev Context is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	mon_pdev = pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
+	local_pkt_capture_running =
+		dp_mon_get_is_local_pkt_capture_running(cdp_soc, pdev_id);
+	if (local_pkt_capture_running) {
+		dp_mon_filter_err("Can't start local pkt capture. Already running");
+		return QDF_STATUS_E_ALREADY;
+	}
+
+	mon_pdev->mon_filter_mode = filter->mode;
+	mon_pdev->fp_mgmt_filter = filter->fp_mgmt;
+	mon_pdev->fp_ctrl_filter = filter->fp_ctrl;
+	mon_pdev->fp_data_filter = filter->fp_data;
+
+#ifdef WLAN_LOCAL_PKT_CAPTURE_SUBFILTER
+	mon_pdev->fp_subfilter.data_tx_frame_filter =
+		filter->fp_subfilter.data_tx_frame_filter;
+	mon_pdev->fp_subfilter.data_rx_frame_filter =
+		filter->fp_subfilter.data_rx_frame_filter;
+	mon_pdev->fp_subfilter.mgmt_tx_frame_filter =
+		filter->fp_subfilter.mgmt_tx_frame_filter;
+	mon_pdev->fp_subfilter.mgmt_rx_frame_filter =
+		filter->fp_subfilter.mgmt_rx_frame_filter;
+	mon_pdev->fp_subfilter.ctrl_tx_frame_filter =
+		filter->fp_subfilter.ctrl_tx_frame_filter;
+	mon_pdev->fp_subfilter.ctrl_rx_frame_filter =
+		filter->fp_subfilter.ctrl_rx_frame_filter;
+	mon_pdev->fp_subfilter.connected_beacon_interval =
+		filter->fp_subfilter.connected_beacon_interval;
+	dp_mon_update_nth_beacon(pdev);
+#endif
+
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
+	dp_mon_filter_setup_tx_mon_mode(pdev);
+	status = dp_tx_mon_filter_update(pdev);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
+		dp_mon_filter_err("local pkt capture set tx filter failed");
+		return status;
+	}
+
+	dp_mon_set_local_pkt_capture_rx_filter(pdev, filter);
+	status = dp_mon_filter_update(pdev);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dp_mon_clear_local_pkt_capture_rx_filter(pdev);
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
+		dp_mon_filter_err("local pkt capture set rx filter failed");
+		return status;
+	}
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
+
+	dp_mon_filter_debug("local pkt capture tx filter set");
+
+	dp_mon_init_local_pkt_capture_queue(pdev);
+	dp_mon_set_local_pkt_capture_running(mon_pdev, true);
+	return status;
+}
+
+QDF_STATUS dp_mon_stop_local_pkt_capture(struct cdp_soc_t *cdp_soc,
+					 uint8_t pdev_id)
+{
+	bool local_pkt_capture_running;
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(cdp_soc);
+	struct dp_pdev *pdev = dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
+	struct dp_mon_pdev *mon_pdev;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct dp_mon_mac *mon_mac;
+	uint8_t mac_id = 0;
+
+	if (!pdev) {
+		dp_mon_filter_err("pdev Context is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	mon_pdev = pdev->monitor_pdev;
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
+	local_pkt_capture_running =
+			dp_mon_get_is_local_pkt_capture_running(cdp_soc, pdev_id);
+	if (!local_pkt_capture_running) {
+		dp_mon_filter_err("Local pkt capture is not running");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	dp_mon_set_local_pkt_capture_running(mon_pdev, false);
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
+	dp_mon_reset_local_pkt_capture_rx_filter(pdev);
+	status = dp_mon_filter_update(pdev);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		dp_mon_filter_err("local pkt capture set rx filter failed");
+		qdf_spin_unlock_bh(&mon_mac->mon_lock);
+		return status;
+	}
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
+
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
+	dp_mon_filter_reset_tx_mon_mode(pdev);
+	dp_tx_mon_filter_update(pdev);
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
+	dp_mon_filter_debug("local pkt capture stopped");
+
+	dp_mon_free_local_pkt_capture_queue(pdev);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#ifdef WLAN_LOCAL_PKT_CAPTURE_SUBFILTER
+static bool
+dp_mon_is_connected_bssid(struct dp_pdev *pdev, uint8_t *bssid)
+{
+	bool result = false;
+	struct dp_mon_mac *mon_mac = dp_get_mon_mac(pdev, 0);
+	struct dp_peer *peer = dp_peer_get_ref_by_id(pdev->soc,
+							mon_mac->peer_id,
+							DP_MOD_ID_TX_CAPTURE);
+	if (!peer)
+		return false;
+
+	if (peer->valid && peer->link_peers->is_valid) {
+		qdf_spinlock_acquire(&peer->peer_info_lock);
+		result = !qdf_mem_cmp(peer->link_peers[0].mac_addr.raw, bssid,
+				     QDF_MAC_ADDR_SIZE);
+		qdf_spinlock_release(&peer->peer_info_lock);
+	} else {
+		qdf_spinlock_acquire(&peer->peer_info_lock);
+		result = !qdf_mem_cmp(peer->mac_addr.raw, bssid,
+				     QDF_MAC_ADDR_SIZE);
+		qdf_spinlock_release(&peer->peer_info_lock);
+	}
+	dp_peer_unref_delete(peer, DP_MOD_ID_TX_CAPTURE);
+	return result;
+}
+
+bool dp_mon_is_mgmt_filter_en(struct dp_pdev *pdev,
+			      struct ieee80211_frame *dot11hdr,
+			      qdf_nbuf_t buf, uint8_t direction)
+{
+	bool connected_bssid = false;
+	uint8_t subtype;
+	static uint32_t bcn_cnt;
+	enum dp_mon_mgmt_frame_type mgmt_filter;
+	enum dp_mon_mgmt_frame_type frame_type = DP_MON_MGMT_MAX_FILTER;
+	struct dp_mon_subfilter *filter = &pdev->monitor_pdev->fp_subfilter;
+	struct dp_mon_mac *mon_mac =  dp_get_mon_mac(pdev, 0);
+	uint64_t filter_mask;
+
+	if (direction == IEEE80211_FC1_DIR_TODS)
+		mgmt_filter = filter->mgmt_tx_frame_filter;
+	else
+		mgmt_filter = filter->mgmt_rx_frame_filter;
+
+	if (mgmt_filter) {
+		if (mgmt_filter == DP_MON_MGMT_FRAME_TYPE_ALL) {
+			if (!filter->connected_beacon_interval)
+				return true;
+			filter_mask = DP_MON_MGMT_MAX_FILTER - 1;
+		} else {
+			filter_mask = mgmt_filter;
+		}
+
+		subtype = dot11hdr->i_fc[0] & QDF_IEEE80211_FC0_SUBTYPE_MASK;
+		connected_bssid = dp_mon_is_connected_bssid(pdev,
+							    dot11hdr->i_addr3);
+
+		if (subtype != QDF_IEEE80211_FC0_SUBTYPE_BEACON) {
+			frame_type = DP_MON_MGMT_CONNECT_NO_BEACON;
+		} else if (subtype == QDF_IEEE80211_FC0_SUBTYPE_BEACON &&
+			   connected_bssid) {
+			if (filter->connected_beacon_interval) {
+				if (bcn_cnt >= mon_mac->nth_beacon) {
+					frame_type = DP_MON_MGMT_CONNECT_BEACON;
+					bcn_cnt = 0;
+				} else {
+					bcn_cnt++;
+				}
+			} else {
+				frame_type = DP_MON_MGMT_CONNECT_BEACON;
+			}
+		} else if (subtype == QDF_IEEE80211_FC0_SUBTYPE_BEACON) {
+			frame_type = DP_MON_MGMT_CONNECT_SCAN_BEACON;
+		}
+
+		if (filter_mask & frame_type)
+			return true;
+	}
+	return false;
+}
+
+bool dp_mon_is_ctrl_filter_en(struct dp_pdev *pdev,
+			      struct ieee80211_frame *dot11hdr,
+			      uint8_t direction)
+{
+	uint8_t subtype;
+	enum dp_mon_ctrl_frame_type ctrl_filter;
+	enum dp_mon_ctrl_frame_type ctrl_frame_type = DP_MON_CTRL_MAX_FILTER;
+	struct dp_mon_subfilter *filter = &pdev->monitor_pdev->fp_subfilter;
+
+	if (direction == IEEE80211_FC1_DIR_TODS)
+		ctrl_filter = filter->ctrl_tx_frame_filter;
+	else
+		ctrl_filter = filter->ctrl_rx_frame_filter;
+
+	if (ctrl_filter) {
+		if (ctrl_filter == DP_MON_CTRL_FRAME_TYPE_ALL)
+			return true;
+
+		subtype = dot11hdr->i_fc[0] & QDF_IEEE80211_FC0_SUBTYPE_MASK;
+
+		if (subtype == QDF_IEEE80211_FC0_SUBTYPE_TRIGGER)
+			ctrl_frame_type = DP_MON_CTRL_TRIGGER_FRAME;
+
+		if (ctrl_frame_type & ctrl_filter)
+			return true;
+	}
+	return false;
+}
+
+bool dp_mon_is_data_filter_en(struct dp_pdev *pdev,
+			      struct ieee80211_frame *dot11hdr,
+			      qdf_nbuf_t nbuf,
+			      uint8_t direction)
+{
+	uint8_t subtype;
+	enum dp_mon_data_frame_type data_filter;
+	enum dp_mon_data_frame_type data_frame_type = DP_MON_DATA_MAX_FILTER;
+	struct dp_mon_subfilter *filter = &pdev->monitor_pdev->fp_subfilter;
+
+	if (direction == IEEE80211_FC1_DIR_TODS)
+		data_filter = filter->data_tx_frame_filter;
+	else
+		data_filter = filter->data_rx_frame_filter;
+
+	if (data_filter) {
+		if (data_filter == DP_MON_DATA_FRAME_TYPE_ALL)
+			return true;
+
+		subtype = dot11hdr->i_fc[0] & QDF_IEEE80211_FC0_SUBTYPE_MASK;
+		if (subtype == QDF_IEEE80211_FC0_SUBTYPE_QOS_NULL) {
+			data_frame_type = DP_MON_DATA_FRAME_QOS_NULL;
+		} else if (qdf_nbuf_dot11_is_ipv4_arp_pkt(nbuf)) {
+			data_frame_type = DP_MON_DATA_FRAME_TYPE_ARP;
+		} else if (qdf_nbuf_dot11_is_ipv4_eapol_pkt(nbuf)) {
+			data_frame_type = DP_MON_DATA_FRAME_TYPE_EAPOL;
+		} else if (qdf_nbuf_dot11_is_ipv4_tcp_pkt(nbuf) ||
+			qdf_nbuf_dot11_is_ipv6_tcp_pkt(nbuf)) {
+			if (qdf_nbuf_dot11_data_is_tcp_syn(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_TCP_SYN;
+			else if (qdf_nbuf_dot11_data_is_tcp_syn_ack(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_TCP_SYNACK;
+			else if (qdf_nbuf_dot11_data_is_tcp_fin(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_TCP_FIN;
+			else if (qdf_nbuf_dot11_data_is_tcp_fin_ack(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_TCP_FINACK;
+			else if (qdf_nbuf_dot11_data_is_tcp_ack(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_TCP_ACK;
+			else if (qdf_nbuf_dot11_data_is_tcp_rst(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_TCP_RST;
+		} else if (qdf_nbuf_dot11_is_ipv4_pkt(nbuf)) {
+			if (qdf_nbuf_dot11_is_ipv4_dhcp_pkt(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_DHCPV4;
+			else if (qdf_nbuf_dot11_is_icmp_pkt(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_ICMPV4;
+			else if (qdf_nbuf_dot11_data_is_dns_query(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_DNSV4;
+			else if (qdf_nbuf_dot11_data_is_dns_response(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_DNSV4;
+		} else if (qdf_nbuf_dot11_is_ipv6_pkt(nbuf)) {
+			if (qdf_nbuf_dot11_is_ipv6_dhcp_pkt(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_DHCPV6;
+			else if (qdf_nbuf_dot11_is_icmpv6_pkt(nbuf))
+				data_frame_type =
+				DP_MON_DATA_FRAME_TYPE_ICMPV6;
+		}
+
+		if (data_frame_type & data_filter)
+			return true;
+	}
+	return false;
+}
+#endif /* WLAN_LOCAL_PKT_CAPTURE_SUBFILTER */
+#endif /* WLAN_FEATURE_LOCAL_PKT_CAPTURE */

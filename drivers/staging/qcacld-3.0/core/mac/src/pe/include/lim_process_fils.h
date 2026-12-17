@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -16,10 +17,14 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
+#ifndef __LIM_PROCESS_FILS_H
+#define __LIM_PROCESS_FILS_H
+
 #include <cds_api.h>
 #include <lim_global.h>
 #include <ani_global.h>
 #include <lim_ser_des_utils.h>
+#include <lim_security_utils.h>
 
 #ifdef WLAN_FEATURE_FILS_SK
 
@@ -49,6 +54,55 @@ bool lim_process_fils_auth_frame2(struct mac_context *mac_ctx,
  */
 void lim_add_fils_data_to_auth_frame(struct pe_session *session, uint8_t *body);
 
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+/**
+ * lim_process_fils_auth_frame1()- This API processes fils data from auth req
+ * @mac_ctx: mac context
+ * @session: PE session
+ * @rx_auth_frm_body: pointer to auth frame
+ * @peer_mac_addr: mac address for peer
+ *
+ * Return: true if FILS data needs to be processed else false
+ */
+bool lim_process_fils_auth_frame1(struct mac_context *mac_ctx,
+				  struct pe_session *pe_session,
+				  tSirMacAuthFrameBody *rx_auth_frm_body,
+				  tSirMacAddr peer_mac_addr);
+
+/**
+ * lim_add_fils_data_to_auth_rsp_frame()- This API adds FILS data to auth frame.
+ * Following will be added in this.
+ *     1. RSNIE
+ *     2. SNonce
+ *     3. Session
+ *     4. Wrapped data
+ *
+ * @session: PE session
+ * @body: pointer to auth frame where data needs to be added
+ * @peer_mac_addr: mac address for peer
+ *
+ * Return: None
+ */
+void lim_add_fils_data_to_auth_rsp_frame(struct pe_session *session,
+					 uint8_t *body,
+					 tSirMacAddr peer_mac_addr);
+
+#else
+static inline bool
+lim_process_fils_auth_frame1(struct mac_context *mac_ctx,
+			     struct pe_session *pe_session,
+			     tSirMacAuthFrameBody *rx_auth_frm_body,
+			     tSirMacAddr peer_mac_addr)
+{
+	return true;
+}
+
+static inline void
+lim_add_fils_data_to_auth_rsp_frame(struct pe_session *session,
+				    uint8_t *body,
+				    tSirMacAddr peer_mac_addr)
+{ }
+#endif
 /**
  * lim_is_valid_fils_auth_frame()- This API checks whether auth frame is a
  * valid frame.
@@ -99,13 +153,16 @@ void lim_update_fils_config(struct mac_context *mac_ctx,
  * @mac_ctx: mac context
  * @auth_frame: pointer to auth frame
  * @session: PE session
+ * @frame_len: Length of FILS frame
+ * @peer_mac_addr: Mac Address of Peer Station
  *
  * Return: length of fils data
  */
 QDF_STATUS lim_create_fils_auth_data(struct mac_context *mac_ctx,
 				     tpSirMacAuthFrameBody auth_frame,
 				     struct pe_session *session,
-				     uint32_t *frame_len);
+				     uint32_t *frame_len,
+				     tSirMacAddr peer_mac_addr);
 
 /**
  * lim_increase_fils_sequence_number: this API increases fils sequence number in
@@ -202,6 +259,31 @@ static inline bool lim_is_fils_connection(struct pe_session *pe_session)
 	return false;
 }
 
+static inline struct pe_fils_session *
+lim_get_fils_info(struct pe_session *pe_session,
+		  tSirMacAddr peer_mac_addr)
+{
+	struct tLimPreAuthNode *sta_pre_auth_ctx;
+
+	if (LIM_IS_AP_ROLE(pe_session) && peer_mac_addr) {
+		/*
+		 * Extract pre-auth context for the STA
+		 */
+		sta_pre_auth_ctx = lim_search_pre_auth_list(pe_session->mac_ctx,
+							    peer_mac_addr);
+
+		if (!sta_pre_auth_ctx) {
+			pe_debug("No preauth node created for "
+				 QDF_MAC_ADDR_FMT,
+				 QDF_MAC_ADDR_REF(peer_mac_addr));
+			return NULL;
+		}
+		return sta_pre_auth_ctx->fils_info;
+	} else {
+		return pe_session->fils_info;
+	}
+}
+
 /**
  * lim_verify_fils_params_assoc_rsp() - Verify FILS params in assoc rsp
  * @mac_ctx: Mac context
@@ -249,7 +331,8 @@ static inline
 QDF_STATUS lim_create_fils_auth_data(struct mac_context *mac_ctx,
 				     tpSirMacAuthFrameBody auth_frame,
 				     struct pe_session *session,
-				     uint32_t *frame_len);
+				     uint32_t *frame_len,
+				     tSirMacAddr peer_mac_addr);
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -281,19 +364,166 @@ static inline QDF_STATUS aead_encrypt_assoc_req(struct mac_context *mac_ctx,
 }
 
 static inline QDF_STATUS aead_decrypt_assoc_rsp(struct mac_context *mac_ctx,
-				  struct pe_session *session,
-				  tDot11fAssocResponse *ar,
-				  uint8_t *p_frame, uint32_t *n_frame)
+						struct pe_session *session,
+						tDot11fAssocResponse *ar,
+						uint8_t *p_frame,
+						uint32_t *n_frame)
 {
 	return QDF_STATUS_SUCCESS;
 }
 
-static inline bool lim_verify_fils_params_assoc_rsp(struct mac_context *mac_ctx,
-			struct pe_session *session_entry,
-			tpSirAssocRsp assoc_rsp,
-			tLimMlmAssocCnf *assoc_cnf)
+static inline bool
+lim_verify_fils_params_assoc_rsp(struct mac_context *mac_ctx,
+				 struct pe_session *session_entry,
+				 tpSirAssocRsp assoc_rsp,
+				 tLimMlmAssocCnf *assoc_cnf)
 
 {
 	return true;
 }
+#endif /* WLAN_FEATURE_FILS_SK */
+
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+/**
+ * lim_cache_fils_key() - Cache FILS temporal key for FILS connection.
+ * @pe_session: PE Session
+ * @unicast: 1 for unicast, 0 for broadcast.
+ * @key_id: Index on which key needs to cached.
+ * @key_length: Length of temporal key to be cached.
+ * @key: Key to be cached.
+ * @mac_addr: MAC Address for peer.
+ *
+ * Return: QDF_STATUS
+ */
+
+QDF_STATUS lim_cache_fils_key(struct pe_session *pe_session, bool unicast,
+			      uint8_t key_id, uint16_t key_length,
+			      uint8_t *key, struct qdf_mac_addr *mac_addr);
+
+/**
+ * lim_set_fils_key() - Set FILS temporal key for FILS connection.
+ * @pe_session: PE Session
+ * @unicast: 1 for unicast, 0 for broadcast.
+ * @key_idx: Index on which key needs to cached.
+ * @mac_addr: MAC Address for peer.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS lim_set_fils_key(struct pe_session *pe_session, bool unicast,
+			    uint8_t key_idx);
+
+/**
+ * lim_install_fils_key() - Install FILS temporal key for FILS connection.
+ * @pe_session: PE Session
+ * @mac_addr: MAC Address for peer.
+ *
+ * Return: QDF_STATUS
+ */
+
+QDF_STATUS lim_install_fils_key(struct pe_session *pe_session,
+				const void *mac_addr);
+/**
+ * aead_encrypt_assoc_rsp() - Encrypt FILS IE's in Assoc Response
+ * @mac_ctx: mac context
+ * @pe_session: PE session
+ * @frame: packed frame buffer
+ * @payload: length of @frame
+ * @peer_addr Peer Mac Address of STA
+ *
+ * This API is used to encrypt all the IEs present after FILS session IE
+ * in Association response frame
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS aead_encrypt_assoc_rsp(struct mac_context *mac_ctx,
+				  struct pe_session *pe_session,
+				  uint8_t *frame, uint32_t *payload,
+				  tSirMacAddr peer_addr);
+
+/**
+ * aead_decrypt_assoc_req() - API for AEAD decryption in FILS connection
+ * @mac_ctx: MAC context
+ * @session: PE session
+ * @assoc_req: Assoc Request frame structure
+ * @p_frame: frame buffer received
+ * @n_frame: length of @p_frame
+ * @peer_addr Peer Mac Address of STA
+ *
+ * This API is used to decrypt the AEAD encrypted part of FILS Assoc Request
+ * and populate the decrypted FILS IE's to Assoc request frame structure.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS aead_decrypt_assoc_req(struct mac_context *mac_ctx,
+				  struct pe_session *session,
+				  tDot11fAssocRequest *assoc_req,
+				  uint8_t *p_frame, uint32_t *n_frame,
+				  tSirMacAddr peer_mac_addr);
+/**
+ * lim_verify_fils_params_assoc_req() - Verify FILS params in assoc request
+ * @mac_ctx: Mac context
+ * @session_entry: PE session
+ * @assoc_req: Assoc request received
+ * @peer_mac_addr: Peer Mac Address
+ *
+ * This API is used to match FILS params received in Assoc request
+ * with Assoc params received/derived at the Authentication stage
+ *
+ * Return: True, if successfully matches. False, otherwise
+ */
+bool lim_verify_fils_params_assoc_req(struct mac_context *mac_ctx,
+				      struct pe_session *session_entry,
+				      tpSirAssocReq assoc_req,
+				      tSirMacAddr peer_mac_addr);
+
+#else
+static inline QDF_STATUS lim_cache_fils_key(struct pe_session *pe_session,
+					    bool unicast, uint8_t key_id,
+					    uint16_t key_length, uint8_t *key,
+					    struct qdf_mac_addr *mac_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS lim_set_fils_key(struct pe_session *pe_session,
+					  bool unicast, uint8_t key_idx)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS lim_install_fils_key(struct pe_session *pe_session,
+					       const void *mac_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS aead_encrypt_assoc_rsp(struct mac_context *mac_ctx,
+						struct pe_session *pe_session,
+						uint8_t *frame,
+						uint32_t *payload,
+						tSirMacAddr peer_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS aead_decrypt_assoc_req(struct mac_context *mac_ctx,
+						struct pe_session *session,
+						tDot11fAssocRequest *assoc_req,
+						uint8_t *p_frame,
+						uint32_t *n_frame,
+						tSirMacAddr peer_addr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline bool
+lim_verify_fils_params_assoc_req(struct mac_context *mac_ctx,
+				 struct pe_session *session_entry,
+				 tpSirAssocReq assoc_req,
+				 tSirMacAddr peer_mac_addr)
+
+{
+	return true;
+}
+#endif /* WLAN_FEATURE_FILS_SK_SAP */
 #endif

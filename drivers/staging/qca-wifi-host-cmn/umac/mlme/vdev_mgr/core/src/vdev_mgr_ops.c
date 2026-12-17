@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -26,6 +26,7 @@
 #include "vdev_mgr_ops.h"
 #include <wlan_objmgr_vdev_obj.h>
 #include <wlan_vdev_mlme_api.h>
+#include <wlan_pdev_mlme.h>
 #include <wlan_mlme_dbg.h>
 #include <wlan_vdev_mgr_tgt_if_tx_api.h>
 #include <target_if.h>
@@ -39,14 +40,23 @@
 #include <cdp_txrx_ctrl.h>
 #ifdef WLAN_FEATURE_11BE_MLO
 #include <wlan_mlo_mgr_ap.h>
+#include <wlan_mlo_link_recfg.h>
 #endif
 #include <wlan_vdev_mgr_utils_api.h>
+#include <wlan_vdev_mgr_api.h>
+#ifdef WLAN_FEATURE_LL_LT_SAP
+#include "wlan_ll_sap_api.h"
+#endif
+#include "wlan_policy_mgr_api.h"
+#include "wlan_mlme_vdev_mgr_interface.h"
+#include "wlan_cm_api.h"
+#include "wlan_mlo_mgr_link_switch.h"
 
 #ifdef QCA_VDEV_STATS_HW_OFFLOAD_SUPPORT
 /**
  * vdev_mgr_alloc_vdev_stats_id() - Allocate vdev stats id for vdev
- * @vdev - pointer to vdev
- * @param - pointer to vdev create params
+ * @vdev: pointer to vdev
+ * @param: pointer to vdev create params
  *
  * Return: none
  */
@@ -78,8 +88,8 @@ static void vdev_mgr_alloc_vdev_stats_id(struct wlan_objmgr_vdev *vdev,
 
 /**
  * vdev_mgr_reset_vdev_stats_id() -Reset vdev stats id
- * @vdev - pointer to vdev
- * @vdev_stats_id - Value of vdev_stats_id
+ * @vdev: pointer to vdev
+ * @vdev_stats_id: Value of vdev_stats_id
  *
  * Return: none
  */
@@ -112,6 +122,42 @@ static void vdev_mgr_reset_vdev_stats_id(struct wlan_objmgr_vdev *vdev,
 					 uint8_t vdev_stats_id)
 {}
 #endif /* QCA_VDEV_STATS_HW_OFFLOAD_SUPPORT */
+
+#ifdef WLAN_FEATURE_11BE_MLO
+static inline void
+vdev_mgr_param_mld_mac_addr_copy(struct wlan_objmgr_vdev *vdev,
+				 struct vdev_create_params *param)
+{
+	WLAN_ADDR_COPY(param->mlo_mac, wlan_vdev_mlme_get_mldaddr(vdev));
+}
+#else /* WLAN_FEATURE_11BE_MLO */
+static inline void
+vdev_mgr_param_mld_mac_addr_copy(struct wlan_objmgr_vdev *vdev,
+				 struct vdev_create_params *param)
+{
+}
+#endif /* WLAN_FEATURE_11BE_MLO */
+
+#if defined(FEATURE_WLAN_SUPPORT_P2P_R2) || defined(FEATURE_WLAN_SUPPORT_PCC)
+/**
+ * vdev_mgr_update_wfd_mode() - update WFD mode in VDEV parameters
+ * @vdev: pointer to VDEV object
+ * @param: pointer to VDEV create parameter
+ *
+ * Return: none
+ */
+static void vdev_mgr_update_wfd_mode(struct wlan_objmgr_vdev *vdev,
+				     struct vdev_create_params *param)
+{
+	param->wfd_mode = vdev->vdev_mlme.wfd_mode;
+}
+#else
+static inline void
+vdev_mgr_update_wfd_mode(struct wlan_objmgr_vdev *vdev,
+			 struct vdev_create_params *param)
+{
+}
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 || FEATURE_WLAN_SUPPORT_PCC */
 
 static QDF_STATUS vdev_mgr_create_param_update(
 					struct vdev_mlme_obj *mlme_obj,
@@ -147,9 +193,8 @@ static QDF_STATUS vdev_mgr_create_param_update(
 	vdev_mgr_alloc_vdev_stats_id(vdev, param);
 	param->vdev_stats_id_valid =
 	((param->vdev_stats_id != CDP_INVALID_VDEV_STATS_ID) ? true : false);
-#ifdef WLAN_FEATURE_11BE_MLO
-	WLAN_ADDR_COPY(param->mlo_mac, wlan_vdev_mlme_get_mldaddr(vdev));
-#endif
+	vdev_mgr_param_mld_mac_addr_copy(vdev, param);
+	vdev_mgr_update_wfd_mode(vdev, param);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -235,6 +280,26 @@ vdev_mgr_set_cur_chan_punc_bitmap(struct wlan_channel *des_chan,
 #endif
 
 #ifdef WLAN_FEATURE_11BE_MLO
+
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+/**
+ * vdev_mgr_start_param_update_linkid() -Update link id
+ * @vdev: pointer to vdev
+ * @param: vdev start parameter
+ *
+ * Return: none
+ */
+static inline void
+vdev_mgr_start_param_update_linkid(struct wlan_objmgr_vdev *vdev,
+				   struct vdev_start_params *param)
+{
+	param->mlo_flags.mlo_ieee_link_id_valid = 1;
+	param->link_id = wlan_vdev_get_link_id(vdev);
+}
+#else
+#define vdev_mgr_start_param_update_linkid(vdev, param)
+#endif
+
 #ifdef WLAN_MCAST_MLO
 static inline void
 vdev_mgr_start_param_update_mlo_mcast(struct wlan_objmgr_vdev *vdev,
@@ -247,6 +312,68 @@ vdev_mgr_start_param_update_mlo_mcast(struct wlan_objmgr_vdev *vdev,
 #define vdev_mgr_start_param_update_mlo_mcast(vdev, param)
 #endif
 
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
+static QDF_STATUS
+mlo_ap_append_bridge_vdevs(struct wlan_objmgr_vdev *vdev,
+			   struct mlo_vdev_start_partner_links *mlo_ptr,
+			   uint8_t p_idx)
+{
+	struct wlan_objmgr_vdev *bridge_vdev_list[WLAN_UMAC_MLO_MAX_BRIDGE_VDEVS] = {NULL};
+	struct wlan_objmgr_pdev *pdev;
+	uint16_t num_links = 0;
+	uint8_t i = 0;
+
+	if (!vdev || !mlo_ptr)
+		return QDF_STATUS_E_FAILURE;
+
+	if (p_idx > WLAN_UMAC_MLO_MAX_VDEVS)
+		return QDF_STATUS_E_FAILURE;
+
+	mlo_ap_get_bridge_vdev_list(vdev, &num_links, bridge_vdev_list);
+	if (!num_links)
+		return QDF_STATUS_SUCCESS;
+
+	if (num_links > QDF_ARRAY_SIZE(bridge_vdev_list)) {
+		mlme_err("Invalid number of VDEVs under AP-MLD num_links:%u",
+			 num_links);
+		for (i = 0; i < QDF_ARRAY_SIZE(bridge_vdev_list); i++)
+			mlo_release_vdev_ref(bridge_vdev_list[i]);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	for (i = 0; i < WLAN_UMAC_MLO_MAX_BRIDGE_VDEVS; i++) {
+		if (bridge_vdev_list[i] == vdev) {
+			mlo_release_vdev_ref(bridge_vdev_list[i]);
+			continue;
+		}
+
+		pdev = wlan_vdev_get_pdev(bridge_vdev_list[i]);
+		mlo_ptr->partner_info[p_idx].vdev_id =
+			wlan_vdev_get_id(bridge_vdev_list[i]);
+		mlo_ptr->partner_info[p_idx].hw_mld_link_id =
+			wlan_mlo_get_pdev_hw_link_id(pdev);
+		mlo_ptr->partner_info[p_idx].is_bridge_vdev =
+			wlan_vdev_mlme_is_mlo_bridge_vdev(bridge_vdev_list[i]);
+		qdf_mem_copy(mlo_ptr->partner_info[p_idx].mac_addr,
+			     wlan_vdev_mlme_get_macaddr(bridge_vdev_list[i]),
+			     QDF_MAC_ADDR_SIZE);
+		mlo_release_vdev_ref(bridge_vdev_list[i]);
+		p_idx++;
+	}
+	mlo_ptr->num_links = p_idx;
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static inline QDF_STATUS
+mlo_ap_append_bridge_vdevs(struct wlan_objmgr_vdev *vdev,
+			   struct mlo_vdev_start_partner_links *mlo_ptr,
+			   uint8_t p_idx)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 static void
 vdev_mgr_start_param_update_mlo_partner(struct wlan_objmgr_vdev *vdev,
 					struct vdev_start_params *param)
@@ -256,8 +383,13 @@ vdev_mgr_start_param_update_mlo_partner(struct wlan_objmgr_vdev *vdev,
 	struct wlan_objmgr_vdev *vdev_list[WLAN_UMAC_MLO_MAX_VDEVS] = {NULL};
 	uint16_t num_links = 0;
 	uint8_t i = 0, p_idx = 0;
+	QDF_STATUS status;
 
-	mlo_ap_get_vdev_list(vdev, &num_links, vdev_list);
+	if (wlan_vdev_mlme_is_mlo_bridge_vdev(vdev))
+		mlo_ap_get_vdev_list_no_flag(vdev, &num_links, vdev_list);
+	else
+		mlo_ap_get_vdev_list(vdev, &num_links, vdev_list);
+
 	if (!num_links) {
 		mlme_err("No VDEVs under AP-MLD");
 		return;
@@ -289,6 +421,10 @@ vdev_mgr_start_param_update_mlo_partner(struct wlan_objmgr_vdev *vdev,
 		p_idx++;
 	}
 	mlo_ptr->num_links = p_idx;
+
+	status = mlo_ap_append_bridge_vdevs(vdev, mlo_ptr, p_idx);
+	if (QDF_IS_STATUS_ERROR(status))
+		mlo_err("failed to append bridge vdev to partner link list");
 }
 
 static void
@@ -303,7 +439,8 @@ vdev_mgr_start_param_update_mlo(struct vdev_mlme_obj *mlme_obj,
 		return;
 	}
 
-	if (!wlan_vdev_mlme_is_mlo_vdev(vdev))
+	if (!wlan_vdev_mlme_is_mlo_vdev(vdev) &&
+	    !wlan_vdev_mlme_is_mlo_bridge_vdev(vdev))
 		return;
 
 	param->mlo_flags.mlo_enabled = 1;
@@ -312,10 +449,36 @@ vdev_mgr_start_param_update_mlo(struct vdev_mlme_obj *mlme_obj,
 	    !wlan_vdev_mlme_is_mlo_link_vdev(vdev))
 		param->mlo_flags.mlo_assoc_link = 1;
 
-	vdev_mgr_start_param_update_mlo_mcast(vdev, param);
+	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_STA_MODE &&
+	    wlan_vdev_mlme_is_mlo_link_vdev(vdev)) {
+		if (wlan_cm_is_link_add_connecting(vdev) ||
+		    mlo_mgr_is_link_add_link_switch(vdev)) {
+			param->mlo_flags.mlo_link_add = 1;
+			if (mlo_link_recfg_is_start_as_active(vdev))
+				param->mlo_flags.start_as_active = 1;
+			mlme_debug("vdev mlo_link_add flag set 1 start_as_active %d",
+				   param->mlo_flags.start_as_active);
+		}
+	}
 
-	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_SAP_MODE)
+	if ((wlan_vdev_mlme_get_opmode(vdev) == QDF_STA_MODE) &&
+	    wlan_vdev_mlme_cap_get(vdev, WLAN_VDEV_C_EMLSR_CAP)) {
+		param->mlo_flags.emlsr_support  = 1;
+		mlme_debug("eMLSR support=%d", param->mlo_flags.emlsr_support);
+	}
+
+	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_SAP_MODE) {
+		if (wlan_vdev_mlme_op_flags_get(
+			vdev, WLAN_VDEV_OP_MLO_LINK_ADD))
+			param->mlo_flags.mlo_link_add  = 1;
+		/* Update the bridge vdev bit */
+		param->mlo_flags.is_bridge_vdev =
+			wlan_vdev_mlme_is_mlo_bridge_vdev(vdev);
+
+		vdev_mgr_start_param_update_linkid(vdev, param);
+		vdev_mgr_start_param_update_mlo_mcast(vdev, param);
 		vdev_mgr_start_param_update_mlo_partner(vdev, param);
+	}
 }
 #else
 static void
@@ -326,18 +489,48 @@ vdev_mgr_start_param_update_mlo(struct vdev_mlme_obj *mlme_obj,
 #endif
 
 #ifdef MOBILE_DFS_SUPPORT
+
+#define CAC_DURATION_ON_LINK_SWITCH 100
+
 static void
 vdev_mgr_start_param_update_cac_ms(struct wlan_objmgr_vdev *vdev,
 				   struct vdev_start_params *param)
 {
+	struct wlan_objmgr_psoc *psoc = wlan_vdev_get_psoc(vdev);
+
+	if (!psoc) {
+		mlme_err("psoc null");
+		return;
+	}
+
 	param->cac_duration_ms =
 			wlan_util_vdev_mgr_get_cac_timeout_for_vdev(vdev);
+	if (mlo_mgr_is_link_switch_in_progress_by_psoc(psoc) &&
+	    param->cac_duration_ms > CAC_DURATION_ON_LINK_SWITCH) {
+		param->cac_duration_ms = CAC_DURATION_ON_LINK_SWITCH;
+		mlme_debug("link switch ongoing, cac dur %d",
+			   param->cac_duration_ms);
+	}
+}
+
+static inline
+bool vdev_mgr_is_sta_max_phy_enabled(enum QDF_OPMODE op_mode,
+				     struct wlan_objmgr_pdev *pdev)
+{
+	return false;
 }
 #else
 static void
 vdev_mgr_start_param_update_cac_ms(struct wlan_objmgr_vdev *vdev,
 				   struct vdev_start_params *param)
 {
+}
+
+static inline
+bool vdev_mgr_is_sta_max_phy_enabled(enum QDF_OPMODE op_mode,
+				     struct wlan_objmgr_pdev *pdev)
+{
+	return (op_mode == QDF_STA_MODE && wlan_rptr_check_rpt_max_phy(pdev));
 }
 #endif
 
@@ -347,7 +540,7 @@ static QDF_STATUS vdev_mgr_start_param_update(
 {
 	struct wlan_channel *des_chan;
 	uint32_t dfs_reg;
-	bool set_agile = false, dfs_set_cfreq2 = false, is_stadfs_en = false;
+	bool is_stadfs_en = false;
 	struct wlan_objmgr_vdev *vdev;
 	struct wlan_objmgr_pdev *pdev;
 	enum QDF_OPMODE op_mode;
@@ -377,7 +570,8 @@ static QDF_STATUS vdev_mgr_start_param_update(
 	param->vdev_id = wlan_vdev_get_id(vdev);
 
 	op_mode = wlan_vdev_mlme_get_opmode(vdev);
-	if (vdev_mgr_is_opmode_sap_or_p2p_go(op_mode) &&
+	if (!vdev_mgr_is_sta_max_phy_enabled(op_mode, pdev) &&
+	    vdev_mgr_is_opmode_sap_or_p2p_go(op_mode) &&
 	    vdev_mgr_is_49G_5G_chan_freq(des_chan->ch_freq)) {
 		vdev_mgr_set_cur_chan_punc_bitmap(des_chan, &puncture_bitmap);
 		tgt_dfs_set_current_channel_for_freq(pdev, des_chan->ch_freq,
@@ -441,6 +635,10 @@ static QDF_STATUS vdev_mgr_start_param_update(
 	param->channel.maxpower = mlme_obj->mgmt.generic.maxpower;
 	param->channel.minpower = mlme_obj->mgmt.generic.minpower;
 	param->channel.maxregpower = mlme_obj->mgmt.generic.maxregpower;
+	param->channel.regpower =
+		wlan_reg_get_channel_reg_power_for_freq(
+						pdev,
+						des_chan->ch_freq);
 	param->channel.antennamax = mlme_obj->mgmt.generic.antennamax;
 	param->channel.reg_class_id = mlme_obj->mgmt.generic.reg_class_id;
 	param->bcn_tx_rate_code = vdev_mgr_fetch_ratecode(mlme_obj);
@@ -458,21 +656,55 @@ static QDF_STATUS vdev_mgr_start_param_update(
 	}
 	wlan_vdev_mlme_get_ssid(vdev, param->ssid.ssid, &param->ssid.length);
 
-	if (des_chan->ch_phymode == WLAN_PHYMODE_11AC_VHT80 ||
-	    des_chan->ch_phymode == WLAN_PHYMODE_11AXA_HE80) {
-		tgt_dfs_find_vht80_precac_chan_freq(pdev,
-						    des_chan->ch_phymode,
-						    des_chan->ch_freq_seg1,
-						    &param->channel.cfreq1,
-						    &param->channel.cfreq2,
-						    &param->channel.phy_mode,
-						    &dfs_set_cfreq2,
-						    &set_agile);
-		param->channel.dfs_set_cfreq2 = dfs_set_cfreq2;
-		param->channel.set_agile = set_agile;
-	}
 	wlan_objmgr_pdev_release_ref(pdev, WLAN_MLME_SB_ID);
 	return QDF_STATUS_SUCCESS;
+}
+
+#ifdef WLAN_FEATURE_LL_LT_SAP
+#define TSF_UPPER_MASK 0xFFFFFFFF00000000
+#define TSF_LOWER_MASK 0xFFFFFFFF
+
+/**
+ * vdev_mgr_get_target_tsf() - Get target_tsf for given vdev
+ * @param: pointer to vdev_start_params
+ * @vdev: vdev pointer
+ *
+ * Return: None
+ */
+static
+void vdev_mgr_get_target_tsf(struct vdev_start_params *param,
+			     struct wlan_objmgr_vdev *vdev)
+{
+	uint64_t target_tsf = 0;
+
+	param->target_tsf_us_lo = 0;
+	param->target_tsf_us_hi = 0;
+	target_tsf = wlan_ll_sap_get_target_tsf_for_vdev_restart(vdev);
+	if (target_tsf) {
+		param->target_tsf_us_lo = (target_tsf & TSF_LOWER_MASK);
+		param->target_tsf_us_hi = (target_tsf & TSF_UPPER_MASK) >> 32;
+	}
+}
+#else
+static inline
+void vdev_mgr_get_target_tsf(struct vdev_start_params *param,
+			     struct wlan_objmgr_vdev *vdev)
+{
+	param->target_tsf_us_lo = 0;
+	param->target_tsf_us_hi = 0;
+}
+#endif
+
+static void vdev_update_dfs_master_state(struct wlan_objmgr_vdev *vdev)
+{
+	enum QDF_OPMODE op_mode;
+
+	op_mode = wlan_vdev_mlme_get_opmode(vdev);
+	if (op_mode == QDF_SAP_MODE || op_mode == QDF_P2P_GO_MODE)
+		policy_mgr_update_dfs_master_dynamic_enabled(
+				wlan_vdev_get_psoc(vdev),
+				true,
+				vdev->vdev_mlme.des_chan);
 }
 
 QDF_STATUS vdev_mgr_start_send(
@@ -494,6 +726,11 @@ QDF_STATUS vdev_mgr_start_send(
 	}
 
 	param.is_restart = restart;
+	if (param.is_restart)
+		vdev_mgr_get_target_tsf(&param, mlme_obj->vdev);
+
+	vdev_update_dfs_master_state(mlme_obj->vdev);
+
 	status = tgt_vdev_mgr_start_send(mlme_obj, &param);
 
 	return status;
@@ -549,6 +786,8 @@ static QDF_STATUS vdev_mgr_stop_param_update(
 	}
 
 	param->vdev_id = wlan_vdev_get_id(vdev);
+	param->is_mlo_link_switch =
+		wlan_vdev_mlme_is_mlo_link_switch_in_progress(vdev);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -600,16 +839,123 @@ static QDF_STATUS vdev_mgr_up_param_update(
 {
 	struct vdev_mlme_mbss_11ax *mbss;
 	struct wlan_objmgr_vdev *vdev;
+	uint8_t bssid[QDF_MAC_ADDR_SIZE];
+	struct qdf_mac_addr bcast_mac = QDF_MAC_ADDR_BCAST_INIT;
+	struct scan_cache_entry *entry;
+	struct wlan_channel *chan;
+	struct qdf_mac_addr orig_trans_bssid;
 
 	vdev = mlme_obj->vdev;
 	param->vdev_id = wlan_vdev_get_id(vdev);
 	param->assoc_id = mlme_obj->proto.sta.assoc_id;
+
 	mbss = &mlme_obj->mgmt.mbss_11ax;
+	wlan_vdev_mgr_get_param_bssid(vdev, bssid);
+
+	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE)
+		goto update_tx_prof;
+
+	qdf_mem_copy(&orig_trans_bssid, mbss->trans_bssid,
+		     QDF_MAC_ADDR_SIZE);
+	if (!mbss->profile_num) {
+		entry = wlan_scan_get_entry_by_bssid(wlan_vdev_get_pdev(vdev),
+						     (struct qdf_mac_addr *)bssid);
+		if (entry) {
+			chan = wlan_vdev_mlme_get_bss_chan(vdev);
+			mlme_set_mbssid_info(vdev,
+					     &entry->mbssid_info,
+					     chan->ch_freq);
+			if (entry->is_gen_entry)
+				qdf_mem_copy(mbss->trans_bssid,
+					     bcast_mac.bytes,
+					     QDF_MAC_ADDR_SIZE);
+
+			util_scan_free_cache_entry(entry);
+		}
+	}
+
+	mlme_info("trans BSSID " QDF_MAC_ADDR_FMT " non-trans BSSID " QDF_MAC_ADDR_FMT
+		  " profile_idx %d, profile_num %d",
+		  QDF_MAC_ADDR_REF(mbss->trans_bssid),
+		  QDF_MAC_ADDR_REF(mbss->non_trans_bssid),
+		  mbss->profile_idx, mbss->profile_num);
+
+	if (!qdf_mem_cmp(bcast_mac.bytes, mbss->trans_bssid,
+			 QDF_MAC_ADDR_SIZE))
+		goto update_tx_prof;
+
+	if (qdf_is_macaddr_zero((struct qdf_mac_addr *)mbss->trans_bssid) &&
+	    !qdf_is_macaddr_zero(&orig_trans_bssid)) {
+		/*
+		 * Set Broadcast tx bssid mac, if a change is detected in the
+		 * trans bssid during VDEV restart. This allows firmware to
+		 * auto-detect the new trans bssid or disconnect if the AP moves
+		 * from MBSSID to non-MBSSID profile during channel switch.
+		 */
+		mlme_info("MBSSID profile change detected for bssid " QDF_MAC_ADDR_FMT
+			  " Original trans BSSID " QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(bssid),
+			  QDF_MAC_ADDR_REF(&orig_trans_bssid.bytes[0]));
+		qdf_mem_copy(mbss->trans_bssid, bcast_mac.bytes,
+			     QDF_MAC_ADDR_SIZE);
+	}
+
+	if ((qdf_mem_cmp(bssid, mbss->trans_bssid, QDF_MAC_ADDR_SIZE)) &&
+	    (qdf_mem_cmp(bssid, mbss->non_trans_bssid, QDF_MAC_ADDR_SIZE)))
+		return QDF_STATUS_SUCCESS;
+
+update_tx_prof:
 	param->profile_idx = mbss->profile_idx;
 	param->profile_num = mbss->profile_num;
+
 	qdf_mem_copy(param->trans_bssid, mbss->trans_bssid, QDF_MAC_ADDR_SIZE);
 
 	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS vdev_mgr_configure_fd_for_sap(struct vdev_mlme_obj *mlme_obj)
+{
+	struct config_fils_params fils_param = {0};
+	struct vdev_mlme_mbss_11ax *mbss;
+	bool is_non_tx_vdev, is_6g_sap_fd_enabled;
+
+	if (!mlme_obj->vdev->vdev_mlme.des_chan ||
+	    !WLAN_REG_IS_6GHZ_CHAN_FREQ(
+		mlme_obj->vdev->vdev_mlme.des_chan->ch_freq))
+		return QDF_STATUS_SUCCESS;
+	/*
+	 * In case of a non-tx vdev, 'profile_num' must be greater
+	 * than 0 indicating one or more non-tx vdev and 'profile_idx'
+	 * must be in the range [1, 2^n] where n is the max bssid
+	 * indicator
+	 */
+	mbss = &mlme_obj->mgmt.mbss_11ax;
+	is_non_tx_vdev = mbss && mbss->profile_idx && mbss->profile_num;
+	if (is_non_tx_vdev)
+		return QDF_STATUS_SUCCESS;
+
+	is_6g_sap_fd_enabled = wlan_vdev_mlme_feat_ext_cap_get(mlme_obj->vdev,
+						WLAN_VDEV_FEXT_FILS_DISC_6G_SAP);
+	mlme_debug("SAP FD enabled %d", is_6g_sap_fd_enabled);
+
+	fils_param.vdev_id = wlan_vdev_get_id(mlme_obj->vdev);
+
+	/* If FD is disabled during runtime, disable the FD in FW */
+	if (wlan_mlme_is_fd_disabled_in_6ghz_band(mlme_obj->vdev))
+		goto send_cmd;
+
+	if (is_6g_sap_fd_enabled) {
+		fils_param.fd_period = DEFAULT_FILS_DISCOVERY_PERIOD;
+	} else if (wlan_vdev_mlme_feat_ext2_cap_get(mlme_obj->vdev,
+					WLAN_VDEV_FEXT2_20TU_PRB_RESP)) {
+		fils_param.send_prb_rsp_frame = true;
+		fils_param.fd_period = DEFAULT_PROBE_RESP_PERIOD;
+	} else {
+		mlme_debug("SAP FD and 20TU Prb both are disabled");
+	}
+
+send_cmd:
+	return tgt_vdev_mgr_fils_enable_send(mlme_obj, &fils_param);
 }
 
 QDF_STATUS vdev_mgr_up_send(struct vdev_mlme_obj *mlme_obj)
@@ -620,9 +966,6 @@ QDF_STATUS vdev_mgr_up_send(struct vdev_mlme_obj *mlme_obj)
 	struct beacon_tmpl_params bcn_tmpl_param = {0};
 	enum QDF_OPMODE opmode;
 	struct wlan_objmgr_vdev *vdev;
-	struct config_fils_params fils_param = {0};
-	uint8_t is_6g_sap_fd_enabled;
-	bool is_non_tx_vdev;
 
 	if (!mlme_obj) {
 		mlme_err("VDEV_MLME is NULL");
@@ -659,33 +1002,8 @@ QDF_STATUS vdev_mgr_up_send(struct vdev_mlme_obj *mlme_obj)
 	mlme_obj->mgmt.ap.max_chan_switch_time = 0;
 	mlme_obj->mgmt.ap.last_bcn_ts_ms = 0;
 
-	is_6g_sap_fd_enabled = wlan_vdev_mlme_feat_ext_cap_get(vdev,
-					WLAN_VDEV_FEXT_FILS_DISC_6G_SAP);
-	mlme_debug("SAP FD enabled %d", is_6g_sap_fd_enabled);
-
-	/*
-	 * In case of a non-tx vdev, 'profile_num' must be greater
-	 * than 0 indicating one or more non-tx vdev and 'profile_idx'
-	 * must be in the range [1, 2^n] where n is the max bssid
-	 * indicator
-	 */
-	is_non_tx_vdev = param.profile_num && param.profile_idx;
-
-	if (opmode == QDF_SAP_MODE && mlme_obj->vdev->vdev_mlme.des_chan &&
-	    WLAN_REG_IS_6GHZ_CHAN_FREQ(
-			mlme_obj->vdev->vdev_mlme.des_chan->ch_freq) &&
-		!is_non_tx_vdev) {
-		fils_param.vdev_id = wlan_vdev_get_id(mlme_obj->vdev);
-		if (is_6g_sap_fd_enabled) {
-			fils_param.fd_period = DEFAULT_FILS_DISCOVERY_PERIOD;
-		} else {
-			fils_param.send_prb_rsp_frame = true;
-			fils_param.fd_period = DEFAULT_PROBE_RESP_PERIOD;
-		}
-		status = tgt_vdev_mgr_fils_enable_send(mlme_obj,
-						       &fils_param);
-	}
-
+	if (opmode == QDF_SAP_MODE)
+		status = vdev_mgr_configure_fd_for_sap(mlme_obj);
 	return status;
 }
 
@@ -786,12 +1104,14 @@ static QDF_STATUS vdev_mgr_multiple_restart_param_update(
 	param->cac_duration_ms = WLAN_DFS_WAIT_MS;
 	param->num_vdevs = num_vdevs;
 
-	qdf_mem_copy(param->vdev_ids, vdev_ids,
-		     sizeof(uint32_t) * (param->num_vdevs));
 	qdf_mem_copy(&param->ch_param, chan,
 		     sizeof(struct mlme_channel_param));
-	qdf_mem_copy(param->mvr_param, mvr_param,
-		     sizeof(*mvr_param) * (param->num_vdevs));
+
+	param->vdev_ids = vdev_ids;
+	param->mvr_param = mvr_param;
+	param->max_vdevs = wlan_pdev_get_max_vdev_count(pdev);
+	param->mvr_bmap_enabled = wlan_pdev_nif_feat_cap_get(pdev,
+				    WLAN_PDEV_F_MULTIVDEV_RESTART_BMAP);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -879,6 +1199,7 @@ QDF_STATUS vdev_mgr_peer_delete_all_send(struct vdev_mlme_obj *mlme_obj)
 {
 	QDF_STATUS status;
 	struct peer_delete_all_params param = {0};
+	struct wlan_objmgr_vdev *vdev;
 
 	if (!mlme_obj) {
 		mlme_err("Invalid input");
@@ -891,7 +1212,9 @@ QDF_STATUS vdev_mgr_peer_delete_all_send(struct vdev_mlme_obj *mlme_obj)
 		return status;
 	}
 
-	status = tgt_vdev_mgr_peer_delete_all_send(mlme_obj, &param);
+	vdev = mlme_obj->vdev;
+
+	status = tgt_vdev_mgr_peer_delete_all_send(vdev, &param);
 
 	return status;
 }

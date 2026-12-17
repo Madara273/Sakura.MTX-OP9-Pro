@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -136,6 +136,26 @@ QDF_STATUS mlme_psoc_ops_ext_hdl_create(struct psoc_mlme_obj *psoc_mlme)
 
 	if (glbl_ops && glbl_ops->mlme_psoc_ext_hdl_create)
 		ret = glbl_ops->mlme_psoc_ext_hdl_create(psoc_mlme);
+
+	return ret;
+}
+
+QDF_STATUS mlme_psoc_ext_enable_cb(struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (glbl_ops && glbl_ops->mlme_psoc_ext_hdl_enable)
+		ret = glbl_ops->mlme_psoc_ext_hdl_enable(psoc);
+
+	return ret;
+}
+
+QDF_STATUS mlme_psoc_ext_disable_cb(struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (glbl_ops && glbl_ops->mlme_psoc_ext_hdl_disable)
+		ret = glbl_ops->mlme_psoc_ext_hdl_disable(psoc);
 
 	return ret;
 }
@@ -309,6 +329,18 @@ QDF_STATUS mlme_cm_connect_start_ind(struct wlan_objmgr_vdev *vdev,
 	return ret;
 }
 
+QDF_STATUS mlme_ext_hdl_get_acs_in_progress(struct wlan_objmgr_vdev *vdev,
+					    bool *acs_in_progress)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if ((glbl_ops) && glbl_ops->mlme_ext_get_acs_inprogress)
+		ret = glbl_ops->mlme_ext_get_acs_inprogress(vdev,
+							    acs_in_progress);
+
+	return ret;
+}
+
 QDF_STATUS mlme_cm_bss_select_ind(struct wlan_objmgr_vdev *vdev,
 				  struct wlan_cm_vdev_connect_req *req)
 {
@@ -377,6 +409,12 @@ QDF_STATUS mlme_cm_reassoc_req(struct wlan_objmgr_vdev *vdev,
 	return ret;
 }
 
+void mlme_cm_osif_connect_active_notify(uint8_t vdev_id)
+{
+	if (glbl_cm_ops && glbl_cm_ops->mlme_cm_connect_active_notify_cb)
+		glbl_cm_ops->mlme_cm_connect_active_notify_cb(vdev_id);
+}
+
 QDF_STATUS mlme_cm_connect_complete_ind(struct wlan_objmgr_vdev *vdev,
 					struct wlan_cm_connect_resp *rsp)
 {
@@ -420,6 +458,16 @@ QDF_STATUS mlme_cm_bss_peer_delete_req(struct wlan_objmgr_vdev *vdev)
 	return ret;
 }
 
+QDF_STATUS mlme_cm_force_bss_peer_delete_req(struct wlan_objmgr_vdev *vdev)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if ((glbl_ops) && glbl_ops->mlme_cm_ext_force_bss_peer_delete_req_cb)
+		ret = glbl_ops->mlme_cm_ext_force_bss_peer_delete_req_cb(vdev);
+
+	return ret;
+}
+
 QDF_STATUS mlme_cm_disconnect_complete_ind(struct wlan_objmgr_vdev *vdev,
 					   struct wlan_cm_discon_rsp *rsp)
 {
@@ -448,6 +496,16 @@ QDF_STATUS mlme_cm_osif_connect_complete(struct wlan_objmgr_vdev *vdev,
 
 	if (glbl_cm_ops && glbl_cm_ops->mlme_cm_connect_complete_cb)
 		ret = glbl_cm_ops->mlme_cm_connect_complete_cb(vdev, rsp);
+
+	return ret;
+}
+
+QDF_STATUS mlme_cm_osif_roam_connect_complete(struct wlan_objmgr_vdev *vdev)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (glbl_cm_ops && glbl_cm_ops->mlme_cm_roam_connect_complete_cb)
+		ret = glbl_cm_ops->mlme_cm_roam_connect_complete_cb(vdev);
 
 	return ret;
 }
@@ -491,18 +549,30 @@ QDF_STATUS mlme_cm_osif_disconnect_complete(struct wlan_objmgr_vdev *vdev,
 	return ret;
 }
 
-QDF_STATUS mlme_cm_osif_disconnect_start_ind(struct wlan_objmgr_vdev *vdev)
+QDF_STATUS mlme_cm_osif_disconnect_start_ind(struct wlan_objmgr_vdev *vdev,
+					     enum wlan_cm_source source)
 {
 	QDF_STATUS ret = QDF_STATUS_SUCCESS;
 
 	if (glbl_cm_ops &&
 	    glbl_cm_ops->mlme_cm_disconnect_start_cb)
-		ret = glbl_cm_ops->mlme_cm_disconnect_start_cb(vdev);
+		ret = glbl_cm_ops->mlme_cm_disconnect_start_cb(vdev, source);
 
 	return ret;
 }
 
-#ifdef CONN_MGR_ADV_FEATURE
+#ifdef WLAN_VENDOR_HANDOFF_CONTROL
+QDF_STATUS mlme_cm_osif_get_vendor_handoff_params(struct wlan_objmgr_psoc *psoc,
+						  void *vendor_handoff_context)
+{
+	if (glbl_cm_ops && glbl_cm_ops->mlme_cm_get_vendor_handoff_params_cb)
+		return glbl_cm_ops->mlme_cm_get_vendor_handoff_params_cb(psoc,
+							vendor_handoff_context);
+
+	return QDF_STATUS_E_FAILURE;
+}
+#endif
+
 QDF_STATUS mlme_cm_osif_roam_sync_ind(struct wlan_objmgr_vdev *vdev)
 {
 	QDF_STATUS ret = QDF_STATUS_SUCCESS;
@@ -527,7 +597,31 @@ QDF_STATUS mlme_cm_osif_pmksa_candidate_notify(struct wlan_objmgr_vdev *vdev,
 
 	return ret;
 }
-#endif
+
+QDF_STATUS mlme_cm_osif_send_keys(struct wlan_objmgr_vdev *vdev,
+				  uint8_t key_index, bool pairwise,
+				  enum wlan_crypto_cipher_type cipher_type)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (glbl_cm_ops && glbl_cm_ops->mlme_cm_send_keys_cb)
+		ret = glbl_cm_ops->mlme_cm_send_keys_cb(vdev, key_index,
+							pairwise,
+							cipher_type);
+
+	return ret;
+}
+
+QDF_STATUS mlme_cm_osif_link_reconfig_notify(struct wlan_objmgr_vdev *vdev)
+{
+	QDF_STATUS ret = QDF_STATUS_E_INVAL;
+
+	if (glbl_cm_ops &&
+	    glbl_cm_ops->mlme_cm_link_reconfig_notify_cb)
+		ret = glbl_cm_ops->mlme_cm_link_reconfig_notify_cb(vdev);
+
+	return ret;
+}
 
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 QDF_STATUS mlme_cm_osif_roam_start_ind(struct wlan_objmgr_vdev *vdev)
@@ -572,6 +666,21 @@ mlme_cm_osif_roam_rt_stats(struct roam_stats_event *roam_stats,
 	    glbl_cm_ops->mlme_cm_roam_rt_stats_cb)
 		glbl_cm_ops->mlme_cm_roam_rt_stats_cb(roam_stats,
 						      idx);
+}
+
+QDF_STATUS
+mlme_cm_osif_roam_get_scan_params(struct wlan_objmgr_vdev *vdev,
+				  struct element_info *scan_ie,
+				  enum dot11_mode_filter *dot11mode_filter)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (glbl_cm_ops &&
+	    glbl_cm_ops->mlme_cm_roam_get_scan_ie_cb)
+		ret = glbl_cm_ops->mlme_cm_roam_get_scan_ie_cb(vdev,
+						scan_ie, dot11mode_filter);
+
+	return ret;
 }
 
 #endif
@@ -619,6 +728,14 @@ void mlme_set_osif_twt_cb(osif_twt_get_global_ops_cb osif_twt_ops)
 void mlme_set_ops_register_cb(mlme_get_global_ops_cb ops_cb)
 {
 	glbl_ops_cb = ops_cb;
+}
+
+void mlme_send_scan_done_complete_cb(uint8_t vdev_id)
+{
+	if (glbl_vdev_mgr_ops &&
+	    glbl_vdev_mgr_ops->mlme_vdev_mgr_send_scan_done_complete_cb)
+		glbl_vdev_mgr_ops->mlme_vdev_mgr_send_scan_done_complete_cb(
+							vdev_id);
 }
 
 bool mlme_max_chan_switch_is_set(struct wlan_objmgr_psoc *psoc)
@@ -809,10 +926,70 @@ mlme_twt_vdev_destroy_notification(struct wlan_objmgr_vdev *vdev)
 
 #endif
 
+void mlme_vdev_reconfig_timer_cb(void *arg)
+{
+	struct vdev_mlme_obj *vdev_mlme;
+
+	vdev_mlme = (struct vdev_mlme_obj *)arg;
+	if (!vdev_mlme)
+		return;
+
+	if ((vdev_mlme->ops) &&
+	    vdev_mlme->ops->mlme_vdev_reconfig_timer_complete)
+		vdev_mlme->ops->mlme_vdev_reconfig_timer_complete(vdev_mlme);
+}
+
+bool mlme_mlo_is_reconfig_reassoc_enable(struct wlan_objmgr_psoc *psoc)
+{
+	struct psoc_mlme_obj *mlme_psoc_obj;
+	struct psoc_mlo_config *mlo_config;
+
+	if (!psoc)
+		return false;
+
+	mlme_psoc_obj = wlan_psoc_mlme_get_cmpt_obj(psoc);
+	if (!mlme_psoc_obj)
+		return false;
+
+	mlo_config = &mlme_psoc_obj->psoc_cfg.mlo_config;
+
+	return mlo_config->reconfig_reassoc_en;
+}
+
 #ifdef WLAN_BOOST_CPU_FREQ_IN_ROAM
 void mlme_cm_osif_perfd_reset_cpufreq(void)
 {
 	if (glbl_cm_ops && glbl_cm_ops->mlme_cm_perfd_reset_cpufreq_ctrl_cb)
 		glbl_cm_ops->mlme_cm_perfd_reset_cpufreq_ctrl_cb();
+}
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+QDF_STATUS mlme_cm_send_link_reconfig_status(void *ctx)
+{
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (glbl_cm_ops &&
+	    glbl_cm_ops->mlme_cm_link_reconfig_status_cb)
+		status = glbl_cm_ops->mlme_cm_link_reconfig_status_cb(ctx);
+
+	return status;
+}
+
+void *
+mlme_cm_populate_link_recfg_done_data(struct wlan_objmgr_vdev *vdev)
+{
+	if (glbl_cm_ops &&
+	    glbl_cm_ops->mlme_cm_populate_link_recfg_done_data)
+		return glbl_cm_ops->mlme_cm_populate_link_recfg_done_data(
+								vdev);
+
+	return NULL;
+}
+
+void mlme_cm_free_link_reconfig_done_data(void *ctx)
+{
+	if (glbl_cm_ops &&
+	    glbl_cm_ops->mlme_cm_free_link_reconfig_done_data)
+		glbl_cm_ops->mlme_cm_free_link_reconfig_done_data(ctx);
 }
 #endif

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -35,6 +35,7 @@
 #include "htc_api.h"
 #include "wlan_pmo_obj_mgmt_api.h"
 #include <wlan_scan_ucfg_api.h>
+#include <wlan_dp_api.h>
 #include "cds_api.h"
 #include "wlan_pmo_static_config.h"
 #include "wlan_mlme_ucfg_api.h"
@@ -42,6 +43,8 @@
 #include "cfg_ucfg_api.h"
 #include "cdp_txrx_bus.h"
 #include "wlan_pmo_ucfg_api.h"
+#include "hif.h"
+#include "target_type.h"
 
 /**
  * pmo_core_get_vdev_dtim_period() - Get vdev dtim period
@@ -120,6 +123,8 @@ static QDF_STATUS pmo_core_calculate_listen_interval(
 
 	if (psoc_cfg->sta_dynamic_dtim) {
 		*listen_interval = psoc_cfg->sta_dynamic_dtim;
+	} else if (psoc_cfg->sta_teles_dtim) {
+		*listen_interval = psoc_cfg->sta_teles_dtim;
 	} else if ((psoc_cfg->sta_mod_dtim) &&
 		   (psoc_cfg->sta_max_li_mod_dtim)) {
 		/*
@@ -169,8 +174,9 @@ static QDF_STATUS pmo_core_calculate_listen_interval(
 		}
 	}
 
-	pmo_info("sta dynamic dtim %d sta mod dtim %d sta_max_li_mod_dtim %d max_dtim %d",
-		 psoc_cfg->sta_dynamic_dtim, psoc_cfg->sta_mod_dtim,
+	pmo_info("sta dynamic dtim %d teles dtim %d sta mod dtim %d sta_max_li_mod_dtim %d max_dtim %d",
+		 psoc_cfg->sta_dynamic_dtim, psoc_cfg->sta_teles_dtim,
+		 psoc_cfg->sta_mod_dtim,
 		 psoc_cfg->sta_max_li_mod_dtim, max_dtim);
 
 	return QDF_STATUS_SUCCESS;
@@ -188,8 +194,6 @@ static void pmo_configure_vdev_suspend_params(
 	uint8_t  ito_repeat_count_value = 0;
 	uint32_t non_wow_inactivity_time, wow_inactivity_time;
 
-	pmo_enter();
-
 	vdev_id = pmo_vdev_get_id(vdev);
 	if (!PMO_VDEV_IN_STA_MODE(opmode))
 		return;
@@ -197,11 +201,18 @@ static void pmo_configure_vdev_suspend_params(
 					pmo_sta_ps_param_inactivity_time,
 					psoc_cfg->wow_data_inactivity_timeout);
 	if (QDF_IS_STATUS_ERROR(ret)) {
-		pmo_debug("Failed to Set wow inactivity timeout vdevId %d",
-			  vdev_id);
+		pmo_err("Failed to Set wow inactivity timeout vdevId %d",
+			vdev_id);
+	}
+	ret = pmo_tgt_send_vdev_sta_ps_param(vdev,
+					     pmo_sta_ps_param_spec_wake_interval,
+					     psoc_cfg->wow_spec_wake_interval);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		pmo_err("Failed to Set wow spec wake interval vdevId %d",
+			vdev_id);
 	}
 
-	non_wow_inactivity_time = PS_DATA_INACTIVITY_TIMEOUT;
+	non_wow_inactivity_time = PMO_PS_DATA_INACTIVITY_TIMEOUT;
 	wow_inactivity_time = psoc_cfg->wow_data_inactivity_timeout;
 	/*
 	 * To keep ito repeat count same in wow mode as in non wow mode,
@@ -238,13 +249,18 @@ static void pmo_configure_vdev_resume_params(
 		return;
 	ret = pmo_tgt_send_vdev_sta_ps_param(vdev,
 					 pmo_sta_ps_param_inactivity_time,
-					 PS_DATA_INACTIVITY_TIMEOUT);
+					 vdev_ctx->ps_params.ps_ito);
 	if (QDF_IS_STATUS_ERROR(ret)) {
-		pmo_debug("Failed to Set inactivity timeout vdevId %d",
-			  vdev_id);
+		pmo_err("Failed to Set inactivity timeout vdevId %d",
+			vdev_id);
 	}
-
-	pmo_exit();
+	ret = pmo_tgt_send_vdev_sta_ps_param(vdev,
+					     pmo_sta_ps_param_spec_wake_interval,
+					     vdev_ctx->ps_params.spec_wake);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		pmo_err("Failed to Set wow spec wake interval vdevId %d",
+			vdev_id);
+	}
 }
 
 /**
@@ -336,6 +352,10 @@ static void pmo_core_set_suspend_dtim(struct wlan_objmgr_psoc *psoc)
 							    WLAN_PMO_ID);
 		if (!vdev)
 			continue;
+		else if (QDF_IS_STATUS_ERROR(wlan_vdev_is_up(vdev))) {
+			wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+			continue;
+		}
 
 		vdev_ctx = pmo_vdev_get_priv(vdev);
 		if (!pmo_is_listen_interval_user_set(vdev_ctx)
@@ -481,22 +501,30 @@ static QDF_STATUS pmo_core_psoc_configure_suspend(struct wlan_objmgr_psoc *psoc,
 						  bool is_runtime_pm)
 {
 	struct pmo_psoc_priv_obj *psoc_ctx;
-
-	pmo_enter();
+	struct hif_target_info *tgt_info;
+	struct hif_opaque_softc *hif_ctx;
 
 	psoc_ctx = pmo_psoc_get_priv(psoc);
 
 	if (is_runtime_pm)
 		pmo_core_enable_runtime_pm_offloads(psoc);
 
+	hif_ctx = pmo_core_psoc_get_hif_handle(psoc);
+	if (!hif_ctx) {
+		pmo_err("Invalid hif ctx");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	tgt_info = hif_get_target_info_handle(hif_ctx);
+
 	if ((is_runtime_pm) ||
 	    (psoc_ctx->psoc_cfg.suspend_mode == PMO_SUSPEND_WOW &&
-	    pmo_core_is_wow_applicable(psoc))) {
+	    ((tgt_info->target_type == TARGET_TYPE_QCA6490) ||
+	    pmo_core_is_wow_applicable(psoc)))) {
 		pmo_debug("WOW Suspend");
 		pmo_core_apply_lphb(psoc);
 		/*
 		 * Dynamic wake events should not be needed for runtime PM.
-		 * Any wake events can be configed by default if they are
+		 * Any wake events can be configured by default if they are
 		 * really needed for runtime PM. In fact, most of them are
 		 * only needed for system suspend.
 		 */
@@ -548,8 +576,6 @@ QDF_STATUS pmo_core_psoc_user_space_suspend_req(struct wlan_objmgr_psoc *psoc,
 
 	pmo_psoc_put_ref(psoc);
 out:
-	pmo_exit();
-
 	return status;
 }
 
@@ -632,8 +658,9 @@ static void pmo_core_set_resume_dtim(struct wlan_objmgr_psoc *psoc)
 
 #if defined(QCA_LL_LEGACY_TX_FLOW_CONTROL) || defined(QCA_LL_TX_FLOW_CONTROL_V2)
 /**
- * pmo_unpause_vdev - unpause all vdev
+ * pmo_unpause_all_vdev() - unpause all vdev
  * @psoc: objmgr psoc handle
+ * @psoc_ctx: pmo psoc contaxt
  *
  * unpause all vdev aftter resume/coming out of wow mode
  *
@@ -677,8 +704,6 @@ static QDF_STATUS pmo_core_psoc_configure_resume(struct wlan_objmgr_psoc *psoc,
 {
 	struct pmo_psoc_priv_obj *psoc_ctx;
 
-	pmo_enter();
-
 	psoc_ctx = pmo_psoc_get_priv(psoc);
 	if (is_runtime_pm)
 		pmo_core_disable_runtime_pm_offloads(psoc);
@@ -692,8 +717,6 @@ static QDF_STATUS pmo_core_psoc_configure_resume(struct wlan_objmgr_psoc *psoc,
 		pmo_core_set_resume_dtim(psoc);
 	pmo_core_update_wow_bus_suspend(psoc, psoc_ctx, false);
 	pmo_unpause_all_vdev(psoc, psoc_ctx);
-
-	pmo_exit();
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -743,8 +766,6 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 	QDF_STATUS status;
 	void *hif_ctx;
 	uint16_t reason_code;
-
-	pmo_enter();
 
 	hif_ctx = pmo_core_psoc_get_hif_handle(psoc);
 	qdf_event_reset(&psoc_ctx->wow.target_suspend);
@@ -814,10 +835,16 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 	} else {
 		pmo_info("Prevent link down, non-drv wow is enabled");
 		if (hif_ctx) {
-			hif_print_runtime_pm_prevent_list(hif_ctx);
+			hif_rtpm_print_prevent_list();
 			htc_log_link_user_votes();
 		}
 	}
+	if (wow_params->is_unit_test) {
+		pmo_info("Unit test WoW, force DRV mode");
+		param.flags |= WMI_WOW_FLAG_ENABLE_DRV_PCIE_L1SS_SLEEP;
+	}
+
+	pmo_set_wow_suspend_type(psoc, type);
 
 	if (type == QDF_SYSTEM_SUSPEND) {
 		pmo_info("system suspend wow");
@@ -831,6 +858,11 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 	if (psoc_cfg->is_mod_dtim_on_sys_suspend_enabled) {
 		pmo_debug("mod DTIM enabled");
 		param.flags |= WMI_WOW_FLAG_MOD_DTIM_ON_SYS_SUSPEND;
+	}
+
+	if (psoc_cfg->is_teles_dtim_only_on_sys_suspend_enabled) {
+		pmo_debug("teles DTIM enabled");
+		param.flags |= WMI_WOW_FLAG_TELES_DTIM_ON_SYS_SUSPEND;
 	}
 
 	if (psoc_cfg->sta_forced_dtim) {
@@ -856,9 +888,11 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 		pmo_err("Credits:%d; Pending_Cmds: %d",
 			pmo_tgt_psoc_get_host_credits(psoc),
 			pmo_tgt_psoc_get_pending_cmnds(psoc));
-		pmo_tgt_update_target_suspend_flag(psoc, false);
-		if (!psoc_ctx->wow.target_suspend.force_set)
+		if (!psoc_ctx->wow.target_suspend.force_set) {
+			pmo_tgt_psoc_set_wow_enable_ack_failed(psoc);
 			qdf_trigger_self_recovery(psoc, QDF_SUSPEND_TIMEOUT);
+		}
+		pmo_tgt_update_target_suspend_flag(psoc, false);
 		goto out;
 	}
 
@@ -886,17 +920,12 @@ pmo_core_enable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 
 	hif_latency_detect_timer_stop(pmo_core_psoc_get_hif_handle(psoc));
 
-	if (hif_ctx) {
-		if (hif_pm_runtime_get_delay(hif_ctx) ==
-				WOW_LARGE_RX_RTPM_DELAY)
-			hif_pm_runtime_restore_delay(hif_ctx);
-	}
+	if (hif_rtpm_get_autosuspend_delay() == WOW_LARGE_RX_RTPM_DELAY)
+		hif_rtpm_restore_autosuspend_delay();
 
 	pmo_core_update_wow_enable_cmd_sent(psoc_ctx, true);
 
 out:
-	pmo_exit();
-
 	return status;
 }
 
@@ -947,7 +976,6 @@ QDF_STATUS pmo_core_psoc_bus_suspend_req(struct wlan_objmgr_psoc *psoc,
 	bool wow_mode_selected = false;
 	qdf_time_t begin, end;
 
-	pmo_enter();
 	if (!psoc) {
 		pmo_err("psoc is NULL");
 		status = QDF_STATUS_E_NULL_VALUE;
@@ -969,7 +997,6 @@ QDF_STATUS pmo_core_psoc_bus_suspend_req(struct wlan_objmgr_psoc *psoc,
 	psoc_ctx = pmo_psoc_get_priv(psoc);
 
 	wow_mode_selected = pmo_core_is_wow_enabled(psoc_ctx);
-	pmo_debug("wow mode selected %d", wow_mode_selected);
 
 	begin = qdf_get_log_timestamp_usecs();
 	if (wow_mode_selected)
@@ -984,8 +1011,6 @@ QDF_STATUS pmo_core_psoc_bus_suspend_req(struct wlan_objmgr_psoc *psoc,
 
 	pmo_psoc_put_ref(psoc);
 out:
-	pmo_exit();
-
 	return status;
 }
 
@@ -1022,10 +1047,31 @@ QDF_STATUS pmo_core_txrx_suspend(struct wlan_objmgr_psoc *psoc)
 		goto out;
 	}
 
-	if (ret == -EOPNOTSUPP)
-		goto out;
+	if (ret == -EOPNOTSUPP) {
+		/* For chips, which not support IRQ disable,
+		 * drain will not be called, display and check
+		 * rings HP/TP once again
+		 */
+		if (!cdp_display_txrx_hw_info(dp_soc)) {
+			pmo_err("Prevent suspend, ring not empty");
+			status = QDF_STATUS_E_AGAIN;
+		}
 
-	cdp_drain_txrx(dp_soc);
+		goto out;
+	}
+
+	status = cdp_drain_txrx(dp_soc, 0);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pmo_err("Prevent suspend unable to drain txrx status:%u",
+			status);
+		ret = hif_enable_grp_irqs(hif_ctx);
+		if (ret && ret != -EOPNOTSUPP) {
+			pmo_err("Failed to enable grp irqs: %d", ret);
+			qdf_trigger_self_recovery(psoc, QDF_ENABLE_IRQ_FAILURE);
+		}
+		goto out;
+	}
+
 	pmo_ctx->wow.txrx_suspended = true;
 out:
 	pmo_psoc_put_ref(psoc);
@@ -1125,14 +1171,14 @@ QDF_STATUS pmo_core_psoc_bus_runtime_suspend(struct wlan_objmgr_psoc *psoc,
 		goto runtime_failure;
 	}
 
-	status = cdp_runtime_suspend(dp_soc, pdev_id);
+	status = wlan_dp_runtime_suspend(dp_soc, pdev_id);
 	if (status != QDF_STATUS_SUCCESS)
 		goto runtime_failure;
 
 	ret = htc_runtime_suspend(htc_ctx);
 	if (ret) {
 		status = qdf_status_from_os_return(ret);
-		goto cdp_runtime_resume;
+		goto dp_runtime_resume;
 	}
 
 	status = pmo_tgt_psoc_set_runtime_pm_inprogress(psoc, true);
@@ -1142,8 +1188,6 @@ QDF_STATUS pmo_core_psoc_bus_runtime_suspend(struct wlan_objmgr_psoc *psoc,
 	status = pmo_core_psoc_configure_suspend(psoc, true);
 	if (status != QDF_STATUS_SUCCESS)
 		goto resume_htc;
-
-	hif_pm_set_link_state(hif_ctx, HIF_PM_LINK_STATE_DOWN);
 
 	status = pmo_core_psoc_bus_suspend_req(psoc, QDF_RUNTIME_SUSPEND,
 					       &wow_params);
@@ -1186,18 +1230,18 @@ QDF_STATUS pmo_core_psoc_bus_runtime_suspend(struct wlan_objmgr_psoc *psoc,
 		 * shares CE interrupt, there is a chance of wow wakeup
 		 * while suspend is in-progress, so handling such scenario
 		 */
-		hif_pm_runtime_suspend_lock(hif_ctx);
+		hif_rtpm_suspend_lock();
 		psoc_ctx = pmo_psoc_get_priv(psoc);
 		if (pmo_core_get_wow_initial_wake_up(psoc_ctx)) {
-			hif_pm_runtime_suspend_unlock(hif_ctx);
+			hif_rtpm_suspend_unlock();
 			pmo_err("Target wake up received before suspend completion");
 			status = QDF_STATUS_E_BUSY;
 			goto resume_txrx;
 		}
-		hif_process_runtime_suspend_success(hif_ctx);
-		hif_pm_runtime_suspend_unlock(hif_ctx);
+		hif_process_runtime_suspend_success();
+		hif_rtpm_suspend_unlock();
 	} else {
-		hif_process_runtime_suspend_success(hif_ctx);
+		hif_process_runtime_suspend_success();
 	}
 
 	if (hif_try_prevent_ep_vote_access(hif_ctx)) {
@@ -1223,18 +1267,16 @@ pmo_resume_configure:
 	PMO_CORE_PSOC_RUNTIME_PM_QDF_BUG(QDF_STATUS_SUCCESS !=
 		pmo_core_psoc_configure_resume(psoc, true));
 
-	hif_pm_set_link_state(hif_ctx, HIF_PM_LINK_STATE_UP);
-
 resume_htc:
 	PMO_CORE_PSOC_RUNTIME_PM_QDF_BUG(QDF_STATUS_SUCCESS !=
 		pmo_tgt_psoc_set_runtime_pm_inprogress(psoc, false));
 
-cdp_runtime_resume:
+dp_runtime_resume:
 	PMO_CORE_PSOC_RUNTIME_PM_QDF_BUG(QDF_STATUS_SUCCESS !=
-		cdp_runtime_resume(dp_soc, pdev_id));
+		wlan_dp_runtime_resume(dp_soc, pdev_id));
 
 runtime_failure:
-	hif_process_runtime_suspend_failure(hif_ctx);
+	hif_process_runtime_suspend_failure();
 
 /* always make sure HTC queue kicker is at the end, so if any
  * cmd is pending during suspending, it can re-trigger if suspend
@@ -1288,7 +1330,7 @@ QDF_STATUS pmo_core_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
 		goto dec_psoc_ref;
 	}
 
-	hif_pre_runtime_resume(hif_ctx);
+	hif_pre_runtime_resume();
 	if (pld_cb) {
 		begin = qdf_get_log_timestamp_usecs();
 		ret = pld_cb();
@@ -1314,7 +1356,7 @@ QDF_STATUS pmo_core_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
 	if (QDF_IS_STATUS_ERROR(status))
 		goto fail;
 
-	hif_pm_set_link_state(hif_ctx, HIF_PM_LINK_STATE_UP);
+	hif_process_runtime_resume_linkup();
 
 	status = pmo_core_psoc_configure_resume(psoc, true);
 	if (status != QDF_STATUS_SUCCESS)
@@ -1324,14 +1366,14 @@ QDF_STATUS pmo_core_psoc_bus_runtime_resume(struct wlan_objmgr_psoc *psoc,
 	if (status != QDF_STATUS_SUCCESS)
 		goto fail;
 
-	hif_process_runtime_resume_success(hif_ctx);
+	hif_process_runtime_resume_success();
 
 	if (htc_runtime_resume(htc_ctx)) {
 		status = QDF_STATUS_E_FAILURE;
 		goto fail;
 	}
 
-	status = cdp_runtime_resume(dp_soc, pdev_id);
+	status = wlan_dp_runtime_resume(dp_soc, pdev_id);
 	if (status != QDF_STATUS_SUCCESS)
 		goto fail;
 
@@ -1343,8 +1385,6 @@ dec_psoc_ref:
 	pmo_psoc_put_ref(psoc);
 
 out:
-	pmo_exit();
-
 	return status;
 }
 #endif
@@ -1367,9 +1407,13 @@ QDF_STATUS pmo_core_psoc_send_host_wakeup_ind_to_fw(
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	void *hif_ctx;
 
-	pmo_enter();
-
 	hif_ctx = pmo_core_psoc_get_hif_handle(psoc);
+
+	if (!hif_ctx) {
+		pmo_err("hif_ctx is NULL");
+		status = QDF_STATUS_E_INVAL;
+		goto out;
+	}
 
 	status = hif_set_ep_intermediate_vote_access(hif_ctx);
 	if (QDF_IS_STATUS_ERROR(status)) {
@@ -1413,8 +1457,6 @@ QDF_STATUS pmo_core_psoc_send_host_wakeup_ind_to_fw(
 				       HIF_EP_VOTE_ACCESS_ENABLE);
 	}
 out:
-	pmo_exit();
-
 	return status;
 }
 
@@ -1431,7 +1473,6 @@ QDF_STATUS pmo_core_psoc_disable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 {
 	QDF_STATUS ret;
 
-	pmo_enter();
 	ret = pmo_core_psoc_send_host_wakeup_ind_to_fw(psoc, psoc_ctx);
 	if (ret != QDF_STATUS_SUCCESS)
 		goto out;
@@ -1443,8 +1484,6 @@ QDF_STATUS pmo_core_psoc_disable_wow_in_fw(struct wlan_objmgr_psoc *psoc,
 	/* Unpause the vdev as we are resuming */
 	pmo_unpause_all_vdev(psoc, psoc_ctx);
 out:
-	pmo_exit();
-
 	return ret;
 }
 
@@ -1461,7 +1500,6 @@ QDF_STATUS pmo_core_psoc_resume_target(struct wlan_objmgr_psoc *psoc,
 {
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
-	pmo_enter();
 	qdf_event_reset(&psoc_ctx->wow.target_resume);
 
 	status = pmo_tgt_psoc_send_target_resume_req(psoc);
@@ -1485,8 +1523,6 @@ QDF_STATUS pmo_core_psoc_resume_target(struct wlan_objmgr_psoc *psoc,
 		pmo_tgt_update_target_suspend_acked_flag(psoc, false);
 	}
 out:
-	pmo_exit();
-
 	return status;
 }
 
@@ -1498,7 +1534,6 @@ QDF_STATUS pmo_core_psoc_bus_resume_req(struct wlan_objmgr_psoc *psoc,
 	QDF_STATUS status;
 	qdf_time_t begin, end;
 
-	pmo_enter();
 	if (!psoc) {
 		pmo_err("psoc is null");
 		status = QDF_STATUS_E_NULL_VALUE;
@@ -1538,8 +1573,6 @@ QDF_STATUS pmo_core_psoc_bus_resume_req(struct wlan_objmgr_psoc *psoc,
 	pmo_psoc_put_ref(psoc);
 
 out:
-	pmo_exit();
-
 	return status;
 }
 
@@ -1551,7 +1584,6 @@ void pmo_core_psoc_target_suspend_acknowledge(void *context, bool wow_nack,
 	void *dp_soc = pmo_core_psoc_get_dp_handle(psoc);
 	QDF_STATUS status;
 
-	pmo_enter();
 	if (!psoc) {
 		pmo_err("psoc is null");
 		goto out;
@@ -1567,7 +1599,7 @@ void pmo_core_psoc_target_suspend_acknowledge(void *context, bool wow_nack,
 
 	pmo_core_set_wow_nack(psoc_ctx, wow_nack, reason_code);
 	qdf_event_set(&psoc_ctx->wow.target_suspend);
-	if (!pmo_tgt_psoc_get_runtime_pm_in_progress(psoc)) {
+	if (!pmo_tgt_psoc_get_runtime_pm_inprogress(psoc)) {
 		if (wow_nack)
 			qdf_wake_lock_timeout_acquire(
 				&psoc_ctx->wow.wow_wake_lock,
@@ -1585,17 +1617,14 @@ void pmo_core_psoc_wakeup_host_event_received(struct wlan_objmgr_psoc *psoc)
 {
 	struct pmo_psoc_priv_obj *psoc_ctx;
 
-	pmo_enter();
 	if (!psoc) {
 		pmo_err("psoc is null");
-		goto out;
+		return;
 	}
 
 	psoc_ctx = pmo_psoc_get_priv(psoc);
 	psoc_ctx->wow.wow_state = pmo_wow_state_none;
 	qdf_event_set(&psoc_ctx->wow.target_resume);
-out:
-	pmo_exit();
 }
 
 int pmo_core_psoc_is_target_wake_up_received(struct wlan_objmgr_psoc *psoc)
@@ -1655,8 +1684,6 @@ int pmo_core_psoc_clear_target_wake_up(struct wlan_objmgr_psoc *psoc)
 
 	pmo_psoc_put_ref(psoc);
 out:
-	pmo_exit();
-
 	return ret;
 }
 
@@ -1664,18 +1691,21 @@ void pmo_core_psoc_handle_initial_wake_up(void *cb_ctx)
 {
 	struct pmo_psoc_priv_obj *psoc_ctx;
 	struct wlan_objmgr_psoc *psoc = (struct wlan_objmgr_psoc *)cb_ctx;
+	void *hif_ctx;
 
-	pmo_enter();
 	if (!psoc) {
 		pmo_err("cb ctx/psoc is null");
-		goto out;
+		return;
 	}
 
 	psoc_ctx = pmo_psoc_get_priv(psoc);
-	pmo_core_update_wow_initial_wake_up(psoc_ctx, 1);
+	hif_ctx = psoc_ctx->hif_hdl;
+	if (!hif_ctx)
+		pmo_err("hif ctx is null, request resume not called");
+	else if(hif_pm_get_wake_irq_type(hif_ctx) == HIF_PM_CE_WAKE)
+		hif_rtpm_check_and_request_resume(true);
 
-out:
-	pmo_exit();
+	pmo_core_update_wow_initial_wake_up(psoc_ctx, 1);
 }
 
 QDF_STATUS pmo_core_config_listen_interval(struct wlan_objmgr_vdev *vdev,
@@ -1726,6 +1756,7 @@ QDF_STATUS pmo_core_config_listen_interval(struct wlan_objmgr_vdev *vdev,
 
 	pmo_debug("Set Listen Interval %d for vdevId %d", listen_interval,
 			vdev_id);
+	ucfg_mlme_set_sap_listen_interval(psoc, listen_interval);
 	status = pmo_tgt_vdev_update_param_req(vdev,
 					       pmo_vdev_param_listen_interval,
 					       listen_interval);

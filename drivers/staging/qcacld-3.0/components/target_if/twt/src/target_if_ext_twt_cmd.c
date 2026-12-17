@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -137,10 +137,55 @@ target_if_twt_ac_param_send(struct wlan_objmgr_psoc *psoc,
 		return QDF_STATUS_E_NULL_VALUE;
 	}
 
-	params.param_id = WMI_PDEV_PARAM_TWT_AC_CONFIG;
+	params.param_id = wmi_pdev_param_twt_ac_config;
 	params.param_value = target_if_twt_convert_ac_value(twt_ac);
 
 	return wmi_unified_pdev_param_send(wmi_handle, &params, mac_id);
+}
+
+#define TWT_UNAVAILABILITY_MODE_ACTIVE 1
+static QDF_STATUS
+target_if_twt_send_unavailability_mode(struct wlan_objmgr_psoc *psoc,
+				       struct wlan_objmgr_vdev *vdev,
+				       bool unavailability_mode)
+{
+	struct wmi_unified *wmi_handle;
+	struct vdev_set_params vdev_param = {0};
+	uint8_t vdev_id = wlan_vdev_get_id(vdev);
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	vdev_param.param_id = wmi_vdev_param_twt_unavail_mode;
+	vdev_param.vdev_id = vdev_id;
+	if (unavailability_mode)
+		vdev_param.param_value = TWT_UNAVAILABILITY_MODE_ACTIVE;
+
+	return wmi_unified_vdev_set_param_send(wmi_handle, &vdev_param);
+}
+
+#define TWT_RESPONDER_DISABLE 1
+QDF_STATUS
+target_if_twt_send_responder_disable_per_vdev(struct wlan_objmgr_psoc *psoc,
+					      uint8_t vdev_id)
+{
+	struct wmi_unified *wmi_handle;
+	struct vdev_set_params vdev_param = {0};
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	vdev_param.param_id = wmi_vdev_param_twt_resp_disable;
+	vdev_param.vdev_id = vdev_id;
+	vdev_param.param_value = TWT_RESPONDER_DISABLE;
+
+	return wmi_unified_vdev_set_param_send(wmi_handle, &vdev_param);
 }
 
 QDF_STATUS
@@ -152,7 +197,8 @@ target_if_twt_register_ext_tx_ops(struct wlan_lmac_if_twt_tx_ops *twt_tx_ops)
 	twt_tx_ops->resume_req = target_if_twt_resume_req;
 	twt_tx_ops->nudge_req = target_if_twt_nudge_req;
 	twt_tx_ops->set_ac_param = target_if_twt_ac_param_send;
+	twt_tx_ops->unavailability_mode =
+			target_if_twt_send_unavailability_mode;
 
 	return QDF_STATUS_SUCCESS;
 }
-

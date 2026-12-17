@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -42,7 +42,7 @@
  *
  * This function adds dummy blocking command with high priority to avoid
  * any other vdev command till roam is completed.Any NB operations will be
- * blocked in serailization until roam logic completes execution.
+ * blocked in serialization until roam logic completes execution.
  *
  * Return: QDF_STATUS
  */
@@ -176,4 +176,27 @@ QDF_STATUS cm_fw_roam_invoke_fail(struct wlan_objmgr_psoc *psoc,
 	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif /* WLAN_FEATURE_ROAM_OFFLOAD */
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * cm_delete_crypto_keys_for_all_links() - This API clears the keys for all
+ * the links
+ * @vdev: pointer to VDEV object
+ *
+ * Return: none
+ */
+void cm_delete_crypto_keys_for_all_links(struct wlan_objmgr_vdev *vdev);
+
+void cm_update_scan_mlme_for_mlo_roam(struct wlan_objmgr_vdev *vdev);
+#else
+static inline
+void cm_delete_crypto_keys_for_all_links(struct wlan_objmgr_vdev *vdev)
+{
+}
+
+static inline
+void cm_update_scan_mlme_for_mlo_roam(struct wlan_objmgr_vdev *vdev)
+{
+}
+#endif /* WLAN_FEATURE_11BE_MLO */
 #endif /* _WLAN_CM_ROAM_I_H_ */

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -30,19 +30,20 @@
 
 
 /**
- * enum hdd_thermal_states   - The various thermal states as supported by WLAN
- * @HDD_THERMAL_STATE_NONE   - The normal working state
- * @HDD_THERMAL_STATE_LIGHT  - Intermediate states, WLAN must perform partial
- *                             mitigation
- * @HDD_THERMAL_STATE_MODERATE - Intermediate states, WLAN must perform partial
- *                               mitigation
- * @HDD_THERMAL_STATE_SEVERE - Intermediate states, WLAN must perform partial
- *                             mitigation
- * @HDD_THERMAL_STATE_CRITICAL - Intermediate states, WLAN must perform partial
- *                               mitigation
- * @HDD_THERMAL_STATE_EMERGENCY - The highest state, WLAN must enter forced
- *                                IMPS and will disconnect any active STA
- *                                connection
+ * enum hdd_thermal_states - The various thermal states as supported by WLAN
+ * @HDD_THERMAL_STATE_NONE: The normal working state
+ * @HDD_THERMAL_STATE_LIGHT: Intermediate states, WLAN must perform partial
+ *                           mitigation
+ * @HDD_THERMAL_STATE_MODERATE: Intermediate states, WLAN must perform partial
+ *                              mitigation
+ * @HDD_THERMAL_STATE_SEVERE: Intermediate states, WLAN must perform partial
+ *                            mitigation
+ * @HDD_THERMAL_STATE_CRITICAL: Intermediate states, WLAN must perform partial
+ *                              mitigation
+ * @HDD_THERMAL_STATE_EMERGENCY: The highest state, WLAN must enter forced
+ *                               IMPS and will disconnect any active STA
+ *                               connection
+ * @HDD_THERMAL_STATE_INVAL: Placeholder for invalid/unknown state
  */
 enum hdd_thermal_states {
 	HDD_THERMAL_STATE_NONE = 0,
@@ -58,13 +59,59 @@ enum hdd_thermal_states {
  * thermal_monitor_id: enum of thermal client
  * @THERMAL_MONITOR_APPS: Thermal monitor client of APPS
  * @THERMAL_MONITOR_WPSS: Thermal monitor client for WPSS
+ * @THERMAL_MONITOR_DDR_BWM: Thermal monitor client for DDR bandwidth mitigation
  */
 enum thermal_monitor_id {
 	THERMAL_MONITOR_APPS = 1,
 	THERMAL_MONITOR_WPSS,
+	THERMAL_MONITOR_DDR_BWM,
 };
 
 #ifdef FW_THERMAL_THROTTLE_SUPPORT
+/**
+ * enum qca_wlan_ddr_bwm_thermal_level - Defines various thermal levels
+ * configured by userspace to the driver/firmware.
+ * The driver/firmware takes necessary actions requested by userspace
+ * such as throttling wifi tx etc. in order to mitigate high temperature.
+ *
+ * @HDD_DDR_BWM_THERMAL_LEVEL_NONE: Stop/clear all throttling actions.
+ * @HDD_DDR_BWM_THERMAL_LEVEL_LIGHT: Throttle tx lightly.
+ * @HDD_DDR_BWM_THERMAL_LEVEL_MODERATE: Throttle tx moderately.
+ * @HDD_DDR_BWM_THERMAL_LEVEL_SEVERE: Throttle tx severely.
+ * @HDD_DDR_BWM_THERMAL_LEVEL_CRITICAL: Critical thermal level reached.
+ * @HDD_DDR_BWM_THERMAL_LEVEL_EMERGENCY: Emergency thermal level reached.
+ */
+enum qca_wlan_ddr_bwm_thermal_level {
+	HDD_DDR_BWM_THERMAL_LEVEL_NONE = 0,
+	HDD_DDR_BWM_THERMAL_LEVEL_LIGHT = 1,
+	HDD_DDR_BWM_THERMAL_LEVEL_MODERATE = 2,
+	HDD_DDR_BWM_THERMAL_LEVEL_SEVERE = 3,
+	HDD_DDR_BWM_THERMAL_LEVEL_CRITICAL = 4,
+	HDD_DDR_BWM_THERMAL_LEVEL_EMERGENCY = 5,
+};
+
+/*
+ * hdd_ddr_bw_mitigation_register() - Register the new cooling device
+ * (THERMAL_MONITOR_DDR_BWM) for platform-specific DDR BW mitigation support.
+ * @hdd_ctx: Pointer to Hdd context
+ * @dev: Pointer to the device
+ *
+ * Return: None
+ */
+void hdd_ddr_bw_mitigation_register(struct hdd_context *hdd_ctx,
+				    struct device *dev);
+
+/**
+ * hdd_ddr_bw_mitigation_unregister() - Un-register the new cooling device
+ * (THERMAL_MONITOR_DDR_BWM) for platform-specific DDR BW mitigation support.
+ * @hdd_ctx: Pointer to Hdd context
+ * @dev: Pointer to the device
+ *
+ * Return: None
+ */
+void hdd_ddr_bw_mitigation_unregister(struct hdd_context *hdd_ctx,
+				      struct device *dev);
+
 int
 wlan_hdd_cfg80211_set_thermal_mitigation_policy(struct wiphy *wiphy,
 						struct wireless_dev *wdev,
@@ -81,11 +128,21 @@ bool wlan_hdd_thermal_config_support(void);
  * hdd_restore_thermal_mitigation_config - Restore the saved thermal config
  * @hdd_ctx: HDD context
  *
- * Restore the thermal mitigation config afetr SSR.
+ * Restore the thermal mitigation config after SSR.
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS hdd_restore_thermal_mitigation_config(struct hdd_context *hdd_ctx);
+
+/**
+ * hdd_restore_ddr_bw_mitigation_config - Restore the saved bw mitigation config
+ * @hdd_ctx: HDD context
+ *
+ * wrapper API for wlan_hdd_restore_thermal_mitigation_config()
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS hdd_restore_ddr_bw_mitigation_config(struct hdd_context *hdd_ctx);
 
 extern const struct nla_policy
 	wlan_hdd_thermal_mitigation_policy
@@ -145,10 +202,41 @@ void hdd_thermal_mitigation_unregister(struct hdd_context *hdd_ctx,
  */
 int wlan_hdd_pld_set_thermal_mitigation(struct device *dev,
 					unsigned long state, int mon_id);
+/**
+ * hdd_send_thermal_mitigation_val() - send the suggested thermal value
+ *                                     to the firmware
+ * @hdd_ctx: pointer to hdd context
+ * @level: Thermal mitigation level to set
+ * @mon_id: Thermal monitor id ie.. apps or wpss
+ *
+ * Send the requested thermal mitigation value to the firmware * for the
+ * requested thermal monitor id.
+ *
+ * Return: 0 for success or errno for failure.
+ */
+QDF_STATUS
+hdd_send_thermal_mitigation_val(struct hdd_context *hdd_ctx, uint32_t level,
+				uint8_t mon_id);
+
+/**
+ * hdd_send_ddr_bw_mitigation_level() - send DDR BW mitigation level
+ * to the firmware
+ * @hdd_ctx: pointer to hdd context
+ * @level: Thermal mitigation level to set
+ * @mon_id: Thermal monitor id ie.. apps or wpss
+ *
+ * wrapper API for wlan_hdd_send_ddr_bw_mitigation_level()
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+hdd_send_ddr_bw_mitigation_level(struct hdd_context *hdd_ctx, uint32_t level,
+				 uint8_t mon_id);
+
 #ifdef FEATURE_WPSS_THERMAL_MITIGATION
 /**
  * hdd_thermal_fill_clientid_priority() - fill the client id/priority
- * @hdd_ctx: pointer to hdd contex structure
+ * @hdd_ctx: pointer to hdd context structure
  * @mon_id: Thermal monitor id ie.. apps or wpss
  * @priority_apps: Priority of the apps client to be considered
  * @priority_wpps: Priority of the wpps client to be considered
@@ -207,6 +295,12 @@ QDF_STATUS hdd_restore_thermal_mitigation_config(struct hdd_context *hdd_ctx)
 }
 
 static inline
+QDF_STATUS hdd_restore_ddr_bw_mitigation_config(struct hdd_context *hdd_ctx)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
 void hdd_thermal_mitigation_register(struct hdd_context *hdd_ctx,
 				     struct device *dev)
 {
@@ -215,6 +309,18 @@ void hdd_thermal_mitigation_register(struct hdd_context *hdd_ctx,
 static inline
 void hdd_thermal_mitigation_unregister(struct hdd_context *hdd_ctx,
 				       struct device *dev)
+{
+}
+
+static inline
+void hdd_ddr_bw_mitigation_register(struct hdd_context *hdd_ctx,
+				    struct device *dev)
+{
+}
+
+static inline
+void hdd_ddr_bw_mitigation_unregister(struct hdd_context *hdd_ctx,
+				      struct device *dev)
 {
 }
 
@@ -233,6 +339,20 @@ hdd_thermal_register_callbacks(struct hdd_context *hdd_ctx)
 static inline void
 hdd_thermal_unregister_callbacks(struct hdd_context *hdd_ctx)
 {
+}
+
+static inline QDF_STATUS
+hdd_send_thermal_mitigation_val(struct hdd_context *hdd_ctx, uint32_t level,
+				uint8_t mon_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+hdd_send_ddr_bw_mitigation_level(struct hdd_context *hdd_ctx, uint32_t level,
+				uint8_t mon_id)
+{
+	return QDF_STATUS_SUCCESS;
 }
 #endif /* FEATURE_THERMAL_VENDOR_COMMANDS */
 

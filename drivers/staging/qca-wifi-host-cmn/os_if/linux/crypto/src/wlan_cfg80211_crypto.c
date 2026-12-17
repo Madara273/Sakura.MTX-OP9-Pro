@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,12 +34,46 @@
 #include <wlan_cfg80211.h>
 #include <wlan_osif_request_manager.h>
 
-static void wlan_cfg80211_translate_key(struct wlan_objmgr_vdev *vdev,
-					uint8_t key_index,
+void wlan_cfg80211_translate_ml_sta_key(uint8_t key_index,
 					enum wlan_crypto_key_type key_type,
 					const u8 *mac_addr,
 					struct key_params *params,
 					struct wlan_crypto_key *crypto_key)
+{
+	qdf_mem_zero(crypto_key, sizeof(*crypto_key));
+	crypto_key->keylen = params->key_len;
+	crypto_key->keyix = key_index;
+	osif_debug("key_type %d, key_len %d, seq_len %d",
+		   key_type,
+		   params->key_len, params->seq_len);
+	qdf_mem_copy(&crypto_key->keyval[0], params->key, params->key_len);
+	qdf_mem_copy(&crypto_key->keyrsc[0], params->seq, params->seq_len);
+
+	crypto_key->key_type = key_type;
+	crypto_key->cipher_type = osif_nl_to_crypto_cipher_type(params->cipher);
+
+	if (IS_WEP_CIPHER(crypto_key->cipher_type) && !mac_addr) {
+	/*
+	 * This is a valid scenario in case of WEP, where-in the
+	 * keys are passed by the user space during the connect request
+	 * but since we did not connect yet, so we do not know the peer
+	 * address yet.
+	 */
+		osif_debug("No Mac Address to copy");
+		return;
+	}
+	qdf_mem_copy(&crypto_key->macaddr, mac_addr,
+		     QDF_MAC_ADDR_SIZE);
+	osif_debug("crypto key mac " QDF_MAC_ADDR_FMT,
+		   QDF_MAC_ADDR_REF(crypto_key->macaddr));
+}
+
+void wlan_cfg80211_translate_key(struct wlan_objmgr_vdev *vdev,
+				 uint8_t key_index,
+				 enum wlan_crypto_key_type key_type,
+				 const u8 *mac_addr,
+				 struct key_params *params,
+				 struct wlan_crypto_key *crypto_key)
 {
 	qdf_mem_zero(crypto_key, sizeof(*crypto_key));
 	crypto_key->keylen = params->key_len;
@@ -49,6 +84,7 @@ static void wlan_cfg80211_translate_key(struct wlan_objmgr_vdev *vdev,
 	qdf_mem_copy(&crypto_key->keyval[0], params->key, params->key_len);
 	qdf_mem_copy(&crypto_key->keyrsc[0], params->seq, params->seq_len);
 
+	crypto_key->key_type = key_type;
 	crypto_key->cipher_type = osif_nl_to_crypto_cipher_type(params->cipher);
 	if (IS_WEP_CIPHER(crypto_key->cipher_type) && !mac_addr) {
 		/*
@@ -76,8 +112,85 @@ static void wlan_cfg80211_translate_key(struct wlan_objmgr_vdev *vdev,
 		   QDF_MAC_ADDR_REF(crypto_key->macaddr));
 }
 
-int wlan_cfg80211_store_key(struct wlan_objmgr_vdev *vdev,
-			    uint8_t key_index,
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+int wlan_cfg80211_store_link_key(struct wlan_objmgr_psoc *psoc,
+				 uint8_t key_index,
+				 enum wlan_crypto_key_type key_type,
+				 const u8 *mac_addr, struct key_params *params,
+				 struct qdf_mac_addr *link_addr,
+				 uint8_t link_id)
+{
+	struct wlan_crypto_key *crypto_key = NULL;
+	enum wlan_crypto_cipher_type cipher;
+	int cipher_len;
+	QDF_STATUS status;
+	bool is_crypto_key_malloc = false;
+
+	if (!psoc) {
+		osif_err("psoc is NULL");
+		return -EINVAL;
+	}
+	if (!params) {
+		osif_err("Key params is NULL");
+		return -EINVAL;
+	}
+	cipher_len = osif_nl_to_crypto_cipher_len(params->cipher);
+	if (cipher_len < 0 || params->key_len < cipher_len) {
+		osif_err("cipher length %d less than reqd len %d",
+			 params->key_len, cipher_len);
+		return -EINVAL;
+	}
+	cipher = osif_nl_to_crypto_cipher_type(params->cipher);
+	if (!IS_WEP_CIPHER(cipher)) {
+		if ((key_type == WLAN_CRYPTO_KEY_TYPE_UNICAST) &&
+		    !mac_addr) {
+			osif_err("mac_addr is NULL for pairwise Key");
+			return -EINVAL;
+		}
+	}
+	status = wlan_crypto_validate_key_params(cipher, key_index,
+						 params->key_len,
+						 params->seq_len);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		osif_err("Invalid key params");
+		return -EINVAL;
+	}
+
+	/*
+	 * key may already exist at times and may be retrieved only to
+	 * update it.
+	 */
+	wlan_crypto_aquire_lock();
+	crypto_key = wlan_crypto_get_ml_sta_link_key(psoc, key_index,
+						     link_addr, link_id);
+	if (!crypto_key) {
+		wlan_crypto_release_lock();
+		crypto_key = qdf_mem_malloc(sizeof(*crypto_key));
+		if (!crypto_key)
+			return -EINVAL;
+		is_crypto_key_malloc = true;
+		wlan_crypto_aquire_lock();
+	}
+
+	wlan_cfg80211_translate_ml_sta_key(key_index, key_type, mac_addr,
+					   params, crypto_key);
+
+	status = wlan_crypto_save_ml_sta_key(psoc, key_index, crypto_key,
+					     link_addr, link_id);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wlan_crypto_release_lock();
+		osif_err("Failed to save key");
+		if (is_crypto_key_malloc)
+			qdf_mem_free(crypto_key);
+
+		return -EINVAL;
+	}
+	wlan_crypto_release_lock();
+	return 0;
+}
+#endif
+
+int wlan_cfg80211_store_key(struct wlan_objmgr_vdev *vdev, uint8_t key_index,
 			    enum wlan_crypto_key_type key_type,
 			    const u8 *mac_addr, struct key_params *params)
 {
@@ -85,6 +198,7 @@ int wlan_cfg80211_store_key(struct wlan_objmgr_vdev *vdev,
 	enum wlan_crypto_cipher_type cipher;
 	int cipher_len;
 	QDF_STATUS status;
+	bool is_crypto_key_malloc = false;
 
 	if (!vdev) {
 		osif_err("vdev is NULL");
@@ -120,22 +234,29 @@ int wlan_cfg80211_store_key(struct wlan_objmgr_vdev *vdev,
 	 * key may already exist at times and may be retrieved only to
 	 * update it.
 	 */
-	crypto_key = wlan_crypto_get_key(vdev, key_index);
+	wlan_crypto_aquire_lock();
+	crypto_key = wlan_crypto_get_key(vdev, mac_addr, key_index);
 	if (!crypto_key) {
+		wlan_crypto_release_lock();
 		crypto_key = qdf_mem_malloc(sizeof(*crypto_key));
 		if (!crypto_key)
 			return -EINVAL;
+		is_crypto_key_malloc = true;
+		wlan_crypto_aquire_lock();
 	}
 
 	wlan_cfg80211_translate_key(vdev, key_index, key_type, mac_addr,
 				    params, crypto_key);
 
-	status = wlan_crypto_save_key(vdev, key_index, crypto_key);
+	status = wlan_crypto_save_key(vdev, mac_addr, key_index, crypto_key);
 	if (QDF_IS_STATUS_ERROR(status)) {
+		wlan_crypto_release_lock();
 		osif_err("Failed to save key");
-		qdf_mem_free(crypto_key);
+		if (is_crypto_key_malloc)
+			qdf_mem_free(crypto_key);
 		return -EINVAL;
 	}
+	wlan_crypto_release_lock();
 	return 0;
 }
 
@@ -161,6 +282,7 @@ wlan_cfg80211_crypto_add_key_cb(void *context,
 }
 
 int wlan_cfg80211_crypto_add_key(struct wlan_objmgr_vdev *vdev,
+				 const uint8_t *peer_mac,
 				 enum wlan_crypto_key_type key_type,
 				 uint8_t key_index, bool sync)
 {
@@ -175,11 +297,14 @@ int wlan_cfg80211_crypto_add_key(struct wlan_objmgr_vdev *vdev,
 		.timeout_ms = WLAN_WAIT_TIME_ADD_KEY,
 	};
 
-	crypto_key = wlan_crypto_get_key(vdev, key_index);
+	wlan_crypto_aquire_lock();
+	crypto_key = wlan_crypto_get_key(vdev, peer_mac, key_index);
 	if (!crypto_key) {
+		wlan_crypto_release_lock();
 		osif_err("Crypto KEY is NULL");
 		return -EINVAL;
 	}
+	wlan_crypto_release_lock();
 
 	if (sync) {
 		priv = wlan_get_vdev_crypto_obj(vdev);
@@ -216,7 +341,6 @@ int wlan_cfg80211_crypto_add_key(struct wlan_objmgr_vdev *vdev,
 	} else {
 		status  = ucfg_crypto_set_key_req(vdev, crypto_key, key_type);
 	}
-
 	return qdf_status_to_os_return(status);
 }
 

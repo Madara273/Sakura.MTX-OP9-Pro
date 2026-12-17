@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -40,7 +40,7 @@
  * Return void
  */
 static void
-cm_copy_ssids_from_rso_config_params(struct rso_config_params *rso_usr_cfg,
+cm_copy_ssids_from_rso_config_params(struct rso_user_config *rso_usr_cfg,
 				     struct scan_filter *filter)
 {
 	uint8_t i;
@@ -67,7 +67,7 @@ QDF_STATUS cm_update_advance_roam_scan_filter(
 	struct rso_config *rso_cfg;
 	struct rso_chan_info *chan_lst;
 	struct wlan_mlme_psoc_ext_obj *mlme_obj;
-	struct rso_config_params *rso_usr_cfg;
+	struct rso_user_config *rso_usr_cfg;
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc) {
@@ -79,7 +79,9 @@ QDF_STATUS cm_update_advance_roam_scan_filter(
 	if (!mlme_obj)
 		return QDF_STATUS_E_FAILURE;
 
-	rso_usr_cfg = &mlme_obj->cfg.lfr.rso_user_config;
+	rso_usr_cfg = wlan_cm_get_rso_user_config(vdev);
+	if (!rso_usr_cfg)
+		return QDF_STATUS_E_INVAL;
 
 	mlme_debug("No of Allowed SSID List:%d",
 		   rso_usr_cfg->num_ssid_allowed_list);
@@ -91,9 +93,9 @@ QDF_STATUS cm_update_advance_roam_scan_filter(
 		wlan_vdev_mlme_get_ssid(vdev, filter->ssid_list[0].ssid,
 					&filter->ssid_list[0].length);
 
-		mlme_debug("Filtering for SSID %.*s,length of SSID = %u",
-			   filter->ssid_list[0].length,
-			   filter->ssid_list[0].ssid,
+		mlme_debug("Filtering for SSID " QDF_SSID_FMT ",length of SSID = %u",
+			   QDF_SSID_REF(filter->ssid_list[0].length,
+					filter->ssid_list[0].ssid),
 			   filter->ssid_list[0].length);
 	}
 
@@ -205,11 +207,6 @@ cm_handle_reassoc_req(struct wlan_objmgr_vdev *vdev,
 			   req->bss->entry->neg_sec_info.key_mgmt,
 			   req->bss->entry->channel.chan_freq);
 
-	/* decrement count for self reassoc */
-	if (req->self_reassoc)
-		policy_mgr_decr_session_set_pcl(psoc,
-						wlan_vdev_mlme_get_opmode(vdev),
-						req->vdev_id);
 	msg.bodyptr = join_req;
 	msg.type = CM_REASSOC_REQ;
 	msg.flush_callback = cm_flush_join_req;
@@ -237,7 +234,8 @@ QDF_STATUS cm_handle_roam_start(struct wlan_objmgr_vdev *vdev,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	if (req->source == CM_ROAMING_HOST)
+	if (req->source == CM_ROAMING_HOST ||
+	    req->source == CM_ROAMING_STA_SAP_MCC)
 		cm_roam_state_change(wlan_vdev_get_pdev(vdev),
 				     wlan_vdev_get_id(vdev),
 				     WLAN_ROAM_RSO_STOPPED,

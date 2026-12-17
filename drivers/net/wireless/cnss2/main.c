@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/delay.h>
@@ -29,7 +29,6 @@
 #include <linux/regulator/consumer.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/component.h>
-#include <linux/string.h>
 
 #include "cnss_plat_ipc_qmi.h"
 #include <net/cnss_utils.h>
@@ -55,6 +54,11 @@
 #define PERIPHERAL_NOT_FOUND 10
 #endif
 #endif
+
+#ifdef OPLUS_FEATURE_WIFI_MAC
+#include <soc/oplus/system/boot_mode.h>
+#include <soc/oplus/system/oplus_project.h>
+#endif /* OPLUS_FEATURE_WIFI_MAC */
 
 #define CNSS_DUMP_FORMAT_VER		0x11
 #define CNSS_DUMP_FORMAT_VER_V2		0x22
@@ -86,23 +90,19 @@
 #define CNSS_DMS_QMI_CONNECTION_WAIT_RETRY 200
 #define CNSS_DAEMON_CONNECT_TIMEOUT_MS  30000
 #define CNSS_CAL_DB_FILE_NAME "wlfw_cal_db.bin"
-#define CNSS_CALDB_RDDM_REUSE_FILE_NAME "caldb_rddm_reuse.bin"
-
 #define CNSS_CAL_START_PROBE_WAIT_RETRY_MAX 100
 #define CNSS_CAL_START_PROBE_WAIT_MS	500
 #define CNSS_TIME_SYNC_PERIOD_INVALID	0xFFFFFFFF
 #define CPUMASK_ARRAY_SIZE		2
 #define MAX_SYSFS_USER_COMMAND_SIZE_LENGTH 5
-#define XDUMP_TIMEOUT_MS	40000
+#define XDUMP_TIMEOUT_MS	20000
 #if IS_ENABLED(CONFIG_CNSS2_DIRECT_CX_SDAM)
 #define NOM_VOLTAGE			0x37A /* 890mV */
-#define NOM_V2_VOLTAGE			0x2EE /* 750mV */
 #define SVS_VOLTAGE			0x276 /* 630mV */
 #define SVS_L1_VOLTAGE			0x2AD /* 685mV */
 #define RET_VOLTAGE			0x15E /* 350mV */
 #else
 #define NOM_VOLTAGE			0x37C /* 892mV */
-#define NOM_V2_VOLTAGE			NOM_VOLTAGE /* 892mV */
 #define SVS_VOLTAGE			0x2B4 /* 692mV */
 #define SVS_L1_VOLTAGE			0x318 /* 792mV */
 #define RET_VOLTAGE			0x19C /* 412mV */
@@ -125,8 +125,6 @@
 enum cnss_cal_db_op {
 	CNSS_CAL_DB_UPLOAD,
 	CNSS_CAL_DB_DOWNLOAD,
-	CNSS_CAL_DB_RDDM_REUSE_UPLOAD,
-	CNSS_CAL_DB_RDDM_REUSE_DOWNLOAD,
 	CNSS_CAL_DB_INVALID_OP,
 };
 
@@ -165,8 +163,6 @@ static struct cnss_fw_files FW_FILES_DEFAULT = {
 	"utfbd.bin", "epping.bin", "evicted.bin"
 };
 
-static int cnss_get_bdf_filename_from_dt(struct cnss_plat_data *plat_priv);
-
 struct cnss_driver_event {
 	struct list_head list;
 	enum cnss_driver_event_type type;
@@ -175,6 +171,11 @@ struct cnss_driver_event {
 	int ret;
 	void *data;
 };
+
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
+static unsigned int cnssprobestate = 0;
+#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 
 bool cnss_check_driver_loading_allowed(void)
 {
@@ -313,7 +314,6 @@ cnss_get_qrtr_node_id(struct cnss_plat_data *plat_priv)
 void cnss_get_qrtr_info(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
-	int qrtr_node_id_base;
 
 	ret = cnss_get_qrtr_node_id(plat_priv);
 	if (ret) {
@@ -321,13 +321,8 @@ void cnss_get_qrtr_info(struct cnss_plat_data *plat_priv)
 		plat_priv->qrtr_node_id = 0;
 		plat_priv->wlfw_service_instance_id = 0;
 	} else {
-		if (plat_priv->device_id == FIG_DEVICE_ID)
-			qrtr_node_id_base = QRTR_NODE_FW_ID_BASE_FIG;
-		else
-			qrtr_node_id_base = QRTR_NODE_FW_ID_BASE;
-
-		plat_priv->wlfw_service_instance_id =
-			plat_priv->qrtr_node_id + qrtr_node_id_base;
+		plat_priv->wlfw_service_instance_id = plat_priv->qrtr_node_id +
+						      QRTR_NODE_FW_ID_BASE;
 		cnss_pr_dbg("service_instance_id=0x%x\n",
 			    plat_priv->wlfw_service_instance_id);
 	}
@@ -407,21 +402,6 @@ void cnss_get_bwscal_info(struct cnss_plat_data *plat_priv)
 {
 	plat_priv->no_bwscale = of_property_read_bool(plat_priv->dev_node,
 						      "qcom,no-bwscale");
-}
-
-void cnss_get_caldb_rddm_reuse_info(struct cnss_plat_data *plat_priv)
-{
-	if (test_bit(DISABLE_CALDB_RDDM_REUSE, &plat_priv->ctrl_params.quirks)) {
-		cnss_clear_feature_list(plat_priv,
-					CNSS_CALDB_RDDM_REUSE_SUPPORT_V01);
-		cnss_pr_dbg("caldb_rddm_reuse feature disabled by quirk\n");
-		return;
-	}
-
-	if (of_property_read_bool(plat_priv->plat_dev->dev.of_node,
-				  "caldb-rddm-reuse-supported"))
-		cnss_set_feature_list(plat_priv,
-				      CNSS_CALDB_RDDM_REUSE_SUPPORT_V01);
 }
 
 static inline int
@@ -798,10 +778,6 @@ bool cnss_get_fw_cap(struct device *dev, enum cnss_fw_caps fw_cap)
 	case CNSS_FW_CAP_BT_DUMP_OVER_WLAN_SUPPORT:
 		is_supported = !!(plat_priv->fw_caps &
 				  QMI_WLFW_BT_DUMP_OVER_WLAN_SUPPORT_V01);
-		break;
-	case CNSS_FW_CAP_DIRECT_REFILL_SUPPORT:
-		is_supported = !!(plat_priv->fw_caps &
-				  QMI_WLFW_DIRECT_REFILL_SUPPORT_V01);
 		break;
 	default:
 		cnss_pr_err("Invalid FW Capability: 0x%x\n", fw_cap);
@@ -1243,7 +1219,6 @@ static bool cnss_is_aux_support_enabled(struct cnss_plat_data *plat_priv)
 static int cnss_fw_mem_ready_hdlr(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
-	u32 board_id;
 
 	if (!plat_priv)
 		return -ENODEV;
@@ -1254,14 +1229,12 @@ static int cnss_fw_mem_ready_hdlr(struct cnss_plat_data *plat_priv)
 	if (ret)
 		goto out;
 
-	if (plat_priv->board_id_src == CNSS_BOARD_ID_SRC_PCIE_MAP) {
-		if (!cnss_bus_lookup_board_id(plat_priv, &board_id))
-			plat_priv->board_info.board_id = board_id;
-		else
-			cnss_pr_err("Failed to get board-id from PCIe config space\n");
-	}
-
 	if (plat_priv->device_id == FIG_DEVICE_ID) {
+
+		ret = cnss_bus_load_tme_patch(plat_priv);
+		if (!ret)
+		    cnss_wlfw_tme_patch_dnld_send_sync(plat_priv,
+				WLFW_TME_LITE_PATCH_FILE_V01);
 
 		if (test_bit(CNSS_SEC_DOWNLOAD, &plat_priv->driver_state)) {
 
@@ -1371,13 +1344,20 @@ static int cnss_setup_dms_mac(struct cnss_plat_data *plat_priv)
 	/* DTSI property use-nv-mac is used to force DMS MAC address for WLAN.
 	 * Thus assert on failure to get MAC from DMS even after retries
 	 */
+#ifndef OPLUS_FEATURE_WIFI_MAC
+//Add for boot wlan mode not use NV mac
 	if (plat_priv->use_nv_mac) {
+#else
+        if ((get_boot_mode() !=  MSM_BOOT_MODE__WLAN) && plat_priv->use_nv_mac) {
+#endif /* OPLUS_FEATURE_WIFI_MAC */
 		/* Check if Daemon says platform support DMS MAC provisioning */
 		cfg = cnss_plat_ipc_qmi_daemon_config();
-		if (cfg && !cfg->dms_mac_addr_supported) {
-			cnss_pr_err("DMS MAC address not supported\n");
-			CNSS_ASSERT(0);
-			return -EINVAL;
+		if (cfg) {
+			if (!cfg->dms_mac_addr_supported) {
+				cnss_pr_err("DMS MAC address not supported\n");
+				CNSS_ASSERT(0);
+				return -EINVAL;
+			}
 		}
 		for (i = 0; i < CNSS_DMS_QMI_CONNECTION_WAIT_RETRY; i++) {
 			if (plat_priv->dms.mac_valid)
@@ -1390,7 +1370,9 @@ static int cnss_setup_dms_mac(struct cnss_plat_data *plat_priv)
 		}
 		if (!plat_priv->dms.mac_valid) {
 			cnss_pr_err("Unable to get MAC from DMS after retries\n");
+#ifndef OPLUS_FEATURE_WIFI_MAC
 			CNSS_ASSERT(0);
+#endif /* OPLUS_FEATURE_WIFI_MAC */
 			return -EINVAL;
 		}
 	}
@@ -1404,9 +1386,7 @@ qmi_send:
 }
 
 static int cnss_cal_db_mem_update(struct cnss_plat_data *plat_priv,
-				  enum cnss_cal_db_op op, u32 *size,
-				  u8 **rddm_seg, u32 rddm_entries,
-				  u32 rddm_seg_len)
+				  enum cnss_cal_db_op op, u32 *size)
 {
 	int ret = 0;
 	u32 timeout = cnss_get_timeout(plat_priv,
@@ -1414,17 +1394,13 @@ static int cnss_cal_db_mem_update(struct cnss_plat_data *plat_priv,
 	enum cnss_plat_ipc_qmi_client_id_v01 client_id =
 					CNSS_PLAT_IPC_DAEMON_QMI_CLIENT_V01;
 
-	if (op == CNSS_CAL_DB_DOWNLOAD || op == CNSS_CAL_DB_UPLOAD) {
-		if (!plat_priv->cbc_file_download) {
-			cnss_pr_info("CAL DB file not required as per BDF\n");
-			return 0;
-		}
-		if (!plat_priv->cal_mem || !plat_priv->cal_mem->va) {
-			cnss_pr_err("CAL DB Memory not setup for FW\n");
-			return -EINVAL;
-		}
-	}
+	if (op >= CNSS_CAL_DB_INVALID_OP)
+		return -EINVAL;
 
+	if (!plat_priv->cbc_file_download) {
+		cnss_pr_info("CAL DB file not required as per BDF\n");
+		return 0;
+	}
 	if (*size == 0) {
 		cnss_pr_err("Invalid cal file size\n");
 		return -EINVAL;
@@ -1439,170 +1415,59 @@ static int cnss_cal_db_mem_update(struct cnss_plat_data *plat_priv,
 			return ret;
 		}
 	}
+	if (!plat_priv->cal_mem->va) {
+		cnss_pr_err("CAL DB Memory not setup for FW\n");
+		return -EINVAL;
+	}
 
 	/* Copy CAL DB file contents to/from CAL_TYPE_DDR mem allocated to FW */
-	switch (op) {
-	case CNSS_CAL_DB_DOWNLOAD:
+	if (op == CNSS_CAL_DB_DOWNLOAD) {
 		cnss_pr_dbg("Initiating Calibration file download to mem\n");
 		ret = cnss_plat_ipc_qmi_file_download(client_id,
 						      CNSS_CAL_DB_FILE_NAME,
 						      plat_priv->cal_mem->va,
-						      size,
-						      rddm_seg,
-						      rddm_entries,
-						      rddm_seg_len);
-		break;
-	case CNSS_CAL_DB_UPLOAD:
+						      size);
+	} else {
 		cnss_pr_dbg("Initiating Calibration mem upload to file\n");
 		ret = cnss_plat_ipc_qmi_file_upload(client_id,
 						    CNSS_CAL_DB_FILE_NAME,
 						    plat_priv->cal_mem->va,
-						    *size,
-						    rddm_seg,
-						    rddm_entries,
-						    rddm_seg_len);
-		break;
-	case CNSS_CAL_DB_RDDM_REUSE_DOWNLOAD:
-		cnss_pr_dbg("Download CalDB/RDDM reuse data to mem\n");
-		ret = cnss_plat_ipc_qmi_file_download(client_id,
-						      CNSS_CALDB_RDDM_REUSE_FILE_NAME,
-						      NULL,
-						      size,
-						      rddm_seg,
-						      rddm_entries,
-						      rddm_seg_len);
-		break;
-	case CNSS_CAL_DB_RDDM_REUSE_UPLOAD:
-		cnss_pr_dbg("Upload CalDB/RDDM reuse data to file\n");
-		ret = cnss_plat_ipc_qmi_file_upload(client_id,
-						    CNSS_CALDB_RDDM_REUSE_FILE_NAME,
-						    NULL,
-						    *size,
-						    rddm_seg,
-						    rddm_entries,
-						    rddm_seg_len);
-		break;
-	default:
-		return -EINVAL;
+						    *size);
 	}
 
-	cnss_pr_info("Op %d with size %d, ret = %d\n", op, *size, ret);
+	if (ret)
+		cnss_pr_err("Cal DB file %s %s failure\n",
+			    CNSS_CAL_DB_FILE_NAME,
+			    op == CNSS_CAL_DB_DOWNLOAD ? "download" : "upload");
+	else
+		cnss_pr_dbg("Cal DB file %s %s size %d done\n",
+			    CNSS_CAL_DB_FILE_NAME,
+			    op == CNSS_CAL_DB_DOWNLOAD ? "download" : "upload",
+			    *size);
 
 	return ret;
 }
 
 static int cnss_cal_mem_upload_to_file(struct cnss_plat_data *plat_priv)
 {
-	if (!plat_priv->cal_mem) {
-		cnss_pr_err("CAL DB Memory not setup for FW\n");
-		return -EINVAL;
-	}
-
 	if (plat_priv->cal_file_size > plat_priv->cal_mem->size) {
 		cnss_pr_err("Cal file size is larger than Cal DB Mem size\n");
 		return -EINVAL;
 	}
 	return cnss_cal_db_mem_update(plat_priv, CNSS_CAL_DB_UPLOAD,
-				      &plat_priv->cal_file_size, NULL, 0, 0);
-}
-
-static inline bool cnss_is_caldb_present(struct cnss_plat_data *plat_priv)
-{
-	struct cnss_fw_mem *fw_mem = plat_priv->fw_mem;
-	int i;
-
-	for (i = 0; i < plat_priv->fw_mem_seg_len; i++) {
-		if (fw_mem[i].type == QMI_WLFW_MEM_CAL_V01 ||
-		    fw_mem[i].type == QMI_WLFW_MEM_CALDB_SEG_V01) {
-			cnss_pr_dbg("CalDB memory present\n");
-			return true;
-		}
-	}
-
-	cnss_pr_dbg("CalDB memory not present\n");
-
-	return false;
-}
-
-int cnss_caldb_rddm_reuse(struct cnss_plat_data *plat_priv, bool save)
-{
-	int ret = 0;
-
-	if (!cnss_is_caldb_present(plat_priv) &&
-	    plat_priv->recovery_enabled) {
-		u8 **rddm_seg = NULL;
-		u32 rddm_entries = 0;
-		u32 rddm_seg_len = 0;
-		u32 caldb_len = plat_priv->cal_file_size;
-		u32 remaining;
-		u32 clear_len;
-		int i;
-
-		rddm_seg = cnss_bus_collect_rddm_seg_info(plat_priv,
-							  &rddm_entries,
-							  &rddm_seg_len);
-		if (!rddm_seg)
-			return -EINVAL;
-
-		for (i = 0; i < rddm_entries; i++)
-			cnss_pr_dbg("[%d] 0x%p - 0x%x\n",
-				    i, rddm_seg[i], rddm_seg_len);
-
-		if (!caldb_len)
-			caldb_len = rddm_seg_len * rddm_entries;
-		ret = cnss_cal_db_mem_update(plat_priv,
-					     save ?
-						CNSS_CAL_DB_RDDM_REUSE_UPLOAD :
-						CNSS_CAL_DB_RDDM_REUSE_DOWNLOAD,
-					     &caldb_len,
-					     rddm_seg,
-					     rddm_entries, rddm_seg_len);
-
-		/*
-		 * If restore (DL) incomplete, clear the CalDB reuse region
-		 */
-		if (!save && ret != 0) {
-			remaining = plat_priv->cal_file_size;
-
-			for (i = 0; i < rddm_entries && remaining > 0; i++) {
-				if (!rddm_seg[i]) {
-					cnss_pr_dbg("rddm_seg[%d] NULL, stop "
-						    "clearing, remaining=%u\n",
-						    i, remaining);
-					break;
-				}
-
-				clear_len = min(remaining, rddm_seg_len);
-				memset(rddm_seg[i], 0, clear_len);
-				remaining -= clear_len;
-			}
-
-			cnss_pr_dbg("CalDB RDDM reuse DL incomplete, ret=%d, "
-				    "cal_file_size=%d\n",
-				    ret, plat_priv->cal_file_size);
-		}
-
-		vfree(rddm_seg);
-	}
-
-	return ret;
+				      &plat_priv->cal_file_size);
 }
 
 static int cnss_cal_file_download_to_mem(struct cnss_plat_data *plat_priv,
 					 u32 *cal_file_size)
 {
-	if (!plat_priv->cal_mem) {
-		cnss_pr_err("CAL DB Memory not setup for FW\n");
-		return -EINVAL;
-	}
-
 	/* To download pass the total size of cal DB mem allocated.
 	 * After cal file is download to mem, its size is updated in
 	 * return pointer
 	 */
 	*cal_file_size = plat_priv->cal_mem->size;
 	return cnss_cal_db_mem_update(plat_priv, CNSS_CAL_DB_DOWNLOAD,
-				      cal_file_size, NULL, 0, 0);
+				      cal_file_size);
 }
 
 static int cnss_fw_ready_hdlr(struct cnss_plat_data *plat_priv)
@@ -1663,6 +1528,11 @@ shutdown:
 	clear_bit(CNSS_FW_READY, &plat_priv->driver_state);
 	clear_bit(CNSS_FW_MEM_READY, &plat_priv->driver_state);
 
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	clear_bit(CNSS_LOAD_REGDB_SUCCESS, &plat_env->loadRegdbState);
+	clear_bit(CNSS_LOAD_BDF_SUCCESS, &plat_env->loadBdfState);
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 out:
 	return ret;
 }
@@ -1720,10 +1590,6 @@ static char *cnss_driver_event_to_str(enum cnss_driver_event_type type)
 		return "XDUMP_BT_ARRIVAL";
 	case CNSS_DRIVER_EVENT_XDUMP_BT_OVER_WL_REQ:
 		return "XDUMP_BT_OVER_WL_REQ";
-	case CNSS_DRIVER_EVENT_CALDB_RDDM_SAVE:
-		return "CALDB_RDDM_SAVE";
-	case CNSS_DRIVER_EVENT_CALDB_RDDM_RESTORE:
-		return "CALDB_RDDM_RESTORE";
 	case CNSS_DRIVER_EVENT_MAX:
 		return "EVENT_MAX";
 	}
@@ -1946,7 +1812,7 @@ int cnss_idle_restart(struct device *dev)
 
 	if (test_bit(CNSS_IN_REBOOT, &plat_priv->driver_state)) {
 		cnss_pr_dbg("Reboot or shutdown is in progress, ignore idle restart\n");
-		ret = -ESHUTDOWN;
+		ret = -EINVAL;
 		goto out;
 	}
 
@@ -1989,7 +1855,7 @@ int cnss_idle_restart(struct device *dev)
 	if (test_bit(CNSS_IN_REBOOT, &plat_priv->driver_state)) {
 		cnss_pr_dbg("Reboot or shutdown is in progress, ignore idle restart\n");
 		cnss_timer_delete(&plat_priv->fw_boot_timer);
-		ret = -ESHUTDOWN;
+		ret = -EINVAL;
 		goto out;
 	}
 
@@ -2138,9 +2004,7 @@ static int cnss_get_resources(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
 
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_ALWAYS_ON) {
-		goto out;
-	} else if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI) {
+	if (plat_priv->is_fw_managed_pwr) {
 		ret = cnss_fw_managed_domain_attach(plat_priv);
 		goto out;
 	}
@@ -2179,9 +2043,7 @@ static void cnss_put_resources(struct cnss_plat_data *plat_priv)
 {
 	cnss_xo_trim_deinit(plat_priv);
 
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_ALWAYS_ON) {
-		return;
-	} else if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI) {
+	if (plat_priv->is_fw_managed_pwr) {
 		if (plat_priv->powered_on) {
 			cnss_fw_managed_power_gpio(plat_priv,
 						   false);
@@ -3006,20 +2868,6 @@ out:
 	return -ENOENT;
 }
 
-static int cnss_get_cx_nom_voltage(struct cnss_plat_data *plat_priv)
-{
-	int nom_voltage = NOM_V2_VOLTAGE;
-
-	cnss_pr_info("Device Major version: %d\n",
-		     plat_priv->device_version.major_version);
-
-	if (plat_priv->device_version.major_version == FW_V2_NUMBER)
-		nom_voltage = NOM_V2_VOLTAGE;
-	else if (plat_priv->device_version.major_version == FW_V1_NUMBER)
-		nom_voltage = NOM_VOLTAGE;
-
-	return nom_voltage;
-}
 #else
 static int cnss_set_cx_mode_sdam(struct cnss_plat_data *plat_priv,
 				 enum cx_modes arg)
@@ -3064,11 +2912,6 @@ static int cnss_enable_direct_cx_pmic_pbs(struct cnss_plat_data *plat_priv)
 static int cnss_get_nvmem_cells(struct cnss_plat_data *plat_priv)
 {
 	return 0;
-}
-
-static int cnss_get_cx_nom_voltage(struct cnss_plat_data *plat_priv)
-{
-	return NOM_VOLTAGE;
 }
 #endif
 static int cnss_set_cx_mode_pdc(struct cnss_plat_data *plat_priv,
@@ -3191,10 +3034,8 @@ static int cnss_set_cxpc_pdc(struct cnss_plat_data *plat_priv,
 			     plat_priv->device_id, arg);
 
 		snprintf(pdc_mode, CNSS_MBOX_MSG_MAX_LEN,
-			 "{class: wlan_pdc, ss: bb, res: %s.e, enable: %d, vlvl: %d}",
-			 plat_priv->cx_reg_name, enable_collapse,
-			 RAIL_VOLTAGE_LEVEL_RET);
-		cnss_pr_vdbg("PDC command: %s\n", pdc_mode);
+			 "{class: wlan_pdc, ss: bb, res: s1j1.e, enable: %d, vlvl: %d}",
+			 enable_collapse, RAIL_VOLTAGE_LEVEL_RET);
 		ret = cnss_aop_send_msg(plat_priv, pdc_mode);
 		if (ret < 0) {
 			cnss_pr_err("Failed to send PDC mode message: %d\n", ret);
@@ -3313,9 +3154,8 @@ static int cnss_set_cx_voltage_corner_pdc(struct cnss_plat_data *plat_priv,
 			     cnss_get_cx_voltage_corner(vc), arg);
 
 		snprintf(pdc_voltage, CNSS_MBOX_MSG_MAX_LEN,
-			 "{class: wlan_pdc, ss: bb, res: %s.v, upval: %d, vlvl: %d}",
-			 plat_priv->cx_reg_name, arg, voltage_level);
-		cnss_pr_vdbg("PDC command: %s\n", pdc_voltage);
+			 "{class: wlan_pdc, ss: bb, res: s1j1.v, upval: %d, vlvl: %d}",
+			 arg, voltage_level);
 		ret = cnss_aop_send_msg(plat_priv, pdc_voltage);
 		if (ret < 0) {
 			cnss_pr_err("Failed to send PDC mode message: %d\n", ret);
@@ -3430,15 +3270,10 @@ u8 *cnss_debug_direct_cx(struct cnss_plat_data *plat_priv)
 int cnss_cx_voltage_corners_init(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
-	int nom_voltage = NOM_V2_VOLTAGE;
-
-	nom_voltage = cnss_get_cx_nom_voltage(plat_priv);
-
-	cnss_pr_info("CX NOM voltage: 0.%dV\n", nom_voltage);
 
 	ret = cnss_set_cx_voltage_corner(plat_priv,
 					 CX_NOM,
-					 (u16)nom_voltage);
+					 (u16)NOM_VOLTAGE);
 	if (ret < 0) {
 		cnss_pr_err("Failed to write to NOM voltage corner\n");
 		goto out;
@@ -4268,13 +4103,6 @@ skip_shutdown:
 
 	if (cal_info->cal_status == CNSS_CAL_DONE) {
 		cnss_cal_mem_upload_to_file(plat_priv);
-		/* Backup caldb_reuse mem if DAEMON connected here, or postpone
-		 * until it is connected.
-		 */
-		if (test_bit(CNSS_DAEMON_CONNECTED, &plat_priv->driver_state))
-			cnss_driver_event_post(plat_priv,
-					       CNSS_DRIVER_EVENT_CALDB_RDDM_SAVE,
-					       0, NULL);
 		if (!test_bit(CNSS_DRIVER_REGISTER, &plat_priv->driver_state))
 			goto out;
 
@@ -4767,6 +4595,9 @@ static void cnss_driver_event_work(struct work_struct *work)
 			ret = cnss_bus_force_fw_assert_hdlr(plat_priv);
 			break;
 		case CNSS_DRIVER_EVENT_IDLE_RESTART:
+			#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+			idle_shutdown = false;
+			#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 			set_bit(CNSS_DRIVER_IDLE_RESTART,
 				&plat_priv->driver_state);
 			fallthrough;
@@ -4774,6 +4605,9 @@ static void cnss_driver_event_work(struct work_struct *work)
 			ret = cnss_power_up_hdlr(plat_priv);
 			break;
 		case CNSS_DRIVER_EVENT_IDLE_SHUTDOWN:
+			#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+			idle_shutdown = true;
+			#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 			set_bit(CNSS_DRIVER_IDLE_SHUTDOWN,
 				&plat_priv->driver_state);
 			fallthrough;
@@ -4816,12 +4650,6 @@ static void cnss_driver_event_work(struct work_struct *work)
 		case CNSS_DRIVER_EVENT_XDUMP_BT_OVER_WL_REQ:
 			ret = cnss_xdump_bt_over_wl_req_hdlr(plat_priv,
 							     event->data);
-			break;
-		case CNSS_DRIVER_EVENT_CALDB_RDDM_SAVE:
-			ret = cnss_caldb_rddm_reuse(plat_priv, true);
-			break;
-		case CNSS_DRIVER_EVENT_CALDB_RDDM_RESTORE:
-			ret = cnss_caldb_rddm_reuse(plat_priv, false);
 			break;
 		default:
 			cnss_pr_err("Invalid driver event type: %d",
@@ -6137,15 +5965,6 @@ static void cnss_daemon_connection_update_cb(void *cb_ctx, bool status)
 		cnss_pr_info("CNSS Daemon connected\n");
 		set_bit(CNSS_DAEMON_CONNECTED, &plat_priv->driver_state);
 		complete(&plat_priv->daemon_connected);
-
-		/* Backup caldb_reuse mem if not yet */
-		if (!plat_priv->cbc_enabled ||
-		    (plat_priv->cbc_enabled &&
-		     test_bit(CNSS_COLD_BOOT_CAL_DONE,
-			      &plat_priv->driver_state)))
-			cnss_driver_event_post(plat_priv,
-					       CNSS_DRIVER_EVENT_CALDB_RDDM_SAVE,
-					       0, NULL);
 	} else {
 		cnss_pr_info("CNSS Daemon disconnected\n");
 		reinit_completion(&plat_priv->daemon_connected);
@@ -6422,10 +6241,8 @@ static ssize_t fs_ready_store(struct device *dev,
 	int fs_ready = 0;
 	struct cnss_plat_data *plat_priv = dev_get_drvdata(dev);
 
-	if (sscanf(buf, "%du", &fs_ready) != 1) {
-		cnss_pr_err("Failed to parse fs_ready from buf=%s\n", buf);
+	if (sscanf(buf, "%du", &fs_ready) != 1)
 		return -EINVAL;
-	}
 
 	cnss_pr_dbg("File system is ready, fs_ready is %d, count is %zu\n",
 		    fs_ready, count);
@@ -6630,41 +6447,6 @@ static ssize_t user_config_show(struct device *dev,
 	return curr_len;
 }
 
-static ssize_t wcn_name_show(struct device *dev,
-				struct device_attribute *attr,
-				char *buf)
-{
-	struct cnss_plat_data *plat_priv = dev_get_drvdata(dev);
-	char device_name[MAX_FIRMWARE_NAME_LEN];
-	int i, j = 0;
-
-	if (!plat_priv)
-		return -ENODEV;
-
-	/* Check if PCI probe is done */
-	if (!test_bit(CNSS_PCI_PROBE_DONE, &plat_priv->driver_state)) {
-		cnss_pr_dbg("PCI probe not complete, cannot get device name\n");
-		return -EAGAIN;  /* Operation should be retried later */
-	}
-
-	memset(device_name, 0, sizeof(device_name));
-
-	/* Get the device_name name & Strip that trailing slash.
-	the sysfs node should expose folder name (e.g. "kiwi") */
-	cnss_bus_add_fw_prefix_name(plat_priv, device_name, "");
-
-	for (i = 0; device_name[i] != '\0'; i++) {
-		if (device_name[i] != '/')
-			device_name[j++] = device_name[i];
-	}
-	device_name[j] = '\0';
-
-	if (!device_name[0])
-		return -ENODEV;   /* nothing produced */
-
-	return scnprintf(buf, MAX_FIRMWARE_NAME_LEN, "%s\n", device_name);
-}
-
 static DEVICE_ATTR_WO(fs_ready);
 static DEVICE_ATTR_WO(shutdown);
 static DEVICE_ATTR_RW(recovery);
@@ -6677,7 +6459,6 @@ static DEVICE_ATTR_WO(hw_trace_override);
 static DEVICE_ATTR_WO(charger_mode);
 static DEVICE_ATTR_RW(time_sync_period);
 static DEVICE_ATTR_RW(user_config);
-static DEVICE_ATTR_RO(wcn_name);
 
 static struct attribute *cnss_attrs[] = {
 	&dev_attr_fs_ready.attr,
@@ -6692,7 +6473,6 @@ static struct attribute *cnss_attrs[] = {
 	&dev_attr_charger_mode.attr,
 	&dev_attr_time_sync_period.attr,
 	&dev_attr_user_config.attr,
-	&dev_attr_wcn_name.attr,
 	NULL,
 };
 
@@ -7257,10 +7037,6 @@ static int cnss_misc_init(struct cnss_plat_data *plat_priv)
 	    plat_priv->device_id == FIG_DEVICE_ID)
 		cnss_set_feature_list(plat_priv, CNSS_AUX_UC_SUPPORT_V01);
 
-	ret = cnss_get_bdf_filename_from_dt(plat_priv);
-	if (ret)
-		cnss_pr_dbg("Customer bdf filename prop not present in DT\n");
-
 	return 0;
 }
 
@@ -7306,27 +7082,6 @@ static void cnss_init_time_sync_period_default(struct cnss_plat_data *plat_priv)
 		CNSS_TIME_SYNC_PERIOD_DEFAULT;
 }
 
-/* Parse qcom,board-id-src DT property. */
-static void cnss_init_board_id_src(struct cnss_plat_data *plat_priv)
-{
-	u32 val = CNSS_BOARD_ID_SRC_FW;
-
-	of_property_read_u32(plat_priv->plat_dev->dev.of_node,
-			     "qcom,board-id-src", &val);
-
-	if (val >= CNSS_BOARD_ID_SRC_MAX) {
-		cnss_pr_dbg("Invalid qcom,board-id-src=%u, using FW default\n",
-			    val);
-		val = CNSS_BOARD_ID_SRC_FW;
-	}
-
-	plat_priv->board_id_src = val;
-
-	cnss_pr_dbg("board_id_src: %s (%u)\n",
-		    val == CNSS_BOARD_ID_SRC_FW ? "FW-QMI" : "PCIe-map",
-		    val);
-}
-
 static void cnss_init_control_params(struct cnss_plat_data *plat_priv)
 {
 	plat_priv->ctrl_params.quirks = CNSS_QUIRKS_DEFAULT;
@@ -7345,7 +7100,6 @@ static void cnss_init_control_params(struct cnss_plat_data *plat_priv)
 	 * enabled by default
 	 */
 	plat_priv->adsp_pc_enabled = true;
-	cnss_init_board_id_src(plat_priv);
 }
 
 static void cnss_get_pm_domain_info(struct cnss_plat_data *plat_priv)
@@ -7356,6 +7110,17 @@ static void cnss_get_pm_domain_info(struct cnss_plat_data *plat_priv)
 		of_property_read_bool(dev->of_node, "use-pm-domain");
 
 	cnss_pr_dbg("use-pm-domain is %d\n", plat_priv->use_pm_domain);
+}
+
+static void cnss_get_wlaon_pwr_ctrl_info(struct cnss_plat_data *plat_priv)
+{
+	struct device *dev = &plat_priv->plat_dev->dev;
+
+	plat_priv->set_wlaon_pwr_ctrl =
+		of_property_read_bool(dev->of_node, "qcom,set-wlaon-pwr-ctrl");
+
+	cnss_pr_dbg("set_wlaon_pwr_ctrl is %d\n",
+		    plat_priv->set_wlaon_pwr_ctrl);
 }
 
 static bool cnss_use_fw_path_with_prefix(struct cnss_plat_data *plat_priv)
@@ -7431,6 +7196,97 @@ static const struct of_device_id cnss_of_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, cnss_of_match_table);
 
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
+static void icnss_create_fw_state_kobj(void);
+static void icnss_create_debug_kobj(void);
+bool idle_shutdown = false;
+
+static ssize_t icnss_show_fw_ready(struct device_driver *driver, char *buf)
+{
+	bool firmware_ready = false;
+	bool bdfloadsuccess = false;
+	bool regdbloadsuccess = false;
+	bool cnssprobesuccess = false;
+	bool plat_env_null = false;
+	bool pcie_link_down = false;
+	bool pcie_bus_fail = false;
+	bool pcie_enumerate_fail = false;
+	bool pcie_l1_fail = false;
+
+	if (!plat_env) {
+		cnss_pr_err("icnss_show_fw_ready plat_env is NULL!\n");
+		plat_env_null = true;
+	} else {
+		firmware_ready = test_bit(CNSS_FW_READY, &plat_env->driver_state);
+		regdbloadsuccess = test_bit(CNSS_LOAD_REGDB_SUCCESS, &plat_env->loadRegdbState);
+		bdfloadsuccess = test_bit(CNSS_LOAD_BDF_SUCCESS, &plat_env->loadBdfState);
+		plat_env_null = false;
+		pcie_link_down = test_bit(CNSS_PCIE_LINK_DOWN,&plat_env->pcieLinkDown);
+		pcie_bus_fail = test_bit(CNSS_PCIEBUS_FAIL, &plat_env->pcieBusState);
+		pcie_enumerate_fail = test_bit(CNSS_PCIE_ENUM_FAIL, &plat_env->pcieEnumState);
+		pcie_l1_fail = test_bit(CNSS_PCIE_L1_FAIL,&plat_env->pcieL1Fail);
+	}
+	cnssprobesuccess = (cnssprobestate == CNSS_PROBE_SUCCESS);
+	return sprintf(buf, "%s:%s:%s:%s:%s:%s:%s:%s:%s:%s_%s:%s_%s",
+           (idle_shutdown ? "idle_shutdown" : (firmware_ready ? "fwstatus_ready" : "fwstatus_not_ready")),
+           (regdbloadsuccess ? "regdb_loadsuccess" : "regdb_loadfail"),
+           (bdfloadsuccess ? "bdf_loadsuccess" : "bdf_loadfail"),
+           (cnssprobesuccess ? "cnssprobe_success" : "cnssprobe_fail"),
+           (plat_env_null ? "platenv_fail" : "platenv_success"),
+           (pcie_link_down ? "pcie_link_down" : "pcie_link_up"),
+           (pcie_bus_fail ? "pcie_bus_fail" : "pcie_bus_success"),
+           (pcie_enumerate_fail ? "pcie_enumerate_fail" : "pcie_enumerate_success"),
+           (pcie_l1_fail ? "pcie_l1_fail" : "pcie_l1_success"),
+           "bdf_name", ((plat_env && plat_env->bdf_name && strlen(plat_env->bdf_name)) ? plat_env->bdf_name : ""),
+           "region_name", ((plat_env && plat_env->region_name && strlen(plat_env->region_name)) ? plat_env->region_name : "")
+           );
+}
+
+struct driver_attribute fw_ready_attr = {
+	.attr = {
+		.name = "firmware_ready",
+		.mode = S_IRUGO,
+	},
+	.show = icnss_show_fw_ready,
+	//read only so we don't need to impl store func
+};
+
+struct driver_attribute cnss_debug_attr = {
+	.attr = {
+		.name = "cnss_debug",
+		.mode = S_IRUGO,
+	},
+	.show = icnss_show_cnss_debug,
+};
+
+#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
+
+#ifdef OPLUS_FEATURE_WIFI_FTM
+//Add for QCOM WCN chip id
+static void icnss_create_device_id_kobj(void);
+
+static ssize_t icnss_show_device_id(struct device_driver *driver, char *buf)
+{
+    unsigned long device_id = 0;
+    if (!plat_env) {
+        cnss_pr_err("icnss_show_device_id plat_env is NULL!\n");
+    } else {
+        device_id = plat_env->device_id;
+    }
+    return sprintf(buf, "0x%lx", device_id);
+}
+
+struct driver_attribute device_id_attr = {
+	.attr = {
+		.name = "device_id",
+		.mode = S_IRUGO,
+	},
+	.show = icnss_show_device_id,
+	//read only so we don't need to impl store func
+};
+#endif /* OPLUS_FEATURE_WIFI_FTM */
+
 static inline bool
 cnss_use_nv_mac(struct cnss_plat_data *plat_priv)
 {
@@ -7444,33 +7300,6 @@ static void cnss_get_rc_pm_control_info(struct cnss_plat_data *plat_priv)
 		of_property_read_bool(plat_priv->plat_dev->dev.of_node,
 				      "wlan-rc-pm-control");
 	cnss_pr_dbg("rc_pm_control: %d\n", plat_priv->rc_pm_control);
-}
-
-static void cnss_get_cx_mode_from_dt(struct cnss_plat_data *plat_priv)
-{
-	u32 cx_mode_dt;
-
-	if (of_property_read_u32(plat_priv->plat_dev->dev.of_node,
-				 "cx-mode", &cx_mode_dt)) {
-		cnss_pr_dbg("cx-mode not found in DT, defaulting to CX_LEGACY\n");
-		plat_priv->cx_mode = CX_LEGACY;
-		return;
-	}
-
-	switch (cx_mode_dt) {
-	case CX_LEGACY:
-	case CX_DATA_PIN:
-	case CX_DATA_PIN_PDC:
-	case CX_DATA_PIN_PMIC:
-		plat_priv->cx_mode = (enum cx_modes)cx_mode_dt;
-		cnss_pr_dbg("CX mode set to %d\n", plat_priv->cx_mode);
-		break;
-	default:
-		cnss_pr_err("Invalid cx-mode value %d, defaulting to CX_LEGACY\n",
-			    cx_mode_dt);
-		plat_priv->cx_mode = CX_LEGACY;
-		break;
-	}
 }
 
 static int cnss_get_dev_cfg_node(struct cnss_plat_data *plat_priv)
@@ -7555,6 +7384,13 @@ cnss_dt_type(struct cnss_plat_data *plat_priv)
 	return CNSS_DTT_LEGACY;
 }
 
+static inline bool
+cnss_resource_is_fw_managed(struct cnss_plat_data *plat_priv)
+{
+	return of_property_read_bool(plat_priv->plat_dev->dev.of_node,
+				     "firmware-managed-resources");
+}
+
 static int cnss_wlan_device_init(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
@@ -7579,9 +7415,17 @@ retry:
 		}
 		goto power_off;
 	}
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
+	clear_bit(CNSS_PCIEBUS_FAIL, &plat_env->pcieBusState);
+#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 	return 0;
 
 power_off:
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
+	set_bit(CNSS_PCIEBUS_FAIL, &plat_env->pcieBusState);
+#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 	cnss_power_off_device(plat_priv);
 end:
 	return ret;
@@ -7761,7 +7605,12 @@ int cnss_thermal_cdev_register(struct device *dev, unsigned long max_state,
 
 	dev_node = of_find_node_by_name(NULL, cdev_node_name);
 	if (!dev_node) {
+		#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+		//Add for wifi switch monitor
+		cnss_pr_info("Failed to get cooling device node\n");
+		#else
 		cnss_pr_err("Failed to get cooling device node\n");
+		#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH*/
 		kfree(cnss_tcdev);
 		return -EINVAL;
 	}
@@ -8003,31 +7852,6 @@ static void cnss_vendor_wonder_dev_remove(void)
 	wonder_priv_data = NULL;
 }
 
-static int cnss_get_bdf_filename_from_dt(struct cnss_plat_data *plat_priv)
-{
-	const char *tmp_str = NULL;
-	int ret = 0;
-	size_t bdf_len;
-
-	if (!plat_priv || !plat_priv->plat_dev)
-		return -EINVAL;
-	memset(plat_priv->bdfname_dt, 0, sizeof(plat_priv->bdfname_dt));
-	ret = of_property_read_string_index(plat_priv->plat_dev->dev.of_node,
-					    "bdf-names", 0, &tmp_str);
-	if (ret == 0 && tmp_str) {
-		bdf_len = strnlen(tmp_str, MAX_FIRMWARE_NAME_LEN + 1);
-		if (bdf_len == 0 || bdf_len >= MAX_FIRMWARE_NAME_LEN) {
-			cnss_pr_err("BDF filename too long (%zu bytes), truncated to %zu\n",
-				    bdf_len, sizeof(plat_priv->bdfname_dt) - 1);
-			return -EINVAL;
-		}
-		strscpy(plat_priv->bdfname_dt, tmp_str,
-			sizeof(plat_priv->bdfname_dt));
-	}
-
-	return ret;
-}
-
 static bool defer_qca6490_probe;
 module_param(defer_qca6490_probe, bool, 0600);
 MODULE_PARM_DESC(defer_qca6490_probe, "Hold QCA6490 until manual platform bind");
@@ -8039,6 +7863,7 @@ static int cnss_probe(struct platform_device *plat_dev)
 	const struct of_device_id *of_id;
 	const struct platform_device_id *device_id;
 	static bool prealloc_initialized;
+	u32 cx_mode_dt;
 
 	of_id = of_match_device(cnss_of_match_table, &plat_dev->dev);
 	if (!of_id || !of_id->data) {
@@ -8089,11 +7914,33 @@ static int cnss_probe(struct platform_device *plat_dev)
 	cnss_pr_dbg("Probing platform driver from dt type: %d\n",
 		    plat_priv->dt_type);
 
-	cnss_get_cx_mode_from_dt(plat_priv);
+	ret  = of_property_read_u32(plat_priv->plat_dev->dev.of_node,
+				    "cx-mode", &cx_mode_dt);
+	if (ret) {
+		cnss_pr_err("could not find cx mode\n");
+		plat_priv->cx_mode = CX_LEGACY; /* Set to invalid/default value */
+	} else {
+		/* Validate the cx_mode_dt value and set plat_priv->cx_mode */
+		switch (cx_mode_dt) {
+		case CX_LEGACY:
+		case CX_DATA_PIN:
+		case CX_DATA_PIN_PDC:
+		case CX_DATA_PIN_PMIC:
+			plat_priv->cx_mode = (enum cx_modes)cx_mode_dt;
+			cnss_pr_dbg("CX mode set to %d\n", plat_priv->cx_mode);
+			break;
+		default:
+			cnss_pr_err("Invalid cx-mode value %d, setting to CX_LEGACY\n", cx_mode_dt);
+			plat_priv->cx_mode = CX_LEGACY;
+			break;
+		}
+	}
 
 	cnss_xdump_init(plat_priv);
 	plat_priv->use_fw_path_with_prefix =
 		cnss_use_fw_path_with_prefix(plat_priv);
+
+	plat_priv->is_fw_managed_pwr = cnss_resource_is_fw_managed(plat_priv);
 
 	ret = cnss_get_dev_cfg_node(plat_priv);
 	if (ret) {
@@ -8127,10 +7974,10 @@ static int cnss_probe(struct platform_device *plat_dev)
 	INIT_LIST_HEAD(&plat_priv->vreg_list);
 	INIT_LIST_HEAD(&plat_priv->clk_list);
 
-	cnss_power_ctrl_mode_init(plat_priv);
 	cnss_enable_direct_cx_pmic_pbs(plat_priv);
 	cnss_get_nvmem_cells(plat_priv);
 	cnss_get_pm_domain_info(plat_priv);
+	cnss_get_wlaon_pwr_ctrl_info(plat_priv);
 	cnss_power_misc_params_init(plat_priv);
 	cnss_get_tcs_info(plat_priv);
 	cnss_get_cpr_info(plat_priv);
@@ -8144,14 +7991,23 @@ static int cnss_probe(struct platform_device *plat_dev)
 	cnss_get_cpumask_for_wlan_txrx_intr(plat_priv);
 	cnss_pm_notifier_init(plat_priv);
 
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	icnss_create_fw_state_kobj();
+	icnss_create_debug_kobj();
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
+
+    #ifdef OPLUS_FEATURE_WIFI_FTM
+    //Add for QCOM WCN chip id
+    icnss_create_device_id_kobj();
+    #endif /* OPLUS_FEATURE_WIFI_FTM */
+
 	ret = cnss_get_resources(plat_priv);
 	if (ret)
 		goto reset_ctx;
 
-	/* FMD WAR for Ganges/Fig, disable BT_EN GPIO */
-	if (plat_priv &&
-	    (plat_priv->device_id == PEACH_DEVICE_ID ||
-	     plat_priv->device_id == FIG_DEVICE_ID)) {
+	/* FMD WAR for Ganges, disable BT_EN GPIO */
+	if (plat_priv && plat_priv->device_id == PEACH_DEVICE_ID) {
 		int bt_en_gpio = plat_priv->pinctrl_info.bt_en_gpio;
 		if (bt_en_gpio > 0) {
 			cnss_pr_err("Disabling BT_EN");
@@ -8191,19 +8047,12 @@ static int cnss_probe(struct platform_device *plat_dev)
 	if (ret)
 		goto deinit_misc;
 
-	if (plat_priv->device_id == FIG_DEVICE_ID) {
-		ret = cnss_cx_voltage_corners_init(plat_priv);
-		if (ret)
-			goto deinit_misc;
-	}
-
 	/* Make sure all platform related init are done before
 	 * device power on and bus init.
 	 */
 	if (test_bit(CNSS_WLAN_HW_DISABLED, &plat_priv->driver_state)) {
 		cnss_pr_info("WLAN HW Disabled. Defer PCI enumeration\n");
 	} else if (!plat_priv->pcie_on_driver_load) {
-		//turns on regulators
 		ret = cnss_wlan_device_init(plat_priv);
 		if (ret)
 			goto deinit_misc;
@@ -8216,6 +8065,11 @@ static int cnss_probe(struct platform_device *plat_dev)
 	mutex_init(&plat_priv->tcdev_lock);
 	INIT_LIST_HEAD(&plat_priv->cnss_tcdev_list);
 	smp_store_release(&plat_priv->platform_ready, true);
+
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	cnssprobestate = CNSS_PROBE_SUCCESS;
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
 
 	cnss_pr_info("Platform driver probed successfully.\n");
 
@@ -8245,6 +8099,11 @@ reset_ctx:
 reset_plat_dev:
 	cnss_clear_plat_priv(plat_priv);
 out:
+	#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+	//Add for wifi switch monitor
+	cnssprobestate = CNSS_PROBE_FAIL;
+	#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
+
 	return ret;
 }
 
@@ -8310,12 +8169,6 @@ out:
 #endif
 }
 
-#ifdef CONFIG_CNSS_SHUTDOWN_CALLBACK
-static void cnss_shutdown(struct platform_device *plat_dev)
-{
-	cnss_remove(plat_dev);
-}
-#else
 static void cnss_shutdown(struct platform_device *plat_dev)
 {
 	struct cnss_plat_data *plat_priv = platform_get_drvdata(plat_dev);
@@ -8339,12 +8192,11 @@ static void cnss_shutdown(struct platform_device *plat_dev)
 		return;
 	}
 
-	if (plat_priv->pwr_ctrl_mode == CNSS_POWER_CTRL_SCMI) {
+	if (plat_priv->is_fw_managed_pwr) {
 		cnss_pr_info("wlan cnss do shutdown\n");
 		cnss_power_off_device(plat_priv);
 	}
 }
-#endif
 
 static struct platform_driver cnss_platform_driver = {
 	.probe  = cnss_probe,
@@ -8359,6 +8211,43 @@ static struct platform_driver cnss_platform_driver = {
 	},
 };
 
+
+
+/**
+ * cnss_is_valid_dt_node_found - Check if valid device tree node present
+ *
+ * Valid device tree node means a node with "compatible" property from the
+ * device match table and "status" property is not disabled.
+ *
+ * Return: true if valid device tree node found, false if not found
+ */
+
+
+#ifdef OPLUS_FEATURE_WIFI_DCS_SWITCH
+//Add for wifi switch monitor
+static void icnss_create_fw_state_kobj(void) {
+	if (driver_create_file(&(cnss_platform_driver.driver), &fw_ready_attr)) {
+		cnss_pr_info("failed to create %s", fw_ready_attr.attr.name);
+	}
+}
+
+static void icnss_create_debug_kobj(void)
+{
+    if (driver_create_file(&(cnss_platform_driver.driver), &cnss_debug_attr)) {
+        cnss_pr_info("failed to create %s", cnss_debug_attr.attr.name);
+    }
+}
+#endif /* OPLUS_FEATURE_WIFI_DCS_SWITCH */
+
+#ifdef OPLUS_FEATURE_WIFI_FTM
+//Add for QCOM WCN chip id
+static void icnss_create_device_id_kobj(void)
+{
+    if (driver_create_file(&(cnss_platform_driver.driver), &device_id_attr)) {
+        cnss_pr_info("failed to create %s", device_id_attr.attr.name);
+    }
+}
+#endif /* OPLUS_FEATURE_WIFI_FTM */
 static int __init cnss_initialize(void)
 {
 	struct device_node *node;

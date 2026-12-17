@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2015, 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -24,6 +24,7 @@
 #include <wlan_cm_ucfg_api.h>
 #include "connection_mgr/core/src/wlan_cm_main_api.h"
 #include <wlan_reg_services_api.h>
+#include "wlan_policy_mgr_ucfg.h"
 
 QDF_STATUS ucfg_cm_start_connect(struct wlan_objmgr_vdev *vdev,
 				 struct wlan_cm_connect_req *req)
@@ -74,6 +75,16 @@ bool ucfg_cm_is_vdev_roaming(struct wlan_objmgr_vdev *vdev)
 	return cm_is_vdev_roaming(vdev);
 }
 
+void ucfg_cm_free_wep_key_params(struct wlan_cm_connect_req *req)
+{
+	cm_free_wep_key_params(req);
+}
+
+void ucfg_cm_free_connect_req(struct wlan_cm_connect_req *req)
+{
+	cm_free_connect_req(req);
+}
+
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 bool ucfg_cm_is_vdev_roam_started(struct wlan_objmgr_vdev *vdev)
 {
@@ -103,15 +114,44 @@ enum band_info ucfg_cm_get_connected_band(struct wlan_objmgr_vdev *vdev)
 	struct wlan_channel *bss_chan;
 	uint32_t sta_freq = 0;
 
-	if (wlan_cm_is_vdev_connected(vdev)) {
+	if (cm_is_vdev_connected(vdev)) {
 		bss_chan = wlan_vdev_mlme_get_bss_chan(vdev);
 		sta_freq = bss_chan->ch_freq;
 	}
 
 	if (wlan_reg_is_24ghz_ch_freq(sta_freq))
 		return BAND_2G;
-	else if (wlan_reg_is_5ghz_ch_freq(sta_freq))
+	else if (wlan_reg_is_5ghz_ch_freq(sta_freq) ||
+		 wlan_reg_is_6ghz_chan_freq(sta_freq))
+		/* BAND_5G covers 6 GHz frequencies as well */
 		return BAND_5G;
 	else	/* If station is not connected return as BAND_ALL */
 		return BAND_ALL;
 }
+
+bool ucfg_cm_is_link_switch_disconnect_resp(struct wlan_cm_discon_rsp *resp)
+{
+	return cm_is_link_switch_disconnect_resp(resp);
+}
+
+bool ucfg_cm_is_link_switch_connect_resp(struct wlan_cm_connect_resp *resp)
+{
+	return cm_is_link_switch_connect_resp(resp);
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+QDF_STATUS ucfg_cm_handle_legacy_conn_fail(struct wlan_objmgr_psoc *psoc,
+					   uint8_t vdev_id)
+{
+	return ucfg_policy_mgr_post_sta_p2p_start_failed(psoc,
+							 vdev_id);
+}
+
+QDF_STATUS ucfg_cm_handle_legacy_conn_pre_start(struct wlan_objmgr_psoc *psoc,
+						uint8_t vdev_id)
+{
+	return ucfg_policy_mgr_pre_sta_p2p_start(psoc,
+							 vdev_id);
+}
+
+#endif

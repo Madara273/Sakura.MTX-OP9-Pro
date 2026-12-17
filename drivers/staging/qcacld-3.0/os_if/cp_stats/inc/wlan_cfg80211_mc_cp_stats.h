@@ -1,7 +1,6 @@
 /*
  * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
- *
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -36,7 +35,7 @@ struct wlan_objmgr_psoc;
 
 /**
  * wlan_cfg80211_mc_cp_stats_get_wakelock_stats() - API to request wake lock
- * stats. Stats are returned to user space via vender event
+ * stats. Stats are returned to user space via vendor event
  * @psoc:    Pointer to psoc
  * @wiphy:   wiphy pointer
  *
@@ -87,8 +86,7 @@ wlan_cfg80211_mc_cp_stats_get_station_stats(struct wlan_objmgr_vdev *vdev,
 /**
  * wlan_cfg80211_mc_cp_stats_free_stats_event() - API to release station
  * statistics buffer
- * @vdev:    Pointer to vdev
- * @info:    pointer to object to populate with station stats
+ * @info:    pointer to object populated with station stats
  *
  * Return: None
  */
@@ -123,6 +121,20 @@ struct stats_event *
 wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 					 const uint8_t *mac_addr,
 					 int *errno);
+
+/**
+ * wlan_cfg80211_mc_cp_stats_get_peer_stats_ext() - API to get peer ext
+ * statistics from firmware
+ * @vdev:    Pointer to vdev
+ * @mac_addr: mac address
+ *
+ * Call of this API must call wlan_cfg80211_mc_cp_stats_free_stats_event
+ * API when done with information provided by info.
+ * Return: stats buffer on success, Null on failure
+ */
+struct stats_event *
+wlan_cfg80211_mc_cp_stats_get_peer_stats_ext(struct wlan_objmgr_vdev *vdev,
+					     const uint8_t *mac_addr);
 #else
 static inline int wlan_cfg80211_mc_cp_stats_get_tx_power(
 				struct wlan_objmgr_vdev *vdev,
@@ -160,6 +172,13 @@ static inline struct stats_event *
 wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 					 const uint8_t *mac_addr,
 					 int *errno)
+{
+	return NULL;
+}
+
+static inline struct stats_event *
+wlan_cfg80211_mc_cp_stats_get_peer_stats_ext(struct wlan_objmgr_vdev *vdev,
+					     const uint8_t *mac_addr)
 {
 	return NULL;
 }

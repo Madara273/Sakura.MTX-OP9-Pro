@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -27,23 +27,29 @@
 /*
  * Flag definition of 32-bit host latency flags
  *
- * |31  18|  17  |  16    |15        8|7    1|     0     |
- * +------+------+--------+-----------+------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD     | RSVD | RX Thread |
- * +------+------+--------+-----------+------+-----------+
- * |       common         |  TX Path  |    RX Path       |
+ * |31  18|  17  |  16    |15  9 |   8  |7    3|   2  |       1      |     0     |
+ * +------+------+--------+------+------+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD | SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+-------------+------+------+--------------+-----------+
+ * |       common         |  TX Path    |                 RX Path                |
  *
  * bit 0-7: Rx path related optimization
  * bit 0: disable rx_thread for vdev
- * bit 1-7: Reserved
+ * bit 1: Route vdev traffic to latency sensitive reo
+ * bit 2: disable rx_fisa for vdev
+ * bit 3-7: Reserved
  * bit 8-15: Tx path related optimization
- * bit 8-15: Reserved
+ * bit 8: disable SWLM
+ * bit 9-15: Reserved
  * bit 16-31: common changes
  * bit 16: Request for pm_qos vote
  * bit 17: Request for high ddr bus bandwidth
  */
 
 #define WLM_HOST_RX_THREAD_FLAG         (1 << 0)
+#define WLM_HOST_ROUTE_TO_LSR_FLAG      (1 << 1)
+#define WLM_HOST_RX_FISA_FLAG           (1 << 2)
+#define WLM_HOST_TX_DISABLE_SWLM        (1 << 8)
 #define WLM_HOST_PM_QOS_FLAG            (1 << 16)
 #define WLM_HOST_HBB_FLAG               (1 << 17)
 
@@ -90,7 +96,7 @@
  *
  * @min: 0
  * @max: 3
- * @defalut: 0
+ * @default: 0
  *
  * 0 - normal
  * 1 - xr
@@ -161,19 +167,22 @@
  * bit 8-9: Reserve for roaming
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-31: Reserve for future usage
  *
- * |63  50|  49  |  48    |47        40|39   33|    32     |
- * +------+------+--------+------------+-------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD      | RSVD  | RX Thread |
- * +------+------+--------+------------+-------+-----------+
- * |       common         |  TX Path   |     RX Path       |
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
  *
  * bit 39-32: Rx path related optimization
  * bit 32: disable rx_thread for vdev
- * bit 33-39: Reserved
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
  * bit 40-47: Tx path related optimization
- * bit 40-47: Reserved
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
  * bit 48-63: common changes
  * bit 48: Request for pm_qos vote
  * bit 49: Request for high ddr bus bandwidth
@@ -221,19 +230,23 @@
  * bit 8-9: Reserve for roaming
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-31: Reserve for future usage
  *
- * |63  50|  49  |  48    |47        40|39   33|    32     |
- * +------+------+--------+------------+-------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD      | RSVD  | RX Thread |
- * +------+------+--------+------------+-------+-----------+
- * |       common         |  TX Path   |     RX Path       |
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
+ *
  *
  * bit 39-32: Rx path related optimization
  * bit 32: disable rx_thread for vdev
- * bit 33-39: Reserved
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
  * bit 40-47: Tx path related optimization
- * bit 40-47: Reserved
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
  * bit 48-63: common changes
  * bit 48: Request for pm_qos vote
  * bit 49: Request for high ddr bus bandwidth
@@ -278,22 +291,28 @@
  *     (0  1 ): Disallow all roaming
  *     (1  0 ): Allow roaming when final bmissed
  *     (1  1 ): Reserve
- * bit 8-9: Reserve for roaming
+ * bit 8: Final bmiss roam will be triggered when all active links
+ *        are final bmiss reported.
+ * bit 9-11 of flags is used for powersave operation
+ * bit 9: Disable BMPS if bit is set
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-31: Reserve for future usage
  *
- * |63  50|  49  |  48    |47        40|39   33|    32     |
- * +------+------+--------+------------+-------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD      | RSVD  | RX Thread |
- * +------+------+--------+------------+-------+-----------+
- * |       common         |  TX Path   |     RX Path       |
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
  *
  * bit 39-32: Rx path related optimization
  * bit 32: disable rx_thread for vdev
- * bit 33-39: Reserved
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
  * bit 40-47: Tx path related optimization
- * bit 40-47: Reserved
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
  * bit 48-63: common changes
  * bit 48: Request for pm_qos vote
  * bit 49: Request for high ddr bus bandwidth
@@ -316,11 +335,11 @@
  * @max: 0xffffffffffffffff
  * @default: 0xc83
  *
- * |31  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
- * +------+------+------+------+------+------+------+-----+-----+
- * | RSVD | SSLP | CSLP | RSVD | Roam | RSVD | DWLT | DFS | SUP |
- * +------+-------------+-------------+-------------------------+
- * |  WAL |      PS     |     Roam    |         Scan            |
+ * |31  25|  24  |23  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
+ * +------+------+------+------+------+------+------+------+------+-----+-----+
+ * | RSVD | MLMR | RSVD | SSLP | CSLP | RSVD | Roam | RSVD | DWLT | DFS | SUP |
+ * +------+------+------+-------------+-------------+-------------------------+
+ * |  WAL |  PS  |  WAL |      PS     |     Roam    |         Scan            |
  *
  * bit 0: Avoid scan request from HLOS if setting
  * bit 1: Skip DFS channel SCAN if setting
@@ -337,35 +356,66 @@
  *     (0  1 ): Disallow all roaming
  *     (1  0 ): Allow roaming when final bmissed
  *     (1  1 ): Reserve
- * bit 8-9: Reserve for roaming
+ * bit 8: Final bmiss roam will be triggered when all active links
+ *        are final bmiss reported.
+ * bit 9-11 of flags is used for powersave operation
+ * bit 9: Disable BMPS if bit is set
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-23: Reserve for future usage
+ * bit 24: Disable MLMR mode
+ * bit 25-31: Reserved for future use
  *
- * |63  50|  49  |  48    |47        40|39   33|    32     |
- * +------+------+--------+------------+-------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD      | RSVD  | RX Thread |
- * +------+------+--------+------------+-------+-----------+
- * |       common         |  TX Path   |     RX Path       |
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
  *
  * bit 39-32: Rx path related optimization
  * bit 32: disable rx_thread for vdev
- * bit 33-39: Reserved
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
  * bit 40-47: Tx path related optimization
- * bit 40-47: Reserved
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
  * bit 48-63: common changes
  * bit 48: Request for pm_qos vote
  * bit 49: Request for high ddr bus bandwidth
  *
  * </ini>
  */
-#define CFG_DEFAULT_ULTLOW_FLAGS "0xc83"
+#define CFG_DEFAULT_ULTLOW_FLAGS "0x180D83"
 #define CFG_LATENCY_FLAGS_ULTLOW \
 		CFG_INI_STRING("wlm_latency_flags_ultralow",\
 			       0, \
 			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
 			       CFG_DEFAULT_ULTLOW_FLAGS, \
 			       "WLM flags for ultralow level")
+#ifdef OPLUS_BUG_STABILITY
+// Add for: extended latency level
+#define CFG_DEFAULT_LOW_EXT_FLAGS "0x184c03"
+#define CFG_LATENCY_FLAGS_LOW_EXT \
+		CFG_INI_STRING("wlm_latency_flags_low_ext",\
+			       0, \
+			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
+			       CFG_DEFAULT_LOW_EXT_FLAGS, \
+			       "WLM flags for low ext level")
+
+#define CFG_DEFAULT_ULTLOW_EXT_FLAGS "0x180c03"
+#define CFG_LATENCY_FLAGS_ULTLOW_EXT \
+		CFG_INI_STRING("wlm_latency_flags_ultralow_ext",\
+			       0, \
+			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
+			       CFG_DEFAULT_ULTLOW_EXT_FLAGS, \
+			       "WLM flags for ultralow ext level")
+#define CFG_FE_WLM_EXT_ALL \
+	CFG(CFG_LATENCY_FLAGS_LOW_EXT) \
+	CFG(CFG_LATENCY_FLAGS_ULTLOW_EXT)
+#else
+#define CFG_FE_WLM_EXT_ALL
+#endif /* OPLUS_BUG_STABILITY */
 
 #define CFG_FE_WLM_ALL \
 	CFG(CFG_LATENCY_ENABLE) \
@@ -375,6 +425,7 @@
 	CFG(CFG_LATENCY_FLAGS_NORMAL) \
 	CFG(CFG_LATENCY_FLAGS_XR) \
 	CFG(CFG_LATENCY_FLAGS_LOW) \
-	CFG(CFG_LATENCY_FLAGS_ULTLOW)
+	CFG(CFG_LATENCY_FLAGS_ULTLOW) \
+	CFG_FE_WLM_EXT_ALL
 
 #endif /* __CFG_MLME_FE_WLM_H */

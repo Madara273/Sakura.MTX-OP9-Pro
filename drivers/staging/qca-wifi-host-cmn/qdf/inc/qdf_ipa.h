@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -17,6 +19,8 @@
 #ifndef _QDF_IPA_H
 #define _QDF_IPA_H
 
+#include <linux/types.h>
+
 #ifdef IPA_OFFLOAD
 
 #include <i_qdf_ipa.h>
@@ -30,6 +34,8 @@
  * @QDF_IPA_STA_CONNECT: STA associates to AP
  * @QDF_IPA_STA_DISCONNECT: STA dissociates from AP
  * @QDF_IPA_CLIENT_CONNECT_EX: Peer associates/re-associates to softap
+ * @QDF_IPA_MLO_CLIENT_CONNECT_EX: MLO Peer associates/re-associates to softap
+ * @QDF_IPA_MLO_CLIENT_DISCONNECT: MLO Client Disconnects
  * @QDF_SWITCH_TO_SCC: WLAN interfaces in scc mode
  * @QDF_SWITCH_TO_MCC: WLAN interfaces in mcc mode
  * @QDF_WDI_ENABLE: WDI enable complete
@@ -45,6 +51,8 @@ typedef enum {
 	QDF_IPA_STA_CONNECT,
 	QDF_IPA_STA_DISCONNECT,
 	QDF_IPA_CLIENT_CONNECT_EX,
+	QDF_IPA_MLO_CLIENT_CONNECT_EX,
+	QDF_IPA_MLO_CLIENT_DISCONNECT,
 	QDF_SWITCH_TO_SCC,
 	QDF_SWITCH_TO_MCC,
 	QDF_WDI_ENABLE,
@@ -56,7 +64,7 @@ typedef enum {
 /**
  * qdf_ipa_wdi_meter_evt_type_t - type of event client callback is
  * for AP+STA mode metering
- * @IPA_GET_WDI_SAP_STATS: get IPA_stats betwen SAP and STA -
+ * @IPA_GET_WDI_SAP_STATS: get IPA_stats between SAP and STA -
  *			use ipa_get_wdi_sap_stats structure
  * @IPA_SET_WIFI_QUOTA: set quota limit on STA -
  *			use ipa_set_wifi_quota structure
@@ -256,6 +264,13 @@ typedef __qdf_ipa_wlan_hdr_attrib_val_t qdf_ipa_wlan_hdr_attrib_val_t;
 typedef int (*qdf_ipa_msg_pull_fn)(void *buff, u32 len, u32 type);
 typedef void (*qdf_ipa_ready_cb)(void *user_data);
 
+#ifdef IPA_WDS_EASYMESH_FEATURE
+/**
+ * __qdf_ipa_ast_info_type_t - AST entry create/update information
+ */
+typedef __qdf_ipa_ast_info_type_t qdf_ipa_ast_info_type_t;
+#endif
+
 #define QDF_IPA_SET_META_MSG_TYPE(meta, msg_type) \
 	__QDF_IPA_SET_META_MSG_TYPE(meta, msg_type)
 
@@ -282,7 +297,14 @@ typedef void (*qdf_ipa_ready_cb)(void *user_data);
 #else
 #define QDF_IPA_CLIENT_WLAN_LEGACY_CONS   QDF_IPA_CLIENT_WLAN1_CONS
 #define QDF_IPA_CLIENT_WLAN_LEGACY_PROD   QDF_IPA_CLIENT_WLAN1_PROD
-#define QDF_IPA_CLIENT_MCC2_CONS          QDF_IPA_CLIENT_WLAN3_CONS
+
+#define QDF_IPA_CLIENT_MCC2_CONS          QDF_IPA_CLIENT_WLAN4_CONS
+#endif
+
+#if defined(CONFIG_ARCH_SA510M) && defined(CONFIG_AR6320_SUPPORT)
+#define QDF_IPA_CLIENT_MCC1_CONS          QDF_IPA_CLIENT_WLAN3_CONS
+#else
+#define QDF_IPA_CLIENT_MCC1_CONS          QDF_IPA_CLIENT_WLAN2_CONS
 #endif
 
 #ifdef QCN7605_SUPPORT
@@ -704,5 +726,12 @@ static inline bool qdf_ipa_get_lan_rx_napi(void)
 	return false;
 }
 #endif /* IPA_LAN_RX_NAPI_SUPPORT */
+#else
+#ifdef ENABLE_SMMU_S1_TRANSLATION
+static inline bool qdf_get_ipa_smmu_enabled(void)
+{
+	return false;
+}
+#endif
 #endif /* IPA_OFFLOAD */
 #endif /* _QDF_IPA_H */

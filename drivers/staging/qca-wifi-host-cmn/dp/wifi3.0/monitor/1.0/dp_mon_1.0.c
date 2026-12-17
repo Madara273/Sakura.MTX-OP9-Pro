@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -24,6 +24,7 @@
 #include <dp_rx_mon_1.0.h>
 #include <dp_mon_1.0.h>
 #include <dp_mon_filter_1.0.h>
+#include <hif.h>
 
 #include "htt_ppdu_stats.h"
 #if defined(DP_CON_MON)
@@ -52,6 +53,75 @@ extern void dp_srng_deinit(struct dp_soc *soc, struct dp_srng *srng,
 extern enum timer_yield_status
 dp_should_timer_irq_yield(struct dp_soc *soc, uint32_t work_done,
 			  uint64_t start_time);
+
+#ifdef QCA_ENHANCED_STATS_SUPPORT
+void
+dp_mon_populate_ppdu_info_1_0(struct hal_rx_ppdu_info *hal_ppdu_info,
+			      struct cdp_rx_indication_ppdu *ppdu)
+{
+	ppdu->u.preamble = hal_ppdu_info->rx_status.preamble_type;
+	ppdu->u.bw = hal_ppdu_info->rx_status.bw;
+	ppdu->punc_bw = 0;
+}
+
+/**
+ * is_ppdu_txrx_capture_enabled() - API to check both pktlog and debug_sniffer
+ *                              modes are enabled or not.
+ * @pdev: dp pdev handle.
+ *
+ * Return: bool
+ */
+static inline bool is_ppdu_txrx_capture_enabled(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	if (!mon_pdev->pktlog_ppdu_stats && !mon_pdev->tx_sniffer_enable &&
+	    !mon_pdev->mcopy_mode)
+		return true;
+	else
+		return false;
+}
+
+/**
+ * dp_mon_tx_enable_enhanced_stats_1_0() - Send HTT cmd to FW to enable stats
+ * @pdev: Datapath pdev handle
+ *
+ * Return: none
+ */
+static void dp_mon_tx_enable_enhanced_stats_1_0(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	if (is_ppdu_txrx_capture_enabled(pdev) && !mon_pdev->bpr_enable) {
+		dp_h2t_cfg_stats_msg_send(pdev, DP_PPDU_STATS_CFG_ENH_STATS,
+					  pdev->pdev_id);
+	} else if (is_ppdu_txrx_capture_enabled(pdev) &&
+		   mon_pdev->bpr_enable) {
+		dp_h2t_cfg_stats_msg_send(pdev,
+					  DP_PPDU_STATS_CFG_BPR_ENH,
+					  pdev->pdev_id);
+	}
+}
+
+/**
+ * dp_mon_tx_disable_enhanced_stats_1_0() - Send HTT cmd to FW to disable stats
+ * @pdev: Datapath pdev handle
+ *
+ * Return: none
+ */
+static void dp_mon_tx_disable_enhanced_stats_1_0(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	if (is_ppdu_txrx_capture_enabled(pdev) && !mon_pdev->bpr_enable) {
+		dp_h2t_cfg_stats_msg_send(pdev, 0, pdev->pdev_id);
+	} else if (is_ppdu_txrx_capture_enabled(pdev) && mon_pdev->bpr_enable) {
+		dp_h2t_cfg_stats_msg_send(pdev,
+					  DP_PPDU_STATS_CFG_BPR,
+					  pdev->pdev_id);
+	}
+}
+#endif
 
 #ifdef QCA_SUPPORT_FULL_MON
 static QDF_STATUS
@@ -103,33 +173,84 @@ dp_soc_config_full_mon_mode(struct cdp_pdev *cdp_pdev,
 #endif
 
 #if !defined(DISABLE_MON_CONFIG)
-void dp_flush_monitor_rings(struct dp_soc *soc)
+#ifdef FEATURE_ML_MONITOR_MODE_SUPPORT
+/**
+ * dp_monitor_vdev_active() - Check if any monitor vdev is active
+ * @soc: dp soc handle
+ * @vdev: Current vdev
+ *
+ * Return: True if any other vdev than current is active, false otherwise
+ */
+static inline bool
+dp_monitor_vdev_active(struct dp_soc *soc, struct dp_vdev *vdev)
+{
+	struct dp_mon_pdev *mon_pdev = vdev->pdev->monitor_pdev;
+	uint8_t i;
+
+	for (i = 0; i < soc->wlan_cfg_ctx->num_rxdma_dst_rings_per_pdev; i++) {
+		if (mon_pdev->mon_mac[i].mvdev &&
+		    mon_pdev->mon_mac[i].mvdev != vdev)
+			return true;
+	}
+	return false;
+}
+#else
+static inline bool
+dp_monitor_vdev_active(struct dp_soc *soc, struct dp_vdev *vdev)
+{
+	return false;
+}
+#endif
+
+void dp_flush_monitor_rings(struct dp_soc *soc, struct dp_vdev *vdev)
 {
 	struct dp_pdev *pdev = soc->pdev_list[0];
 	hal_soc_handle_t hal_soc = soc->hal_soc;
 	uint32_t lmac_id;
 	uint32_t hp, tp;
-	int dp_intr_id;
 	int budget;
 	void *mon_dst_srng;
-	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+	struct dp_mon_mac *mon_mac;
+	uint8_t mac_id = 0;
+
+	/* Do not allow monitor rings flush in the event of firmware
+	 * assert. This is because monitor rings flush will result in
+	 * returning the wbm links to hardware and since HP updates are
+	 * not posted to hardware, this will result in host assert on the
+	 * ring full condition due to the software HP updates on the SRC
+	 * ring.
+	 */
+	if (qdf_unlikely(hif_target_recovery_in_progress(soc->hif_handle)))
+		return;
+
+	if (qdf_unlikely(mon_soc->full_mon_mode))
+		return;
+
+	if (vdev->monitor_vdev)
+		mac_id = vdev->monitor_vdev->mac_id;
+
+	mon_mac = dp_get_mon_mac(pdev, mac_id);
+
+	if (dp_monitor_vdev_active(soc, vdev)) {
+		dp_info("Skip mon filter reset, vdev: %u",
+			vdev->vdev_id);
+		goto flush_rings;
+	}
 
 	/* Reset monitor filters before reaping the ring*/
-	qdf_spin_lock_bh(&mon_pdev->mon_lock);
+	qdf_spin_lock_bh(&mon_mac->mon_lock);
 	dp_mon_filter_reset_mon_mode(pdev);
 	if (dp_mon_filter_update(pdev) != QDF_STATUS_SUCCESS)
 		dp_info("failed to reset monitor filters");
-	qdf_spin_unlock_bh(&mon_pdev->mon_lock);
+	qdf_spin_unlock_bh(&mon_mac->mon_lock);
 
-	if (mon_pdev->mon_chan_band == REG_BAND_UNKNOWN)
+flush_rings:
+	if (qdf_unlikely(mon_mac->mon_chan_band >= REG_BAND_UNKNOWN))
 		return;
 
-	lmac_id = pdev->ch_band_lmac_id_mapping[mon_pdev->mon_chan_band];
+	lmac_id = pdev->ch_band_lmac_id_mapping[mon_mac->mon_chan_band];
 	if (qdf_unlikely(lmac_id == DP_MON_INVALID_LMAC_ID))
-		return;
-
-	dp_intr_id = soc->mon_intr_id_lmac_map[lmac_id];
-	if (qdf_unlikely(dp_intr_id == DP_MON_INVALID_LMAC_ID))
 		return;
 
 	mon_dst_srng = dp_rxdma_get_mon_dst_ring(pdev, lmac_id);
@@ -138,22 +259,18 @@ void dp_flush_monitor_rings(struct dp_soc *soc)
 	budget = wlan_cfg_get_dma_mon_stat_ring_size(pdev->wlan_cfg_ctx);
 
 	hal_get_sw_hptp(hal_soc, mon_dst_srng, &tp, &hp);
-	dp_info("Before reap: Monitor DST ring HP %u TP %u", hp, tp);
+	dp_info("Before flush: Mon DST ring %u HP %u TP %u", lmac_id, hp, tp);
 
-	dp_mon_process(soc, &soc->intr_ctx[dp_intr_id], lmac_id, budget);
+	dp_mon_drop_packets_for_mac(pdev, lmac_id, budget, true);
 
 	hal_get_sw_hptp(hal_soc, mon_dst_srng, &tp, &hp);
-	dp_info("After reap: Monitor DST ring HP %u TP %u", hp, tp);
+	dp_info("After flush: Mon DST ring %u HP %u TP %u", lmac_id, hp, tp);
 }
 
-static
 void dp_mon_rings_deinit_1_0(struct dp_pdev *pdev)
 {
 	int mac_id = 0;
-	struct wlan_cfg_dp_pdev_ctxt *pdev_cfg_ctx;
 	struct dp_soc *soc = pdev->soc;
-
-	pdev_cfg_ctx = pdev->wlan_cfg_ctx;
 
 	for (mac_id = 0;
 	     mac_id  < soc->wlan_cfg_ctx->num_rxdma_status_rings_per_pdev;
@@ -163,19 +280,18 @@ void dp_mon_rings_deinit_1_0(struct dp_pdev *pdev)
 
 		dp_srng_deinit(soc, &soc->rxdma_mon_status_ring[lmac_id],
 			       RXDMA_MONITOR_STATUS, 0);
+		dp_srng_deinit(soc, &soc->sw2rxdma_link_ring[lmac_id],
+			       SW2RXDMA_LINK_RELEASE, 0);
 
 		dp_mon_dest_rings_deinit(pdev, lmac_id);
 	}
 }
 
-static
 void dp_mon_rings_free_1_0(struct dp_pdev *pdev)
 {
 	int mac_id = 0;
-	struct wlan_cfg_dp_pdev_ctxt *pdev_cfg_ctx;
 	struct dp_soc *soc = pdev->soc;
 
-	pdev_cfg_ctx = pdev->wlan_cfg_ctx;
 
 	for (mac_id = 0;
 	     mac_id  < soc->wlan_cfg_ctx->num_rxdma_status_rings_per_pdev;
@@ -184,19 +300,50 @@ void dp_mon_rings_free_1_0(struct dp_pdev *pdev)
 							 pdev->pdev_id);
 
 		dp_srng_free(soc, &soc->rxdma_mon_status_ring[lmac_id]);
+		dp_srng_free(soc, &soc->sw2rxdma_link_ring[lmac_id]);
 
 		dp_mon_dest_rings_free(pdev, lmac_id);
 	}
 }
 
-static
+#ifdef WLAN_SOFTUMAC_SUPPORT
+static QDF_STATUS
+dp_mon_sw2rxdma_link_ring_alloc(struct dp_pdev *pdev, int lmac_id)
+{
+	struct dp_soc *soc = pdev->soc;
+	struct wlan_cfg_dp_pdev_ctxt *pdev_cfg_ctx = pdev->wlan_cfg_ctx;
+	int entries;
+
+	entries = wlan_cfg_get_dma_sw2rxdma_link_ring_size(pdev_cfg_ctx);
+
+	return dp_srng_alloc(soc, &soc->sw2rxdma_link_ring[lmac_id],
+			     SW2RXDMA_LINK_RELEASE, entries, 0);
+}
+
+static QDF_STATUS
+dp_mon_sw2rxdma_link_ring_init(struct dp_soc *soc, int lmac_id)
+{
+	return dp_srng_init(soc, &soc->sw2rxdma_link_ring[lmac_id],
+			    SW2RXDMA_LINK_RELEASE, 0, lmac_id);
+}
+#else
+static QDF_STATUS
+dp_mon_sw2rxdma_link_ring_alloc(struct dp_pdev *pdev, int lmac_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+dp_mon_sw2rxdma_link_ring_init(struct dp_soc *soc, int lmac_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 QDF_STATUS dp_mon_rings_init_1_0(struct dp_pdev *pdev)
 {
 	struct dp_soc *soc = pdev->soc;
 	int mac_id = 0;
-	struct wlan_cfg_dp_pdev_ctxt *pdev_cfg_ctx;
-
-	pdev_cfg_ctx = pdev->wlan_cfg_ctx;
 
 	for (mac_id = 0;
 	     mac_id  < soc->wlan_cfg_ctx->num_rxdma_status_rings_per_pdev;
@@ -205,9 +352,14 @@ QDF_STATUS dp_mon_rings_init_1_0(struct dp_pdev *pdev)
 							 pdev->pdev_id);
 
 		if (dp_srng_init(soc, &soc->rxdma_mon_status_ring[lmac_id],
-				 RXDMA_MONITOR_STATUS, 0, lmac_id)) {
+				 RXDMA_MONITOR_STATUS, mac_id, lmac_id)) {
 			dp_mon_err("%pK: " RNG_ERR "rxdma_mon_status_ring",
 				   soc);
+			goto fail1;
+		}
+
+		if (dp_mon_sw2rxdma_link_ring_init(soc, lmac_id)) {
+			dp_mon_err("%pK: " RNG_ERR "sw2rxdma_link_ring", soc);
 			goto fail1;
 		}
 
@@ -221,7 +373,6 @@ fail1:
 	return QDF_STATUS_E_NOMEM;
 }
 
-static
 QDF_STATUS dp_mon_rings_alloc_1_0(struct dp_pdev *pdev)
 {
 	struct dp_soc *soc = pdev->soc;
@@ -244,6 +395,11 @@ QDF_STATUS dp_mon_rings_alloc_1_0(struct dp_pdev *pdev)
 			goto fail1;
 		}
 
+		if (dp_mon_sw2rxdma_link_ring_alloc(pdev, lmac_id)) {
+			dp_mon_err("%pK: " RNG_ERR "sw2rxdma_link_ring", soc);
+			goto fail1;
+		}
+
 		if (dp_mon_dest_rings_alloc(pdev, lmac_id))
 			goto fail1;
 	}
@@ -255,36 +411,14 @@ fail1:
 }
 #else
 inline
-void dp_flush_monitor_rings(struct dp_soc *soc)
+void dp_flush_monitor_rings(struct dp_soc *soc, struct dp_vdev *vdev)
 {
-}
-
-static inline
-void dp_mon_rings_deinit_1_0(struct dp_pdev *pdev)
-{
-}
-
-static inline
-void dp_mon_rings_free_1_0(struct dp_pdev *pdev)
-{
-}
-
-static inline
-QDF_STATUS dp_mon_rings_init_1_0(struct dp_pdev *pdev)
-{
-	return QDF_STATUS_SUCCESS;
-}
-
-static inline
-QDF_STATUS dp_mon_rings_alloc_1_0(struct dp_pdev *pdev)
-{
-	return QDF_STATUS_SUCCESS;
 }
 
 #endif
 
 #ifdef QCA_MONITOR_PKT_SUPPORT
-void dp_vdev_set_monitor_mode_buf_rings(struct dp_pdev *pdev)
+QDF_STATUS dp_vdev_set_monitor_mode_buf_rings(struct dp_pdev *pdev)
 {
 	uint32_t mac_id;
 	uint32_t mac_for_pdev;
@@ -304,8 +438,13 @@ void dp_vdev_set_monitor_mode_buf_rings(struct dp_pdev *pdev)
 							   mac_id,
 							   pdev->pdev_id);
 
-			dp_rx_pdev_mon_buf_buffers_alloc(pdev, mac_for_pdev,
-							 FALSE);
+			/* Skip buffer allocation if dynamic resource manager
+			 * is enabled, these will be allocated from a different
+			 * context.
+			 */
+			if (!soc->features.dyn_resource_mgr_support)
+				dp_rx_pdev_mon_buf_buffers_alloc(
+					pdev, mac_for_pdev, FALSE);
 			mon_buf_ring =
 				&pdev->soc->rxdma_mon_buf_ring[mac_for_pdev];
 			/*
@@ -323,6 +462,7 @@ void dp_vdev_set_monitor_mode_buf_rings(struct dp_pdev *pdev)
 			}
 		}
 	}
+	return QDF_STATUS_SUCCESS;
 }
 #endif
 
@@ -330,7 +470,6 @@ void dp_vdev_set_monitor_mode_buf_rings(struct dp_pdev *pdev)
 QDF_STATUS dp_vdev_set_monitor_mode_rings(struct dp_pdev *pdev,
 					  uint8_t delayed_replenish)
 {
-	struct wlan_cfg_dp_pdev_ctxt *pdev_cfg_ctx;
 	uint32_t mac_id;
 	uint32_t mac_for_pdev;
 	struct dp_soc *soc = pdev->soc;
@@ -338,12 +477,16 @@ QDF_STATUS dp_vdev_set_monitor_mode_rings(struct dp_pdev *pdev,
 	struct dp_srng *mon_buf_ring;
 	uint32_t num_entries;
 	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	uint32_t target_type = hal_get_target_type(soc->hal_soc);
 
-	pdev_cfg_ctx = pdev->wlan_cfg_ctx;
-
-	/* If monitor rings are aleady initilized, return from here */
+	/* If monitor rings are already initialized, return from here */
 	if (mon_pdev->pdev_mon_init)
 		return QDF_STATUS_SUCCESS;
+
+	if (target_type == TARGET_TYPE_QCN9160) {
+		dp_alert("Mon SOC:%pK config, skip desc pool alloc", soc);
+		goto pass;
+	}
 
 	for (mac_id = 0; mac_id < NUM_RXDMA_RINGS_PER_PDEV; mac_id++) {
 		mac_for_pdev = dp_get_lmac_id_for_pdev_id(pdev->soc, mac_id,
@@ -352,7 +495,7 @@ QDF_STATUS dp_vdev_set_monitor_mode_rings(struct dp_pdev *pdev,
 		/* Allocate sw rx descriptor pool for mon RxDMA buffer ring */
 		status = dp_rx_pdev_mon_buf_desc_pool_alloc(pdev, mac_for_pdev);
 		if (!QDF_IS_STATUS_SUCCESS(status)) {
-			dp_err("%s: dp_rx_pdev_mon_buf_desc_pool_alloc() failed\n",
+			dp_err("%s: dp_rx_pdev_mon_buf_desc_pool_alloc() failed",
 			       __func__);
 			goto fail0;
 		}
@@ -387,7 +530,7 @@ QDF_STATUS dp_vdev_set_monitor_mode_rings(struct dp_pdev *pdev,
 			       __func__);
 			goto fail0;
 		}
-		dp_link_desc_ring_replenish(soc, mac_for_pdev);
+		dp_link_desc_ring_replenish(soc, mac_for_pdev, true);
 
 		htt_srng_setup(soc->htt_handle, pdev->pdev_id,
 			       soc->rxdma_mon_desc_ring[mac_for_pdev].hal_srng,
@@ -396,8 +539,8 @@ QDF_STATUS dp_vdev_set_monitor_mode_rings(struct dp_pdev *pdev,
 			       soc->rxdma_mon_dst_ring[mac_for_pdev].hal_srng,
 			       RXDMA_MONITOR_DST);
 	}
+pass:
 	mon_pdev->pdev_mon_init = 1;
-
 	return QDF_STATUS_SUCCESS;
 
 fail0:
@@ -425,22 +568,39 @@ static void dp_mon_vdev_timer(void *arg)
 	uint32_t lmac_iter;
 	int max_mac_rings = wlan_cfg_get_num_mac_rings(pdev->wlan_cfg_ctx);
 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
-	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	struct dp_mon_mac *mon_mac;
+	uint8_t mac_id = 0;
+	enum reg_wifi_band mon_band;
+	uint8_t dp_intr_id = wlan_cfg_get_num_contexts(soc->wlan_cfg_ctx);
+	struct dp_intr *dp_intr_ctx = NULL;
+
 
 	if (!qdf_atomic_read(&soc->cmn_init_done))
 		return;
 
-	if (mon_pdev->mon_chan_band != REG_BAND_UNKNOWN)
-		lmac_id = pdev->ch_band_lmac_id_mapping[mon_pdev->mon_chan_band];
-
 	start_time = qdf_get_log_timestamp();
 	dp_update_num_mac_rings_for_dbs(soc, &max_mac_rings);
+	if (dp_monitor_is_chan_band_known(pdev, mac_id)) {
+		mon_band = dp_monitor_get_chan_band(pdev, mac_id);
+		lmac_id = pdev->ch_band_lmac_id_mapping[mon_band];
+		if (qdf_likely(lmac_id != DP_MON_INVALID_LMAC_ID)) {
+			dp_intr_id = soc->mon_intr_id_lmac_map[lmac_id];
+			dp_srng_record_timer_entry(soc, dp_intr_id);
+		}
+	}
+
+	if (dp_intr_id < WLAN_CFG_INT_NUM_CONTEXTS)
+		dp_intr_ctx = &soc->intr_ctx[dp_intr_id];
 
 	while (yield == DP_TIMER_NO_YIELD) {
 		for (lmac_iter = 0; lmac_iter < max_mac_rings; lmac_iter++) {
+			mon_mac = dp_get_mon_mac(pdev, lmac_iter);
+			if (mon_mac->mon_chan_band != REG_BAND_UNKNOWN)
+				lmac_id = mon_mac->mac_id;
+
 			if (lmac_iter == lmac_id)
 				work_done = dp_monitor_process(
-						    soc, NULL,
+						    soc, dp_intr_ctx,
 						    lmac_iter, remaining_quota);
 			else
 				work_done =
@@ -469,11 +629,15 @@ budget_done:
 		qdf_timer_mod(&mon_soc->mon_vdev_timer, 1);
 	else
 		qdf_timer_mod(&mon_soc->mon_vdev_timer, DP_INTR_POLL_TIMER_MS);
+
+	if (lmac_id != DP_MON_INVALID_LMAC_ID)
+		dp_srng_record_timer_exit(soc, dp_intr_id);
+
 }
 
 /* MCL specific functions */
 #if defined(DP_CON_MON)
-/*
+/**
  * dp_mon_reap_timer_handler()- timer to reap monitor rings
  * reqd as we are not getting ppdu end interrupts
  * @arg: SoC Handle
@@ -495,10 +659,13 @@ static void dp_mon_reap_timer_init(struct dp_soc *soc)
 {
 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
 
-        qdf_timer_init(soc->osdev, &mon_soc->mon_reap_timer,
-                       dp_mon_reap_timer_handler, (void *)soc,
-                       QDF_TIMER_TYPE_WAKE_APPS);
-        mon_soc->reap_timer_init = 1;
+	qdf_spinlock_create(&mon_soc->reap_timer_lock);
+	qdf_timer_init(soc->osdev, &mon_soc->mon_reap_timer,
+		       dp_mon_reap_timer_handler, (void *)soc,
+		       QDF_TIMER_TYPE_WAKE_APPS);
+	qdf_mem_zero(mon_soc->mon_reap_src_bitmap,
+		     sizeof(mon_soc->mon_reap_src_bitmap));
+	mon_soc->reap_timer_init = 1;
 }
 #else
 static void dp_mon_reap_timer_init(struct dp_soc *soc)
@@ -510,29 +677,101 @@ static void dp_mon_reap_timer_deinit(struct dp_soc *soc)
 {
 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
         if (mon_soc->reap_timer_init) {
-                qdf_timer_free(&mon_soc->mon_reap_timer);
-                mon_soc->reap_timer_init = 0;
+		mon_soc->reap_timer_init = 0;
+		qdf_timer_free(&mon_soc->mon_reap_timer);
+		qdf_spinlock_destroy(&mon_soc->reap_timer_lock);
         }
 }
 
-static void dp_mon_reap_timer_start(struct dp_soc *soc)
+/**
+ * dp_mon_is_irq_enabled() - check if DP monitor status srng irq enabled
+ * @soc: point to soc
+ *
+ * Return: true if irq enabled, false if not.
+ */
+static bool
+dp_mon_is_irq_enabled(struct dp_soc *soc)
 {
-	struct dp_mon_soc *mon_soc = soc->monitor_soc;
-        if (mon_soc->reap_timer_init) {
-                qdf_timer_mod(&mon_soc->mon_reap_timer, DP_INTR_POLL_TIMER_MS);
-        }
+	void *mon_status_srng;
 
+	mon_status_srng = soc->rxdma_mon_status_ring[0].hal_srng;
+
+	if (!mon_status_srng)
+		return false;
+
+	return hal_srng_batch_threshold_irq_enabled(mon_status_srng);
 }
 
-static bool dp_mon_reap_timer_stop(struct dp_soc *soc)
+/**
+ * dp_mon_reap_timer_start() - start reap timer of monitor status ring
+ * @soc: point to soc
+ * @source: trigger source
+ *
+ * If the source is CDP_MON_REAP_SOURCE_ANY, skip bit set, and start timer
+ * if any bit has been set in the bitmap; while for the other sources, set
+ * the bit and start timer if the bitmap is empty before that.
+ *
+ * Return: true if timer-start is performed, false otherwise.
+ */
+static bool
+dp_mon_reap_timer_start(struct dp_soc *soc, enum cdp_mon_reap_source source)
 {
 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
-        if (mon_soc->reap_timer_init) {
-                qdf_timer_sync_cancel(&mon_soc->mon_reap_timer);
-                return true;
-        }
+	bool do_start;
 
-        return false;
+	/* if monitor status ring irq enabled, no need to start timer */
+	if (!mon_soc->reap_timer_init || dp_mon_is_irq_enabled(soc))
+		return false;
+
+	qdf_spin_lock_bh(&mon_soc->reap_timer_lock);
+	do_start = qdf_bitmap_empty(mon_soc->mon_reap_src_bitmap,
+				    CDP_MON_REAP_SOURCE_NUM);
+	if (source == CDP_MON_REAP_SOURCE_ANY)
+		do_start = !do_start;
+	else
+		qdf_set_bit(source, mon_soc->mon_reap_src_bitmap);
+	qdf_spin_unlock_bh(&mon_soc->reap_timer_lock);
+
+	if (do_start)
+		qdf_timer_mod(&mon_soc->mon_reap_timer, DP_INTR_POLL_TIMER_MS);
+
+	return do_start;
+}
+
+/**
+ * dp_mon_reap_timer_stop() - stop reap timer of monitor status ring
+ * @soc: point to soc
+ * @source: trigger source
+ *
+ * If the source is CDP_MON_REAP_SOURCE_ANY, skip bit clear, and stop timer
+ * if any bit has been set in the bitmap; while for the other sources, clear
+ * the bit and stop the timer if the bitmap is empty after that.
+ *
+ * Return: true if timer-stop is performed, false otherwise.
+ */
+static bool
+dp_mon_reap_timer_stop(struct dp_soc *soc, enum cdp_mon_reap_source source)
+{
+	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+	bool do_stop;
+
+	if (!mon_soc->reap_timer_init || dp_mon_is_irq_enabled(soc))
+		return false;
+
+	qdf_spin_lock_bh(&mon_soc->reap_timer_lock);
+	if (source != CDP_MON_REAP_SOURCE_ANY)
+		qdf_clear_bit(source, mon_soc->mon_reap_src_bitmap);
+
+	do_stop = qdf_bitmap_empty(mon_soc->mon_reap_src_bitmap,
+				   CDP_MON_REAP_SOURCE_NUM);
+	if (source == CDP_MON_REAP_SOURCE_ANY)
+		do_stop = !do_stop;
+	qdf_spin_unlock_bh(&mon_soc->reap_timer_lock);
+
+	if (do_stop)
+		qdf_timer_sync_cancel(&mon_soc->mon_reap_timer);
+
+	return do_stop;
 }
 
 static void dp_mon_vdev_timer_init(struct dp_soc *soc)
@@ -584,7 +823,6 @@ static void dp_mon_neighbour_peer_add_ast(struct dp_pdev *pdev,
 	struct dp_neighbour_peer *neighbour_peer = NULL;
 	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
 	struct dp_soc *soc = pdev->soc;
-	uint32_t ret = 0;
 
 	if (mon_pdev->neighbour_peers_added) {
 		qdf_mem_copy(mac_addr,
@@ -599,11 +837,11 @@ static void dp_mon_neighbour_peer_add_ast(struct dp_pdev *pdev,
 			if (!qdf_mem_cmp(&neighbour_peer->neighbour_peers_macaddr,
 					 mac_addr,
 					 QDF_MAC_ADDR_SIZE)) {
-				ret = dp_peer_add_ast(soc,
-						      ta_peer,
-						      mac_addr,
-						      CDP_TXRX_AST_TYPE_WDS,
-						      flags);
+				dp_peer_add_ast(soc,
+						ta_peer,
+						mac_addr,
+						CDP_TXRX_AST_TYPE_WDS,
+						flags);
 				QDF_TRACE(QDF_MODULE_ID_DP,
 					  QDF_TRACE_LEVEL_INFO,
 					  "sa valid and nac roamed to wds");
@@ -615,18 +853,7 @@ static void dp_mon_neighbour_peer_add_ast(struct dp_pdev *pdev,
 }
 
 #if !defined(DISABLE_MON_CONFIG)
-
-/**
- * dp_mon_htt_srng_setup_1_0() - Prepare HTT messages for Monitor rings
- * @soc: soc handle
- * @pdev: physical device handle
- * @mac_id: ring number
- * @mac_for_pdev: mac_id
- *
- * Return: non-zero for failure, zero for success
- */
 #if defined(DP_CON_MON)
-static
 QDF_STATUS dp_mon_htt_srng_setup_1_0(struct dp_soc *soc,
 				     struct dp_pdev *pdev,
 				     int mac_id,
@@ -651,11 +878,22 @@ QDF_STATUS dp_mon_htt_srng_setup_1_0(struct dp_soc *soc,
 		return status;
 	}
 
+	if (!soc->sw2rxdma_link_ring[mac_id].hal_srng)
+		return QDF_STATUS_SUCCESS;
+
+	status = htt_srng_setup(soc->htt_handle, mac_for_pdev,
+				soc->sw2rxdma_link_ring[mac_id].hal_srng,
+				SW2RXDMA_LINK_RELEASE);
+
+	if (status != QDF_STATUS_SUCCESS) {
+		dp_mon_err("Failed to send htt srng setup message for sw2rxdma link ring");
+		return status;
+	}
+
 	return status;
 }
 #else
 /* This is only for WIN */
-static
 QDF_STATUS dp_mon_htt_srng_setup_1_0(struct dp_soc *soc,
 				     struct dp_pdev *pdev,
 				     int mac_id,
@@ -680,6 +918,9 @@ QDF_STATUS dp_mon_htt_srng_setup_1_0(struct dp_soc *soc,
 			return status;
 	}
 
+	if (!soc->rxdma_mon_status_ring[mac_id].hal_srng)
+		return QDF_STATUS_SUCCESS;
+
 	status = htt_srng_setup(soc->htt_handle, mac_for_pdev,
 				soc->rxdma_mon_status_ring[mac_id]
 				.hal_srng,
@@ -698,8 +939,8 @@ QDF_STATUS dp_mon_htt_srng_setup_1_0(struct dp_soc *soc,
 /* MCL specific functions */
 #if defined(DP_CON_MON)
 
-/*
- * dp_service_mon_rings()- service monitor rings
+/**
+ * dp_service_mon_rings() - service monitor rings
  * @soc: soc dp handle
  * @quota: number of ring entry that can be serviced
  *
@@ -723,28 +964,34 @@ void dp_service_mon_rings(struct  dp_soc *soc, uint32_t quota)
 }
 #endif
 
-/*
- * dp_peer_tx_init() – Initialize receive TID state
+/**
+ * dp_mon_peer_tx_init() - Initialize receive TID state in monitor peer
  * @pdev: Datapath pdev
  * @peer: Datapath peer
  *
  */
 static void
-dp_peer_tx_init(struct dp_pdev *pdev, struct dp_peer *peer)
+dp_mon_peer_tx_init(struct dp_pdev *pdev, struct dp_peer *peer)
 {
+	if (!peer->monitor_peer)
+		return;
+
 	dp_peer_tid_queue_init(peer);
 	dp_peer_update_80211_hdr(peer->vdev, peer);
 }
 
-/*
- * dp_peer_tx_cleanup() – Deinitialize receive TID state
+/**
+ * dp_mon_peer_tx_cleanup() - Deinitialize receive TID state in monitor peer
  * @vdev: Datapath vdev
  * @peer: Datapath peer
  *
  */
 static void
-dp_peer_tx_cleanup(struct dp_vdev *vdev, struct dp_peer *peer)
+dp_mon_peer_tx_cleanup(struct dp_vdev *vdev, struct dp_peer *peer)
 {
+	if (!peer->monitor_peer)
+		return;
+
 	dp_peer_tid_queue_cleanup(peer);
 }
 
@@ -799,9 +1046,89 @@ dp_set_bpr_enable_1_0(struct dp_pdev *pdev, int val)
 }
 #endif
 
+#ifdef QCA_ENHANCED_STATS_SUPPORT
+#if defined(WDI_EVENT_ENABLE) && !defined(WLAN_TX_PKT_CAPTURE_ENH)
+/**
+ * dp_ppdu_desc_notify_1_0 - Notify upper layer for PPDU indication via WDI
+ *
+ * @pdev: Datapath pdev handle
+ * @nbuf: Buffer to be shipped
+ *
+ * Return: void
+ */
+static void dp_ppdu_desc_notify_1_0(struct dp_pdev *pdev, qdf_nbuf_t nbuf)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+	struct cdp_tx_completion_ppdu *ppdu_desc = NULL;
+
+	ppdu_desc = (struct cdp_tx_completion_ppdu *)qdf_nbuf_data(nbuf);
+
+	/*
+	 * Deliver PPDU stats only for valid (acked) data
+	 * frames if sniffer mode is not enabled.
+	 * If sniffer mode is enabled, PPDU stats
+	 * for all frames including mgmt/control
+	 * frames should be delivered to upper layer
+	 */
+	if (mon_pdev->tx_sniffer_enable || mon_pdev->mcopy_mode) {
+		dp_wdi_event_handler(WDI_EVENT_TX_PPDU_DESC,
+				     pdev->soc,
+				     nbuf, HTT_INVALID_PEER,
+				     WDI_NO_VAL,
+				     pdev->pdev_id);
+	} else {
+		if (ppdu_desc->num_mpdu != 0 &&
+		    ppdu_desc->num_users != 0 &&
+		    ppdu_desc->frame_ctrl &
+		    HTT_FRAMECTRL_DATATYPE) {
+			dp_wdi_event_handler(WDI_EVENT_TX_PPDU_DESC,
+					     pdev->soc,
+					     nbuf, HTT_INVALID_PEER,
+					     WDI_NO_VAL,
+					     pdev->pdev_id);
+		} else {
+			qdf_nbuf_free(nbuf);
+		}
+	}
+}
+#endif
+
+/**
+ * dp_ppdu_stats_feat_enable_check_1_0() - Check if feature(s) is enabled to
+ *				consume ppdu stats from FW
+ *
+ * @pdev: Datapath pdev handle
+ *
+ * Return: true if enabled, else return false
+ */
+static bool dp_ppdu_stats_feat_enable_check_1_0(struct dp_pdev *pdev)
+{
+	struct dp_mon_pdev *mon_pdev = pdev->monitor_pdev;
+
+	if (!mon_pdev->enhanced_stats_en && !mon_pdev->tx_sniffer_enable &&
+	    !mon_pdev->mcopy_mode && !mon_pdev->bpr_enable)
+		return false;
+	else
+		return true;
+}
+
+/**
+ * dp_mon_tx_stats_update_1_0() - Update Tx stats from HTT PPDU completion path
+ *
+ * @mon_peer: Monitor peer
+ * @ppdu: Tx PPDU user completion info
+ */
+static void
+dp_mon_tx_stats_update_1_0(struct dp_mon_peer *mon_peer,
+			   struct cdp_tx_completion_ppdu_user *ppdu)
+{
+	ppdu->punc_mode = NO_PUNCTURE;
+}
+#endif
+
 #ifndef QCA_SUPPORT_FULL_MON
 /**
- * dp_rx_mon_process () - Core brain processing for monitor mode
+ * dp_rx_mon_process() - Core brain processing for monitor mode
  *
  * This API processes monitor destination ring followed by monitor status ring
  * Called from bottom half (tasklet/NET_RX_SOFTIRQ)
@@ -811,7 +1138,7 @@ dp_set_bpr_enable_1_0(struct dp_pdev *pdev, int val)
  * @mac_id: mac_id on which interrupt is received
  * @quota: Number of status ring entry that can be serviced in one shot.
  *
- * @Return: Number of reaped status ring entries
+ * Return: Number of reaped status ring entries
  */
 static inline uint32_t
 dp_rx_mon_process(struct dp_soc *soc, struct dp_intr *int_ctx,
@@ -834,11 +1161,225 @@ dp_rx_mon_process_1_0(struct dp_soc *soc, struct dp_intr *int_ctx,
 	return dp_rx_mon_status_process(soc, int_ctx, mac_id, quota);
 }
 
+#if defined(WDI_EVENT_ENABLE) &&\
+	(defined(QCA_ENHANCED_STATS_SUPPORT) || !defined(REMOVE_PKT_LOG) ||\
+	 defined(WLAN_FEATURE_PKT_CAPTURE_V2))
+static inline
+void dp_mon_ppdu_stats_handler_register(struct dp_mon_soc *mon_soc)
+{
+	mon_soc->mon_ops->mon_ppdu_stats_ind_handler =
+					dp_ppdu_stats_ind_handler;
+}
+#else
+static inline
+void dp_mon_ppdu_stats_handler_register(struct dp_mon_soc *mon_soc)
+{
+}
+#endif
+
 static void dp_mon_register_intr_ops_1_0(struct dp_soc *soc)
 {
 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
 
 	mon_soc->mon_rx_process = dp_rx_mon_process_1_0;
+	dp_mon_ppdu_stats_handler_register(mon_soc);
+}
+#endif
+
+#if defined(ATH_SUPPORT_NAC_RSSI) || defined(ATH_SUPPORT_NAC)
+/*
+ * dp_update_filter_neighbour_peers() - set neighbour peers(nac clients)
+ * address for smart mesh filtering
+ * @txrx_soc: cdp soc handle
+ * @vdev_id: id of virtual device object
+ * @cmd: Add/Del command
+ * @macaddr: nac client mac address
+ *
+ * Return: success/failure
+ */
+static int dp_update_filter_neighbour_peers(struct cdp_soc_t *soc_hdl,
+					    uint8_t vdev_id,
+					    uint32_t cmd, uint8_t *macaddr)
+{
+	struct dp_soc *soc = (struct dp_soc *)soc_hdl;
+	struct dp_pdev *pdev;
+	struct dp_neighbour_peer *peer = NULL;
+	struct dp_vdev *vdev = dp_vdev_get_ref_by_id(soc, vdev_id,
+						     DP_MOD_ID_CDP);
+	struct dp_mon_pdev *mon_pdev;
+
+	if (!vdev || !macaddr)
+		goto fail0;
+
+	pdev = vdev->pdev;
+
+	if (!pdev)
+		goto fail0;
+
+	mon_pdev = pdev->monitor_pdev;
+
+	/* Store address of NAC (neighbour peer) which will be checked
+	 * against TA of received packets.
+	 */
+	if (cmd == DP_NAC_PARAM_ADD) {
+		peer = (struct dp_neighbour_peer *)qdf_mem_malloc(
+				sizeof(*peer));
+
+		if (!peer) {
+			dp_cdp_err("%pK: DP neighbour peer node memory allocation failed"
+				   , soc);
+			goto fail0;
+		}
+
+		qdf_mem_copy(&peer->neighbour_peers_macaddr.raw[0],
+			     macaddr, QDF_MAC_ADDR_SIZE);
+		peer->vdev = vdev;
+
+		qdf_spin_lock_bh(&mon_pdev->neighbour_peer_mutex);
+
+		/* add this neighbour peer into the list */
+		TAILQ_INSERT_TAIL(&mon_pdev->neighbour_peers_list, peer,
+				  neighbour_peer_list_elem);
+		qdf_spin_unlock_bh(&mon_pdev->neighbour_peer_mutex);
+
+		/* first neighbour */
+		if (!mon_pdev->neighbour_peers_added) {
+			QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+			mon_pdev->neighbour_peers_added = true;
+			dp_mon_filter_setup_smart_monitor(pdev);
+			status = dp_mon_filter_update(pdev);
+			if (status != QDF_STATUS_SUCCESS) {
+				dp_cdp_err("%pK: smart mon filter setup failed",
+					   soc);
+				dp_mon_filter_reset_smart_monitor(pdev);
+				mon_pdev->neighbour_peers_added = false;
+			}
+		}
+
+	} else if (cmd == DP_NAC_PARAM_DEL) {
+		qdf_spin_lock_bh(&mon_pdev->neighbour_peer_mutex);
+		TAILQ_FOREACH(peer, &mon_pdev->neighbour_peers_list,
+			      neighbour_peer_list_elem) {
+			if (!qdf_mem_cmp(&peer->neighbour_peers_macaddr.raw[0],
+					 macaddr, QDF_MAC_ADDR_SIZE)) {
+				/* delete this peer from the list */
+				TAILQ_REMOVE(&mon_pdev->neighbour_peers_list,
+					     peer, neighbour_peer_list_elem);
+				qdf_mem_free(peer);
+				break;
+			}
+		}
+		/* last neighbour deleted */
+		if (TAILQ_EMPTY(&mon_pdev->neighbour_peers_list)) {
+			QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+			dp_mon_filter_reset_smart_monitor(pdev);
+			status = dp_mon_filter_update(pdev);
+			if (status != QDF_STATUS_SUCCESS) {
+				dp_cdp_err("%pK: smart mon filter clear failed",
+					   soc);
+			}
+			mon_pdev->neighbour_peers_added = false;
+		}
+		qdf_spin_unlock_bh(&mon_pdev->neighbour_peer_mutex);
+	}
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+	return 1;
+
+fail0:
+	if (vdev)
+		dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+	return 0;
+}
+#endif /* ATH_SUPPORT_NAC_RSSI || ATH_SUPPORT_NAC */
+
+#ifdef ATH_SUPPORT_NAC_RSSI
+/**
+ * dp_vdev_get_neighbour_rssi(): Store RSSI for configured NAC
+ * @soc_hdl: DP soc handle
+ * @vdev_id: id of DP vdev handle
+ * @mac_addr: neighbour mac
+ * @rssi: rssi value
+ *
+ * Return: 0 for success. nonzero for failure.
+ */
+static QDF_STATUS  dp_vdev_get_neighbour_rssi(struct cdp_soc_t *soc_hdl,
+					      uint8_t vdev_id,
+					      char *mac_addr,
+					      uint8_t *rssi)
+{
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
+	struct dp_vdev *vdev = dp_vdev_get_ref_by_id(soc, vdev_id,
+						     DP_MOD_ID_CDP);
+	struct dp_pdev *pdev;
+	struct dp_neighbour_peer *peer = NULL;
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	struct dp_mon_pdev *mon_pdev;
+
+	if (!vdev)
+		return status;
+
+	pdev = vdev->pdev;
+	mon_pdev = pdev->monitor_pdev;
+
+	*rssi = 0;
+	qdf_spin_lock_bh(&mon_pdev->neighbour_peer_mutex);
+	TAILQ_FOREACH(peer, &mon_pdev->neighbour_peers_list,
+		      neighbour_peer_list_elem) {
+		if (qdf_mem_cmp(&peer->neighbour_peers_macaddr.raw[0],
+				mac_addr, QDF_MAC_ADDR_SIZE) == 0) {
+			*rssi = peer->rssi;
+			status = QDF_STATUS_SUCCESS;
+			break;
+		}
+	}
+	qdf_spin_unlock_bh(&mon_pdev->neighbour_peer_mutex);
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+	return status;
+}
+
+static QDF_STATUS
+dp_config_for_nac_rssi(struct cdp_soc_t *cdp_soc,
+		       uint8_t vdev_id,
+		       enum cdp_nac_param_cmd cmd, char *bssid,
+		       char *client_macaddr,
+		       uint8_t chan_num)
+{
+	struct dp_soc *soc = (struct dp_soc *)cdp_soc;
+	struct dp_vdev *vdev = dp_vdev_get_ref_by_id(soc, vdev_id,
+						     DP_MOD_ID_CDP);
+	struct dp_pdev *pdev;
+	struct dp_mon_pdev *mon_pdev;
+
+	if (!vdev)
+		return QDF_STATUS_E_FAILURE;
+
+	pdev = (struct dp_pdev *)vdev->pdev;
+
+	mon_pdev = pdev->monitor_pdev;
+	mon_pdev->nac_rssi_filtering = 1;
+	/* Store address of NAC (neighbour peer) which will be checked
+	 * against TA of received packets.
+	 */
+
+	if (cmd == CDP_NAC_PARAM_ADD) {
+		dp_update_filter_neighbour_peers(cdp_soc, vdev->vdev_id,
+						 DP_NAC_PARAM_ADD,
+						 (uint8_t *)client_macaddr);
+	} else if (cmd == CDP_NAC_PARAM_DEL) {
+		dp_update_filter_neighbour_peers(cdp_soc, vdev->vdev_id,
+						 DP_NAC_PARAM_DEL,
+						 (uint8_t *)client_macaddr);
+	}
+
+	if (soc->cdp_soc.ol_ops->config_bssid_in_fw_for_nac_rssi)
+		soc->cdp_soc.ol_ops->config_bssid_in_fw_for_nac_rssi
+			(soc->ctrl_psoc, pdev->pdev_id,
+			 vdev->vdev_id, cmd, bssid, client_macaddr);
+
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+	return QDF_STATUS_SUCCESS;
 }
 #endif
 
@@ -860,8 +1401,8 @@ dp_mon_register_feature_ops_1_0(struct dp_soc *soc)
 	}
 
 	mon_ops->mon_config_debug_sniffer = dp_config_debug_sniffer;
-	mon_ops->mon_peer_tx_init = dp_peer_tx_init;
-	mon_ops->mon_peer_tx_cleanup = dp_peer_tx_cleanup;
+	mon_ops->mon_peer_tx_init = dp_mon_peer_tx_init;
+	mon_ops->mon_peer_tx_cleanup = dp_mon_peer_tx_cleanup;
 	mon_ops->mon_htt_ppdu_stats_attach = dp_htt_ppdu_stats_attach;
 	mon_ops->mon_htt_ppdu_stats_detach = dp_htt_ppdu_stats_detach;
 	mon_ops->mon_print_pdev_rx_mon_stats = dp_print_pdev_rx_mon_stats;
@@ -873,20 +1414,23 @@ dp_mon_register_feature_ops_1_0(struct dp_soc *soc)
 	mon_ops->mon_pdev_get_filter_non_data = dp_pdev_get_filter_non_data;
 	mon_ops->mon_neighbour_peer_add_ast = dp_mon_neighbour_peer_add_ast;
 #ifdef WLAN_TX_PKT_CAPTURE_ENH
-	mon_ops->mon_peer_tid_peer_id_update = dp_peer_tid_peer_id_update;
-	mon_ops->mon_tx_ppdu_stats_attach = dp_tx_ppdu_stats_attach;
-	mon_ops->mon_tx_ppdu_stats_detach = dp_tx_ppdu_stats_detach;
-	mon_ops->mon_tx_capture_debugfs_init = dp_tx_capture_debugfs_init;
-	mon_ops->mon_tx_add_to_comp_queue = dp_tx_add_to_comp_queue;
-	mon_ops->mon_peer_tx_capture_filter_check =
-				dp_peer_tx_capture_filter_check;
+	mon_ops->mon_peer_tid_peer_id_update = dp_peer_tid_peer_id_update_1_0;
+	mon_ops->mon_tx_capture_debugfs_init = dp_tx_capture_debugfs_init_1_0;
+	mon_ops->mon_tx_add_to_comp_queue = dp_tx_add_to_comp_queue_1_0;
 	mon_ops->mon_print_pdev_tx_capture_stats =
-				dp_print_pdev_tx_capture_stats;
-	mon_ops->mon_config_enh_tx_capture = dp_config_enh_tx_capture;
+				dp_print_pdev_tx_capture_stats_1_0;
+	mon_ops->mon_config_enh_tx_capture = dp_config_enh_tx_capture_1_0;
+	mon_ops->mon_tx_peer_filter = dp_peer_set_tx_capture_enabled_1_0;
+	mon_ops->mon_peer_tx_capture_get_stats = dp_get_peer_tx_capture_stats;
+	mon_ops->mon_pdev_tx_capture_get_stats = dp_get_pdev_tx_capture_stats;
 #endif
-#if defined(WDI_EVENT_ENABLE) &&\
-	(defined(QCA_ENHANCED_STATS_SUPPORT) || !defined(REMOVE_PKT_LOG))
-	mon_ops->mon_ppdu_stats_ind_handler = dp_ppdu_stats_ind_handler;
+#if (defined(WIFI_MONITOR_SUPPORT) && !defined(WLAN_TX_PKT_CAPTURE_ENH))
+	mon_ops->mon_peer_tid_peer_id_update = NULL;
+	mon_ops->mon_tx_capture_debugfs_init = NULL;
+	mon_ops->mon_tx_add_to_comp_queue = NULL;
+	mon_ops->mon_print_pdev_tx_capture_stats = NULL;
+	mon_ops->mon_config_enh_tx_capture = NULL;
+	mon_ops->mon_tx_peer_filter = NULL;
 #endif
 #ifdef WLAN_RX_PKT_CAPTURE_ENH
 	mon_ops->mon_config_enh_rx_capture = dp_config_enh_rx_capture;
@@ -915,11 +1459,30 @@ dp_mon_register_feature_ops_1_0(struct dp_soc *soc)
 				dp_mon_filter_setup_enhanced_stats_1_0;
 	mon_ops->mon_filter_reset_enhanced_stats =
 				dp_mon_filter_reset_enhanced_stats_1_0;
+	mon_ops->mon_tx_enable_enhanced_stats =
+				dp_mon_tx_enable_enhanced_stats_1_0;
+	mon_ops->mon_tx_disable_enhanced_stats =
+				dp_mon_tx_disable_enhanced_stats_1_0;
+	mon_ops->mon_ppdu_stats_feat_enable_check =
+				dp_ppdu_stats_feat_enable_check_1_0;
+#ifndef WLAN_TX_PKT_CAPTURE_ENH
+	mon_ops->mon_ppdu_desc_deliver = dp_ppdu_desc_deliver;
+#ifdef WDI_EVENT_ENABLE
+	mon_ops->mon_ppdu_desc_notify = dp_ppdu_desc_notify_1_0;
+#endif
+#else
+	mon_ops->mon_ppdu_desc_deliver = dp_ppdu_desc_deliver_1_0;
+#endif
+	mon_ops->mon_tx_stats_update = dp_mon_tx_stats_update_1_0;
 #endif
 #if defined(ATH_SUPPORT_NAC_RSSI) || defined(ATH_SUPPORT_NAC)
 	mon_ops->mon_filter_setup_smart_monitor =
 				dp_mon_filter_setup_smart_monitor_1_0;
+	mon_ops->mon_filter_reset_smart_monitor =
+				dp_mon_filter_reset_smart_monitor_1_0;
 #endif
+	mon_ops->mon_filter_set_reset_mon_mac_filter =
+				dp_mon_set_reset_mon_mac_filter_1_0;
 #ifdef WLAN_RX_PKT_CAPTURE_ENH
 	mon_ops->mon_filter_setup_rx_enh_capture =
 				dp_mon_filter_setup_rx_enh_capture_1_0;
@@ -938,28 +1501,47 @@ dp_mon_register_feature_ops_1_0(struct dp_soc *soc)
 				dp_mon_filter_setup_rx_pkt_log_cbf_1_0;
 	mon_ops->mon_filter_reset_rx_pkt_log_cbf =
 				dp_mon_filter_reset_rx_pktlog_cbf_1_0;
-#ifdef QCA_WIFI_QCN9224
-	mon_ops->mon_filter_setup_pktlog_hybrid =
-				dp_mon_filter_setup_pktlog_hybrid_1_0;
-	mon_ops->mon_filter_reset_pktlog_hybrid =
-				dp_mon_filter_reset_pktlog_hybrid_1_0;
+#ifdef BE_PKTLOG_SUPPORT
+	mon_ops->mon_filter_setup_pktlog_hybrid = NULL;
+	mon_ops->mon_filter_reset_pktlog_hybrid = NULL;
 #endif
 #endif
 #if defined(DP_CON_MON) && !defined(REMOVE_PKT_LOG)
 	mon_ops->mon_pktlogmod_exit = dp_pktlogmod_exit;
 #endif
 	mon_ops->rx_packet_length_set = NULL;
+	mon_ops->rx_mon_enable = NULL;
 	mon_ops->rx_wmask_subscribe = NULL;
+	mon_ops->rx_pkt_tlv_offset = NULL;
 	mon_ops->rx_enable_mpdu_logging = NULL;
+	mon_ops->rx_enable_fpmo = NULL;
+	mon_ops->rx_config_packet_type_subtype = NULL;
 	mon_ops->mon_neighbour_peers_detach = dp_neighbour_peers_detach;
 	mon_ops->mon_vdev_set_monitor_mode_buf_rings =
 				dp_vdev_set_monitor_mode_buf_rings;
 	mon_ops->mon_vdev_set_monitor_mode_rings =
 				dp_vdev_set_monitor_mode_rings;
+#ifdef QCA_ENHANCED_STATS_SUPPORT
+	mon_ops->mon_rx_stats_update = NULL;
+	mon_ops->mon_rx_populate_ppdu_usr_info = NULL;
+	mon_ops->mon_rx_populate_ppdu_info = dp_mon_populate_ppdu_info_1_0;
+#endif
+#ifdef QCA_UNDECODED_METADATA_SUPPORT
+	mon_ops->mon_config_undecoded_metadata_capture =
+		dp_mon_config_undecoded_metadata_capture;
+	mon_ops->mon_filter_setup_undecoded_metadata_capture =
+		dp_mon_filter_setup_undecoded_metadata_capture_1_0;
+	mon_ops->mon_filter_reset_undecoded_metadata_capture =
+		dp_mon_filter_reset_undecoded_metadata_capture_1_0;
+#endif
+	mon_ops->mon_rx_print_advanced_stats = NULL;
+	mon_ops->mon_mac_filter_set = dp_mon_mac_filter_set;
+	mon_ops->mon_config_mon_fcs_cap = dp_rx_mon_config_fcs_cap;
 }
 
 struct dp_mon_ops monitor_ops_1_0 = {
 	.mon_soc_cfg_init = dp_mon_soc_cfg_init,
+
 	.mon_pdev_alloc = NULL,
 	.mon_pdev_free = NULL,
 	.mon_pdev_attach = dp_mon_pdev_attach,
@@ -970,10 +1552,13 @@ struct dp_mon_ops monitor_ops_1_0 = {
 	.mon_vdev_detach = dp_mon_vdev_detach,
 	.mon_peer_attach = dp_mon_peer_attach,
 	.mon_peer_detach = dp_mon_peer_detach,
+	.mon_peer_get_peerstats_ctx = dp_mon_peer_get_peerstats_ctx,
+	.mon_peer_reset_stats = dp_mon_peer_reset_stats,
+	.mon_peer_get_stats = dp_mon_peer_get_stats,
+	.mon_invalid_peer_update_pdev_stats =
+				dp_mon_invalid_peer_update_pdev_stats,
+	.mon_peer_get_stats_param = dp_mon_peer_get_stats_param,
 	.mon_flush_rings = dp_flush_monitor_rings,
-#if !defined(DISABLE_MON_CONFIG)
-	.mon_pdev_htt_srng_setup = dp_mon_htt_srng_setup_1_0,
-#endif
 #if defined(DP_CON_MON)
 	.mon_service_rings = dp_service_mon_rings,
 #endif
@@ -991,9 +1576,10 @@ struct dp_mon_ops monitor_ops_1_0 = {
 	.mon_reap_timer_start = dp_mon_reap_timer_start,
 	.mon_reap_timer_stop = dp_mon_reap_timer_stop,
 	.mon_reap_timer_deinit = dp_mon_reap_timer_deinit,
-	.mon_filter_setup_mon_mode = dp_mon_filter_setup_mon_mode_1_0,
-	.mon_filter_reset_mon_mode = dp_mon_filter_reset_mon_mode_1_0,
-	.mon_filter_update = dp_mon_filter_update_1_0,
+	.mon_filter_setup_rx_mon_mode = dp_mon_filter_setup_mon_mode_1_0,
+	.mon_filter_reset_rx_mon_mode = dp_mon_filter_reset_mon_mode_1_0,
+	.rx_mon_filter_update = dp_mon_filter_update_1_0,
+	.set_mon_mode_buf_rings_tx = NULL,
 	.rx_mon_desc_pool_init = dp_rx_pdev_mon_desc_pool_init,
 	.rx_mon_desc_pool_deinit = dp_rx_pdev_mon_desc_pool_deinit,
 	.rx_mon_desc_pool_alloc = dp_rx_pdev_mon_desc_pool_alloc,
@@ -1004,14 +1590,16 @@ struct dp_mon_ops monitor_ops_1_0 = {
 	.tx_mon_desc_pool_deinit = NULL,
 	.tx_mon_desc_pool_alloc = NULL,
 	.tx_mon_desc_pool_free = NULL,
-	.mon_rings_alloc = dp_mon_rings_alloc_1_0,
-	.mon_rings_free = dp_mon_rings_free_1_0,
-	.mon_rings_init = dp_mon_rings_init_1_0,
-	.mon_rings_deinit = dp_mon_rings_deinit_1_0,
+	.tx_mon_filter_alloc = NULL,
 #if !defined(DISABLE_MON_CONFIG)
 	.mon_register_intr_ops = dp_mon_register_intr_ops_1_0,
 #endif
 	.mon_register_feature_ops = dp_mon_register_feature_ops_1_0,
+	.mon_lite_mon_alloc = NULL,
+	.mon_lite_mon_dealloc = NULL,
+	.mon_lite_mon_vdev_delete = NULL,
+	.mon_lite_mon_disable_rx = NULL,
+	.mon_lite_mon_is_rx_adv_filter_enable = NULL,
 };
 
 struct cdp_mon_ops dp_ops_mon_1_0 = {
@@ -1021,14 +1609,85 @@ struct cdp_mon_ops dp_ops_mon_1_0 = {
 	.txrx_deliver_tx_mgmt = dp_deliver_tx_mgmt,
 	.config_full_mon_mode = dp_config_full_mon_mode,
 	.soc_config_full_mon_mode = dp_soc_config_full_mon_mode,
+	.get_mon_pdev_rx_stats = dp_pdev_get_rx_mon_stats,
+	.txrx_enable_mon_reap_timer = dp_enable_mon_reap_timer,
+#ifdef QCA_ENHANCED_STATS_SUPPORT
+	.txrx_enable_enhanced_stats = dp_enable_enhanced_stats,
+	.txrx_disable_enhanced_stats = dp_disable_enhanced_stats,
+#endif /* QCA_ENHANCED_STATS_SUPPORT */
+#if defined(ATH_SUPPORT_NAC_RSSI) || defined(ATH_SUPPORT_NAC)
+	.txrx_update_filter_neighbour_peers = dp_update_filter_neighbour_peers,
+#endif
+#ifdef ATH_SUPPORT_NAC_RSSI
+	.txrx_vdev_config_for_nac_rssi = dp_config_for_nac_rssi,
+	.txrx_vdev_get_neighbour_rssi = dp_vdev_get_neighbour_rssi,
+#endif
+#ifdef QCA_SUPPORT_LITE_MONITOR
+	.txrx_set_lite_mon_config = NULL,
+	.txrx_get_lite_mon_config = NULL,
+	.txrx_set_lite_mon_peer_config = NULL,
+	.txrx_get_lite_mon_peer_config = NULL,
+	.txrx_is_lite_mon_enabled = NULL,
+	.txrx_get_lite_mon_legacy_feature_enabled = NULL,
+#endif
+	.txrx_set_mon_pdev_params_rssi_dbm_conv =
+				dp_mon_pdev_params_rssi_dbm_conv,
+#ifdef WLAN_FEATURE_LOCAL_PKT_CAPTURE
+	.start_local_pkt_capture = dp_mon_start_local_pkt_capture,
+	.stop_local_pkt_capture = dp_mon_stop_local_pkt_capture,
+	.is_local_pkt_capture_running = dp_mon_get_is_local_pkt_capture_running,
+#endif /* WLAN_FEATURE_LOCAL_PKT_CAPTURE */
+	.txrx_set_mu_sniffer = NULL,
 };
 
-struct dp_mon_ops *dp_mon_ops_get_1_0(void)
+#ifdef QCA_MONITOR_OPS_PER_SOC_SUPPORT
+void dp_mon_ops_register_1_0(struct dp_mon_soc *mon_soc)
 {
-	return &monitor_ops_1_0;
+	struct dp_mon_ops *mon_ops = NULL;
+
+	if (mon_soc->mon_ops) {
+		dp_mon_err("monitor ops is allocated");
+		return;
+	}
+
+	mon_ops = qdf_mem_malloc(sizeof(struct dp_mon_ops));
+	if (!mon_ops) {
+		dp_mon_err("Failed to allocate memory for mon ops");
+		return;
+	}
+
+	qdf_mem_copy(mon_ops, &monitor_ops_1_0, sizeof(struct dp_mon_ops));
+	mon_soc->mon_ops = mon_ops;
+	dp_mon_register_lpc_ops_1_0(mon_ops);
 }
 
-struct cdp_mon_ops *dp_mon_cdp_ops_get_1_0(void)
+void dp_mon_cdp_ops_register_1_0(struct cdp_ops *ops)
 {
-	return &dp_ops_mon_1_0;
+	struct cdp_mon_ops *mon_ops = NULL;
+
+	if (ops->mon_ops) {
+		dp_mon_err("cdp monitor ops is allocated");
+		return;
+	}
+
+	mon_ops = qdf_mem_malloc(sizeof(struct cdp_mon_ops));
+	if (!mon_ops) {
+		dp_mon_err("Failed to allocate memory for cdp mon ops");
+		return;
+	}
+
+	qdf_mem_copy(mon_ops, &dp_ops_mon_1_0, sizeof(struct cdp_mon_ops));
+	ops->mon_ops = mon_ops;
 }
+#else
+void dp_mon_ops_register_1_0(struct dp_mon_soc *mon_soc)
+{
+	mon_soc->mon_ops = &monitor_ops_1_0;
+	dp_mon_register_lpc_ops_1_0(mon_soc->mon_ops);
+}
+
+void dp_mon_cdp_ops_register_1_0(struct cdp_ops *ops)
+{
+	ops->mon_ops = &dp_ops_mon_1_0;
+}
+#endif
