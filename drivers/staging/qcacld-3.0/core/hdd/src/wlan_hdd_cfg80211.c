@@ -25130,23 +25130,6 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 					     chandef->chan->center_freq,
 					     sec_ch_2g_freq, &ch_params);
 
-	/*
-	 * Skip HW mode change if not required, to avoid unnecessary
-	 * MCC/SCC/DBS transitions. This helps in cases where monitor
-	 * mode is started on a channel that is already active on
-	 * another interface.
-	 */
-	if (policy_mgr_is_hw_mode_change_required_for_channel_switch(
-		hdd_ctx->psoc, adapter->vdev_id,
-		chandef->chan->center_freq,
-		POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
-		if (wlan_hdd_change_hw_mode_for_given_chnl(adapter,
-						   chandef->chan->center_freq,
-						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
-			hdd_err("Failed to change hw mode");
-			return -EINVAL;
-		}
-	}
 
 	if (adapter->monitor_mode_vdev_up_in_progress) {
 		hdd_err_rl("monitor mode vdev up in progress");
@@ -25166,12 +25149,32 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 			chandef->chan->center_freq);
 	if (status == QDF_STATUS_E_ALREADY) {
 		adapter->monitor_mode_vdev_up_in_progress = false;
-		return 0;
+		return -EBUSY;
 	}
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_warn("failed to quiesce monitor injection: %d", status);
 		adapter->monitor_mode_vdev_up_in_progress = false;
 		return qdf_status_to_os_return(status);
+	}
+
+	/*
+	 * Skip HW mode change if not required, to avoid unnecessary
+	 * MCC/SCC/DBS transitions. This helps in cases where monitor
+	 * mode is started on a channel that is already active on
+	 * another interface.
+	 */
+	if (policy_mgr_is_hw_mode_change_required_for_channel_switch(
+		hdd_ctx->psoc, adapter->vdev_id,
+		chandef->chan->center_freq,
+		POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
+		if (wlan_hdd_change_hw_mode_for_given_chnl(adapter,
+						   chandef->chan->center_freq,
+						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
+			wma_injection_channel_change_end(false);
+			adapter->monitor_mode_vdev_up_in_progress = false;
+			hdd_err("Failed to change hw mode");
+			return -EINVAL;
+		}
 	}
 
 	status = sme_roam_channel_change_req(mac_handle, bssid,
@@ -25218,6 +25221,8 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 		hdd_warn("failed to restore monitor RX filters: %d", status);
 	else
 		msleep(20);
+	adapter->mon_chan_freq = chandef->chan->center_freq;
+	adapter->mon_bandwidth = ch_width;
 	wma_injection_channel_change_end(true);
 
 	hdd_exit();
@@ -25251,6 +25256,134 @@ static int wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 
 	return errno;
 }
+
+#if defined(CONFIG_WIRELESS_EXT) && defined(FEATURE_FRAME_INJECTION_SUPPORT)
+static int hdd_monitor_active_freq(struct hdd_adapter *adapter)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_channel *channel;
+	int freq = -ENODATA;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(adapter->hdd_ctx->psoc,
+						adapter->vdev_id, WLAN_OSIF_ID);
+	if (!vdev)
+		return freq;
+	if (QDF_IS_STATUS_SUCCESS(wlan_vdev_mlme_is_active(vdev))) {
+		channel = wlan_vdev_get_active_channel(vdev);
+		if (channel && channel->ch_freq)
+			freq = channel->ch_freq;
+	}
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_OSIF_ID);
+	return freq;
+}
+
+int wlan_hdd_monitor_wext_get_freq(struct net_device *dev, struct iw_freq *freq)
+{
+	struct hdd_adapter *adapter;
+	struct osif_psoc_sync *sync;
+	struct wiphy *wiphy;
+	int ret;
+
+	if (!dev || !dev->ieee80211_ptr || !dev->ieee80211_ptr->wiphy)
+		return -ENODEV;
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	wiphy = dev->ieee80211_ptr->wiphy;
+	ret = osif_psoc_sync_op_start(wiphy_dev(wiphy), &sync);
+	if (ret)
+		return ret;
+	ret = hdd_validate_adapter(adapter);
+	if (!ret)
+		ret = wlan_hdd_validate_context(adapter->hdd_ctx);
+	if (!ret && adapter->device_mode != QDF_MONITOR_MODE)
+		ret = -EINVAL;
+	if (!ret)
+		ret = hdd_monitor_active_freq(adapter);
+	if (ret > 0) {
+		freq->m = ret;
+		freq->e = 6;
+		ret = 0;
+	}
+	osif_psoc_sync_op_stop(sync);
+	return ret;
+}
+
+int wlan_hdd_monitor_wext_set_freq(struct net_device *dev,
+				 const struct iw_freq *freq)
+{
+	struct hdd_adapter *adapter;
+	struct osif_psoc_sync *sync;
+	struct cfg80211_chan_def requested;
+	struct ieee80211_channel *channel;
+	struct wiphy *wiphy;
+	u64 hz;
+	int mhz, exponent, ret;
+
+	ASSERT_RTNL();
+	if (!dev || !dev->ieee80211_ptr || !dev->ieee80211_ptr->wiphy)
+		return -ENODEV;
+	adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	wiphy = dev->ieee80211_ptr->wiphy;
+	if (!freq || freq->m <= 0 || freq->e < 0 || freq->e > 9 || freq->i ||
+	    (freq->flags & ~IW_FREQ_FIXED))
+		return -EINVAL;
+	if (!freq->e) {
+		if (freq->m > 196)
+			return -EINVAL;
+		mhz = ieee80211_channel_to_frequency(freq->m,
+			freq->m <= 14 ? NL80211_BAND_2GHZ : NL80211_BAND_5GHZ);
+	} else {
+		hz = freq->m;
+		for (exponent = 0; exponent < freq->e; exponent++)
+			hz *= 10;
+		if (hz % 1000000 || hz / 1000000 > INT_MAX)
+			return -EINVAL;
+		mhz = hz / 1000000;
+	}
+	ret = osif_psoc_sync_op_start(wiphy_dev(wiphy), &sync);
+	if (ret)
+		return ret;
+	ret = hdd_validate_adapter(adapter);
+	if (!ret)
+		ret = wlan_hdd_validate_context(adapter->hdd_ctx);
+	if (ret)
+		goto out;
+	if (adapter->device_mode != QDF_MONITOR_MODE ||
+	    dev->ieee80211_ptr->iftype != NL80211_IFTYPE_MONITOR) {
+		ret = -EINVAL;
+		goto out;
+	}
+	if (!netif_running(dev)) {
+		ret = -ENETDOWN;
+		goto out;
+	}
+	if (adapter->delete_in_progress ||
+	    adapter->monitor_mode_vdev_up_in_progress) {
+		ret = -EBUSY;
+		goto out;
+	}
+	channel = ieee80211_get_channel(wiphy, mhz);
+	if (!channel || (channel->flags & IEEE80211_CHAN_DISABLED)) {
+		ret = -EINVAL;
+		goto out;
+	}
+	if (channel->band != NL80211_BAND_2GHZ &&
+	    channel->band != NL80211_BAND_5GHZ) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
+	if (hdd_monitor_active_freq(adapter) == mhz) {
+		ret = 0;
+		goto out;
+	}
+	cfg80211_chandef_create(&requested, channel, NL80211_CHAN_NO_HT);
+	ret = __wlan_hdd_cfg80211_set_mon_ch(wiphy, &requested);
+	if (!ret && hdd_monitor_active_freq(adapter) != mhz)
+		ret = -EIO;
+out:
+	osif_psoc_sync_op_stop(sync);
+	return ret;
+}
+#endif
 #endif
 
 #define CNT_DIFF(cur, prev) \
