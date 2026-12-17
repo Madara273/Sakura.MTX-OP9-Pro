@@ -7,7 +7,7 @@
 
 #include <asm-generic/module.h>
 
-#ifdef CONFIG_KVM
+#if defined(CONFIG_KVM) || defined(CONFIG_ANDROID_KABI_RESERVE)
 struct pkvm_module_section {
 	void *start;
 	void *end;
@@ -42,15 +42,17 @@ struct pkvm_el2_module {
 	int (*init)(const struct pkvm_module_ops *ops);
 };
 
-void kvm_apply_hyp_module_relocations(struct pkvm_el2_module *mod,
-				      kvm_nvhe_reloc_t *begin,
-				      kvm_nvhe_reloc_t *end);
-
+/* Keep the pKVM fields in the Android module ABI even without KVM. */
 #define ARM64_MODULE_KVM_ARCHDATA					\
-	/* For pKVM hypervisor modules */				\
 	struct pkvm_el2_module	hyp;
 #else
 #define ARM64_MODULE_KVM_ARCHDATA
+#endif
+
+#ifdef CONFIG_KVM
+void kvm_apply_hyp_module_relocations(struct pkvm_el2_module *mod,
+				      kvm_nvhe_reloc_t *begin,
+				      kvm_nvhe_reloc_t *end);
 #endif
 
 struct mod_plt_sec {

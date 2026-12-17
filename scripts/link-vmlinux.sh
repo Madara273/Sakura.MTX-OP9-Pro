@@ -122,6 +122,10 @@ kallsyms()
 		kallsymopt="${kallsymopt} --absolute-percpu"
 	fi
 
+	if is_enabled CONFIG_KALLSYMS_OMIT_LINKER_RECORDS; then
+		kallsymopt="${kallsymopt} --omit-linker-records"
+	fi
+
 	info KSYMS "${2}.S"
 	scripts/kallsyms ${kallsymopt} "${1}" > "${2}.S"
 
