@@ -25,6 +25,7 @@
 #include "dp_peer.h"
 #include "dp_types.h"
 #include "hal_tx.h"
+#include "target_type.h"
 #include "qdf_mem.h"
 #include "qdf_nbuf.h"
 #include "qdf_net_types.h"
@@ -47,6 +48,7 @@
 #endif
 
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
+#include "cdp_txrx_injection.h"
 #define DP_TX_INJECTION_DESC_PREFIX 0xf000
 
 static inline bool dp_tx_is_injection_nbuf(qdf_nbuf_t nbuf)
@@ -428,6 +430,10 @@ dp_tx_desc_release(struct dp_tx_desc_s *tx_desc, uint8_t desc_pool_id)
 	struct dp_pdev *pdev = tx_desc->pdev;
 	struct dp_soc *soc;
 	uint8_t comp_status = 0;
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	u16 injection_desc_id = tx_desc->injection_desc_id;
+	qdf_nbuf_t injection_nbuf = tx_desc->nbuf;
+#endif
 
 	qdf_assert(pdev);
 
@@ -460,6 +466,10 @@ dp_tx_desc_release(struct dp_tx_desc_s *tx_desc, uint8_t desc_pool_id)
 		qdf_atomic_read(&pdev->num_tx_outstanding));
 
 	dp_tx_desc_free(soc, tx_desc, desc_pool_id);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (injection_desc_id)
+		wma_injection_dp_release(injection_nbuf, injection_desc_id);
+#endif
 	return;
 }
 
@@ -1654,6 +1664,9 @@ dp_tx_hw_enqueue(struct dp_soc *soc, struct dp_vdev *vdev,
 	hal_ring_handle_t hal_ring_hdl = NULL;
 
 	QDF_STATUS status = QDF_STATUS_E_RESOURCES;
+#if defined(FEATURE_FRAME_INJECTION_SUPPORT) && defined(FEATURE_RUNTIME_PM)
+	bool injection_pm_held = false;
+#endif
 
 	if (!dp_tx_is_desc_id_valid(soc, tx_desc->id)) {
 		dp_err_rl("Invalid tx desc id:%d", tx_desc->id);
@@ -1733,12 +1746,25 @@ dp_tx_hw_enqueue(struct dp_soc *soc, struct dp_vdev *vdev,
 
 	hal_ring_hdl = dp_tx_get_hal_ring_hdl(soc, ring_id);
 
+#if defined(FEATURE_FRAME_INJECTION_SUPPORT) && defined(FEATURE_RUNTIME_PM)
+	if (dp_tx_is_injection_nbuf(tx_desc->nbuf)) {
+		if (hif_pm_runtime_get(soc->hif_handle,
+				       RTPM_ID_DW_TX_HW_ENQUEUE, true))
+			return QDF_STATUS_E_AGAIN;
+		injection_pm_held = true;
+	}
+#endif
 	if (qdf_unlikely(dp_tx_hal_ring_access_start(soc, hal_ring_hdl))) {
 		QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_ERROR,
 			  "%s %d : HAL RING Access Failed -- %pK",
 			 __func__, __LINE__, hal_ring_hdl);
 		DP_STATS_INC(soc, tx.tcl_ring_full[ring_id], 1);
 		DP_STATS_INC(vdev, tx_i.dropped.enqueue_fail, 1);
+#if defined(FEATURE_FRAME_INJECTION_SUPPORT) && defined(FEATURE_RUNTIME_PM)
+		if (injection_pm_held)
+			hif_pm_runtime_put(soc->hif_handle,
+					   RTPM_ID_DW_TX_HW_ENQUEUE);
+#endif
 		return status;
 	}
 
@@ -1757,7 +1783,10 @@ dp_tx_hw_enqueue(struct dp_soc *soc, struct dp_vdev *vdev,
 	tx_desc->flags |= DP_TX_DESC_FLAG_QUEUED_TX;
 	dp_vdev_peer_stats_update_protocol_cnt_tx(vdev, tx_desc->nbuf);
 	hal_tx_desc_sync(hal_tx_desc_cached, hal_tx_desc);
-	coalesce = dp_tx_attempt_coalescing(soc, vdev, tx_desc, tid);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (!dp_tx_is_injection_nbuf(tx_desc->nbuf))
+#endif
+		coalesce = dp_tx_attempt_coalescing(soc, vdev, tx_desc, tid);
 	DP_STATS_INC_PKT(vdev, tx_i.processed, 1, tx_desc->length);
 	dp_tx_update_stats(soc, tx_desc->nbuf);
 	status = QDF_STATUS_SUCCESS;
@@ -1766,7 +1795,16 @@ dp_tx_hw_enqueue(struct dp_soc *soc, struct dp_vdev *vdev,
 				 hal_ring_hdl, soc);
 
 ring_access_fail:
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (dp_tx_is_injection_nbuf(tx_desc->nbuf))
+		dp_tx_ring_access_end(soc, hal_ring_hdl, 0);
+	else
+#endif
 	dp_tx_ring_access_end_wrapper(soc, hal_ring_hdl, coalesce);
+#if defined(FEATURE_FRAME_INJECTION_SUPPORT) && defined(FEATURE_RUNTIME_PM)
+	if (injection_pm_held)
+		hif_pm_runtime_put(soc->hif_handle, RTPM_ID_DW_TX_HW_ENQUEUE);
+#endif
 
 	return status;
 }
@@ -2309,8 +2347,11 @@ dp_tx_send_msdu_single(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 	if (msdu_info->exception_fw)
 		HTT_TX_TCL_METADATA_VALID_HTT_SET(htt_tcl_metadata, 1);
 
-	dp_tx_desc_update_fast_comp_flag(soc, tx_desc,
-					 !pdev->enhanced_stats_en);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (!dp_tx_is_injection_nbuf(nbuf))
+#endif
+		dp_tx_desc_update_fast_comp_flag(soc, tx_desc,
+					     !pdev->enhanced_stats_en);
 
 	dp_tx_update_mesh_flags(soc, vdev, tx_desc);
 
@@ -2373,11 +2414,6 @@ static inline void dp_tx_comp_free_buf(struct dp_soc *soc,
 	if (desc->flags & DP_TX_DESC_FLAG_TDLS_FRAME)
 		return dp_non_std_tx_comp_free_buff(soc, desc);
 
-#ifdef FEATURE_FRAME_INJECTION_SUPPORT
-	if (dp_tx_is_injection_nbuf(nbuf))
-		wma_injection_dp_complete(NULL, nbuf, 0);
-#endif
-
 	/* 0 : MSDU buffer, 1 : MLE */
 	if (desc->msdu_ext_desc) {
 		/* TSO free */
@@ -2402,6 +2438,10 @@ static inline void dp_tx_comp_free_buf(struct dp_soc *soc,
 	if (desc->flags & DP_TX_DESC_FLAG_MESH_MODE)
 		return dp_mesh_tx_comp_free_buff(soc, desc);
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (dp_tx_is_injection_nbuf(nbuf))
+		desc->injection_desc_id = QDF_NBUF_CB_MGMT_TXRX_DESC_ID(nbuf);
+#endif
 	qdf_nbuf_free(nbuf);
 }
 
@@ -2761,6 +2801,31 @@ void dp_tx_add_tx_sniffer_meta_data(struct dp_vdev *vdev,
 	msdu_info->is_tx_sniffer = 1;
 }
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+static bool dp_tx_add_injection_metadata(struct dp_vdev *vdev,
+					qdf_nbuf_t nbuf,
+					struct dp_tx_msdu_info_s *info)
+{
+	struct cdp_tx_injection_info injection;
+	struct htt_tx_msdu_desc_ext2_t *meta =
+		(struct htt_tx_msdu_desc_ext2_t *)info->meta_data;
+
+	if (!wma_injection_get_tx_info(nbuf, &injection))
+		return false;
+	/* QCA6490 uses the host pool for raw management/control on a data TID. */
+	meta->host_tx_desc_pool = injection.is_data ||
+		hal_get_target_type(vdev->pdev->soc->hal_soc) == TARGET_TYPE_QCA6490;
+	meta->valid_encrypt_type = 1;
+	meta->encrypt_type = 0;
+	meta->valid_chanfreq = 1;
+	meta->chanfreq = injection.chanfreq;
+	meta->valid_retries = 1;
+	meta->retry_limit = 1;
+	meta->update_peer_cache = 0;
+	return true;
+}
+#endif
+
 #ifdef MESH_MODE_SUPPORT
 
 /**
@@ -2986,7 +3051,6 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
 	qdf_ether_header_t *eh = NULL;
 	struct dp_tx_msdu_info_s msdu_info;
-	struct dp_tx_seg_info_s raw_seg_info = {0};
 	struct dp_vdev *vdev = dp_vdev_get_ref_by_id(soc, vdev_id,
 						     DP_MOD_ID_TX_EXCEPTION);
 
@@ -3027,12 +3091,20 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			goto fail;
 
 		msdu_info.tid = HTT_TX_EXT_TID_DEFAULT;
-		nbuf = dp_tx_prepare_raw(vdev, nbuf, &raw_seg_info,
-					 &msdu_info);
-		if (!nbuf)
+		dp_tx_get_queue(vdev, nbuf, &msdu_info.tx_queue);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+		dp_tx_add_tx_sniffer_meta_data(vdev, &msdu_info,
+					     tx_exc_metadata->ppdu_cookie);
+		if (!dp_tx_add_injection_metadata(vdev, nbuf, &msdu_info))
 			goto fail;
-
-		goto send_multiple;
+		nbuf = dp_tx_send_msdu_single(vdev, nbuf, &msdu_info,
+					      tx_exc_metadata->peer_id,
+					      tx_exc_metadata);
+		dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_TX_EXCEPTION);
+		return nbuf;
+#else
+		goto fail;
+#endif
 	}
 
 	/*
@@ -4351,6 +4423,13 @@ dp_tx_comp_process_desc(struct dp_soc *soc,
 {
 	uint64_t time_latency = 0;
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (desc->nbuf && dp_tx_is_injection_nbuf(desc->nbuf)) {
+		desc->flags |= DP_TX_DESC_FLAG_COMPLETED_TX;
+		dp_tx_comp_free_buf(soc, desc);
+		return;
+	}
+#endif
 	/*
 	 * m_copy/tx_capture modes are not supported for
 	 * scatter gather packets
@@ -4594,8 +4673,17 @@ void dp_tx_comp_process_tx_status(struct dp_soc *soc,
 	}
 
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
-	if (dp_tx_is_injection_nbuf(nbuf))
-		wma_injection_dp_complete(NULL, nbuf, ts->status);
+	if (dp_tx_is_injection_nbuf(nbuf)) {
+		struct cdp_tx_injection_info info;
+		s32 status = ts->status;
+
+		if (ts->release_src == HAL_TX_COMP_RELEASE_SOURCE_TQM &&
+		    status == HAL_TX_TQM_RR_REM_CMD_TX && ts->transmit_cnt &&
+		    wma_injection_get_tx_info(nbuf, &info) && info.no_ack)
+			status = CDP_INJECTION_STATUS_SENT_NO_ACK;
+		wma_injection_dp_complete(NULL, nbuf, status);
+		goto out;
+	}
 #endif
 
 	eh = (qdf_ether_header_t *)qdf_nbuf_data(nbuf);
@@ -4729,6 +4817,10 @@ dp_tx_comp_process_desc_list(struct dp_soc *soc,
 		}
 		if (qdf_likely(desc->flags & DP_TX_DESC_FLAG_SIMPLE)) {
 			struct dp_pdev *pdev = desc->pdev;
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+			qdf_nbuf_t injection_nbuf = desc->nbuf;
+			u16 injection_desc_id = 0;
+#endif
 
 			if (qdf_likely(peer)) {
 				/*
@@ -4758,11 +4850,20 @@ dp_tx_comp_process_desc_list(struct dp_soc *soc,
 						    QDF_DMA_TO_DEVICE,
 						    desc->length);
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
-			if (dp_tx_is_injection_nbuf(desc->nbuf))
-				wma_injection_dp_complete(NULL, desc->nbuf, desc->tx_status);
+			if (dp_tx_is_injection_nbuf(desc->nbuf)) {
+				injection_desc_id =
+					QDF_NBUF_CB_MGMT_TXRX_DESC_ID(desc->nbuf);
+				wma_injection_dp_complete(NULL, desc->nbuf,
+							  desc->tx_status);
+			}
 #endif
 			qdf_nbuf_free(desc->nbuf);
 			dp_tx_desc_free(soc, desc, desc->pool_id);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+			if (injection_desc_id)
+				wma_injection_dp_release(injection_nbuf,
+							 injection_desc_id);
+#endif
 			desc = next;
 			continue;
 		}
@@ -4823,6 +4924,21 @@ void dp_tx_process_htt_completion(struct dp_tx_desc_s *tx_desc, uint8_t *status,
 
 	pdev = tx_desc->pdev;
 	soc = pdev->soc;
+
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (tx_desc->nbuf && dp_tx_is_injection_nbuf(tx_desc->nbuf)) {
+		tx_status = HTT_TX_WBM_COMPLETION_V2_TX_STATUS_GET(htt_desc[0]);
+		/* Raw injected frames have no Ethernet reinjection/inspection owner. */
+		wma_injection_dp_complete(NULL, tx_desc->nbuf,
+			tx_status == HTT_TX_FW2WBM_TX_STATUS_OK ? 0 : -EIO);
+		if (tx_status != HTT_TX_FW2WBM_TX_STATUS_OK)
+			dp_warn_rl("Injection firmware completion: desc=%u status=%u",
+				   tx_desc->id, tx_status);
+		dp_tx_comp_free_buf(soc, tx_desc);
+		dp_tx_desc_release(tx_desc, tx_desc->pool_id);
+		return;
+	}
+#endif
 
 	if (qdf_unlikely(tx_desc->pdev->is_pdev_down)) {
 		dp_info_rl("pdev in down state %d", tx_desc->id);

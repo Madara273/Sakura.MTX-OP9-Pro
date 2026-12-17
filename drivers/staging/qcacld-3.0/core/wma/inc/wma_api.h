@@ -42,7 +42,7 @@ typedef void *WMA_HANDLE;
 #define WMA_MGMT_TX_INJECTION_DESC_ID 0xffff
 
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
-QDF_STATUS wma_injection_tx(qdf_nbuf_t nbuf, u8 monitor_vdev_id);
+QDF_STATUS wma_injection_tx(qdf_nbuf_t nbuf, u8 monitor_vdev_id, bool no_ack);
 QDF_STATUS
 wma_injection_channel_change_begin(u8 monitor_vdev_id, u32 chanfreq);
 void wma_injection_channel_change_end(bool channel_changed);
@@ -59,7 +59,7 @@ void wma_injection_pre_stop_cleanup(void);
 void wma_injection_resume(void);
 #else
 static inline QDF_STATUS
-wma_injection_tx(qdf_nbuf_t nbuf, u8 monitor_vdev_id)
+wma_injection_tx(qdf_nbuf_t nbuf, u8 monitor_vdev_id, bool no_ack)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }

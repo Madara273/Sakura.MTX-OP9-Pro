@@ -992,12 +992,17 @@ static bool hdd_monitor_tx_dev(struct hdd_adapter *adapter,
 }
 
 static bool hdd_radiotap_flags(const struct sk_buff *skb, uint16_t rtap_len,
-			       uint8_t *flags)
+			       uint8_t *flags, bool *no_ack)
 {
+	static const u8 align[] = {8, 1, 1, 2, 2, 1, 1, 2,
+				   2, 2, 1, 1, 1, 1, 2, 2};
+	static const u8 size[] = {8, 1, 1, 4, 2, 1, 1, 2,
+				  2, 2, 1, 1, 1, 1, 2, 2};
 	const struct ieee80211_radiotap_header *rtap;
 	uint32_t present;
 	uint32_t first_present;
 	unsigned int offset;
+	unsigned int field;
 
 	*flags = 0;
 
@@ -1017,24 +1022,23 @@ static bool hdd_radiotap_flags(const struct sk_buff *skb, uint16_t rtap_len,
 		offset += sizeof(uint32_t);
 	}
 
-	if (!(first_present & BIT(IEEE80211_RADIOTAP_FLAGS)))
-		return true;
-
-	if (first_present & BIT(IEEE80211_RADIOTAP_TSFT)) {
-		offset = ALIGN(offset, 8);
-		if (offset + sizeof(uint64_t) > rtap_len)
+	for (field = 0; field <= IEEE80211_RADIOTAP_TX_FLAGS; field++) {
+		if (!(first_present & BIT(field)))
+			continue;
+		offset = ALIGN(offset, align[field]);
+		if (offset + size[field] > rtap_len)
 			return false;
-		offset += sizeof(uint64_t);
+		if (field == IEEE80211_RADIOTAP_FLAGS)
+			*flags = skb->data[offset];
+		if (field == IEEE80211_RADIOTAP_TX_FLAGS)
+			*no_ack = get_unaligned_le16(skb->data + offset) &
+				  IEEE80211_RADIOTAP_F_TX_NOACK;
+		offset += size[field];
 	}
-
-	if (offset + sizeof(uint8_t) > rtap_len)
-		return false;
-
-	*flags = skb->data[offset];
 	return true;
 }
 
-static bool hdd_strip_radiotap(struct sk_buff *skb)
+static bool hdd_strip_radiotap(struct sk_buff *skb, bool *no_ack)
 {
 	const struct ieee80211_radiotap_header *rtap;
 	uint16_t rtap_len;
@@ -1054,7 +1058,7 @@ static bool hdd_strip_radiotap(struct sk_buff *skb)
 		return false;
 	}
 
-	if (!hdd_radiotap_flags(skb, rtap_len, &rtap_flags)) {
+	if (!hdd_radiotap_flags(skb, rtap_len, &rtap_flags, no_ack)) {
 		hdd_dp_warn_rl("monitor tx: failed to parse radiotap header");
 		return false;
 	}
@@ -1081,6 +1085,8 @@ static bool hdd_injection_frame_is_valid(const struct sk_buff *skb)
 		return false;
 
 	hdr = (const struct ieee80211_hdr *)skb->data;
+	if (le16_to_cpu(hdr->frame_control) & IEEE80211_FCTL_VERS)
+		return false;
 	hdr_len = ieee80211_hdrlen(hdr->frame_control);
 
 	if (!hdr_len || skb->len < hdr_len)
@@ -1096,13 +1102,15 @@ static void hdd_monitor_mode_tx_inject(struct hdd_adapter *adapter,
 				       struct sk_buff *skb)
 {
 	QDF_STATUS status;
+	bool no_ack = false;
 
 	if (!adapter) {
 		kfree_skb(skb);
 		return;
 	}
 
-	if (!hdd_strip_radiotap(skb)) {
+	if (skb_linearize(skb) || skb_cow_head(skb, 64) ||
+	    !hdd_strip_radiotap(skb, &no_ack)) {
 		kfree_skb(skb);
 		return;
 	}
@@ -1122,7 +1130,8 @@ static void hdd_monitor_mode_tx_inject(struct hdd_adapter *adapter,
 	qdf_nbuf_reset_ctxt((qdf_nbuf_t)skb);
 
 	status = wma_injection_tx((qdf_nbuf_t)skb,
-				  adapter->vdev_id);
+				  adapter->vdev_id,
+				  no_ack || (skb->data[4] & 0x01));
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_dp_warn_rl("monitor tx: injection failed vdev %u status %d",
 			       adapter->vdev_id, status);

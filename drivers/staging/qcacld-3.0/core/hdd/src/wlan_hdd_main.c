@@ -144,6 +144,7 @@
 #include "sme_power_save_api.h"
 #include "enet.h"
 #include <cdp_txrx_cmn_struct.h>
+#include <cdp_txrx_mon.h>
 #include <dp_txrx.h>
 #include <dp_rx_thread.h>
 #include "wlan_hdd_sysfs.h"
@@ -6003,31 +6004,27 @@ static int hdd_monitor_wext_giwfreq(struct net_device *dev,
 					struct iw_request_info *info,
 					union iwreq_data *wrqu, char *extra)
 {
-	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
-	struct hdd_station_ctx *sta_ctx;
-	uint32_t chan_freq;
-
-	if (!adapter)
-		return -EINVAL;
-
-	chan_freq = adapter->mon_chan_freq;
-
-	if (!chan_freq) {
-		sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter);
-		if (sta_ctx)
-			chan_freq = sta_ctx->ch_info.freq;
-	}
-
-	if (!chan_freq)
-		return -EINVAL;
-
-	wrqu->freq.m = chan_freq;
-	wrqu->freq.e = 6;
-	return 0;
+#ifdef FEATURE_MONITOR_MODE_SUPPORT
+	return wlan_hdd_monitor_wext_get_freq(dev, &wrqu->freq);
+#else
+	return -EOPNOTSUPP;
+#endif
 }
+
+#ifdef FEATURE_MONITOR_MODE_SUPPORT
+static int hdd_monitor_wext_siwfreq(struct net_device *dev,
+				  struct iw_request_info *info,
+				  union iwreq_data *wrqu, char *extra)
+{
+	return wlan_hdd_monitor_wext_set_freq(dev, &wrqu->freq);
+}
+#endif
 
 static const iw_handler hdd_monitor_wext_handlers[] = {
 	[IW_IOCTL_IDX(SIOCGIWNAME)] = hdd_monitor_wext_giwname,
+#ifdef FEATURE_MONITOR_MODE_SUPPORT
+	[IW_IOCTL_IDX(SIOCSIWFREQ)] = hdd_monitor_wext_siwfreq,
+#endif
 	[IW_IOCTL_IDX(SIOCGIWFREQ)] = hdd_monitor_wext_giwfreq,
 	[IW_IOCTL_IDX(SIOCGIWMODE)] = hdd_monitor_wext_giwmode,
 };
@@ -8713,11 +8710,6 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
 		hdd_err("Invalid capture channel or bandwidth for a country");
 		return -EINVAL;
 	}
-	if (wlan_hdd_change_hw_mode_for_given_chnl(adapter, freq,
-						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
-		hdd_err("Failed to change hw mode");
-		return -EINVAL;
-	}
 
 	if (adapter->monitor_mode_vdev_up_in_progress) {
 		hdd_err_rl("monitor mode vdev up in progress");
@@ -8735,12 +8727,20 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
 	status = wma_injection_channel_change_begin(adapter->vdev_id, freq);
 	if (status == QDF_STATUS_E_ALREADY) {
 		adapter->monitor_mode_vdev_up_in_progress = false;
-		return 0;
+		return -EBUSY;
 	}
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_warn("failed to quiesce monitor injection: %d", status);
 		adapter->monitor_mode_vdev_up_in_progress = false;
 		return qdf_status_to_os_return(status);
+	}
+
+	if (wlan_hdd_change_hw_mode_for_given_chnl(adapter, freq,
+						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
+		wma_injection_channel_change_end(false);
+		adapter->monitor_mode_vdev_up_in_progress = false;
+		hdd_err("Failed to change hw mode");
+		return -EINVAL;
 	}
 
 	status = sme_roam_channel_change_req(hdd_ctx->mac_handle,
@@ -8753,9 +8753,6 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
 		adapter->monitor_mode_vdev_up_in_progress = false;
 		return qdf_status_to_os_return(status);
 	}
-
-	adapter->mon_chan_freq = freq;
-	adapter->mon_bandwidth = bandwidth;
 
 	/* block on a completion variable until vdev up success*/
 	status = qdf_wait_for_event_completion(
@@ -8779,6 +8776,15 @@ int wlan_hdd_set_mon_chan(struct hdd_adapter *adapter, qdf_freq_t freq,
 		wma_injection_channel_change_end(false);
 		adapter->monitor_mode_vdev_up_in_progress = false;
 	} else {
+		QDF_STATUS rx_status;
+
+		adapter->mon_chan_freq = freq;
+		adapter->mon_bandwidth = bandwidth;
+		rx_status = cdp_refresh_monitor_mode(
+			cds_get_context(QDF_MODULE_ID_SOC), OL_TXRX_PDEV_ID,
+			adapter->vdev_id);
+		if (QDF_IS_STATUS_ERROR(rx_status))
+			hdd_warn("Failed to restore monitor RX: %d", rx_status);
 		wma_injection_channel_change_end(true);
 	}
 

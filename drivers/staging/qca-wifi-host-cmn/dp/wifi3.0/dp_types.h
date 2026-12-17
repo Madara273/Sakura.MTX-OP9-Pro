@@ -522,6 +522,9 @@ struct dp_tx_desc_s {
 	uint8_t tx_status;
 	uint16_t peer_id;
 	struct dp_pdev *pdev;
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	uint16_t injection_desc_id;
+#endif
 	uint8_t tx_encap_type;
 	uint8_t frm_type;
 	uint8_t pkt_offset;
