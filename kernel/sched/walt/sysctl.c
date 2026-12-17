@@ -1602,8 +1602,9 @@ void walt_register_sysctls(void)
 	kmemleak_not_leak(hdr);
 	hdr = register_sysctl("walt", walt_power_hint_sysctls);
 	kmemleak_not_leak(hdr);
-	/* The lemonadep Power HAL still uses the 5.4 paths. */
-	if (of_machine_is_compatible("oneplus,lemonadep")) {
+	/* The OnePlus 9 Power HAL still uses the 5.4 paths. */
+	if (of_machine_is_compatible("oneplus,lemonadep") ||
+	    of_machine_is_compatible("oneplus,lemonade")) {
 		hdr = register_sysctl("kernel", walt_power_hint_sysctls);
 		kmemleak_not_leak(hdr);
 	}

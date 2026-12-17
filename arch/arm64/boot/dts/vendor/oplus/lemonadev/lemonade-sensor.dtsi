@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Native OnePlus 9 (19825) wiring from the working OnePlus 5.4 tree.
+
+&soc {
+	oplus_sensor {
+		compatible = "oplus,sensor-devinfo";
+		als-row-coe = <1000>;
+		gsensor-0 {
+			sensor-name = <0x02>;
+			sensor-direction = <0>;
+			sensor-index = <0>;
+			sensor-type = <0>;
+		};
+		gsensor-1 {
+			sensor-name = <0x20>;
+			sensor-direction = <1>;
+			sensor-index = <1>;
+			sensor-type = <0>;
+		};
+		msensor-0 {
+			sensor-name = <0x01>;
+			sensor-direction = <0>;
+			sensor-index = <0>;
+			sensor-type = <2>;
+			parameter-number = <18>;
+			soft-mag-parameter = <8576 0 1903 0 5 0 1846 0 10281 0 370 1 1583 0 1416 1 10441 0>;
+		};
+		msensor-1 {
+			sensor-name = <0x2>;
+			sensor-direction = <0>;
+			sensor-index = <1>;
+			sensor-type = <2>;
+			parameter-number = <18>;
+			soft-mag-parameter = <7338 0 1548 0 42 1 1287 0 9461 0 153 1 1050 0 1591 1 10288 0>;
+		};
+		lsensor-0 {
+			sensor-name = <0x8>;
+			sensor-index = <0>;
+			sensor-type = <3>;
+			als-type = <0>;
+			is-unit-device = <0>;
+			is-als-dri = <0>;
+			als-factor = <1000>;
+			is_als_initialed = <0>;
+			als_buffer_length = <10>;
+		};
+		psensor-0 {
+			sensor-name = <0x1>;
+			sensor-index = <0>;
+			sensor-type = <4>;
+			bus-number = <5>;
+			irq-number = <89>;
+			ps-type = <1>;
+			ps_saturation = <2600>;
+			is_need_close_pd = <0>;
+			parameter-number = <4>;
+			sensor-reg = <0x01 0x31
+				0x03 0x60
+				0xDB 0x00>;
+		};
+		bsensor-0 {
+			sensor-name = <0x1>;
+			sensor-index = <0>;
+			sensor-type = <0x8>;
+		};
+		bsensor-1 {
+			sensor-name = <0x2>;
+			sensor-index = <1>;
+			sensor-type = <0x8>;
+		};
+		ssensor-0 {
+			sensor-name = <0x1>;
+			sensor-index = <0>;
+			sensor-type = <5>;
+			parameter-number = <18>;
+			sensor-reg = <0x24 0x47 0x27 0x14 0x28 0x3D 0x29 0x1F 0x2a 0x37 0x40 0x0B 0x41 0x0B 0x45 0x23 0x11 0x27>;
+		};
+		sdsensor-0 {
+			sensor-name = <0x1>;
+			sensor-index = <0>;
+			sensor-type = <9>;
+			parameter-number = <18>;
+			sensor-reg = <0x24 0x47 0x27 0x14 0x28 0x3D 0x29 0x37 0x2a 0x1F 0x40 0x0B 0x41 0x0B 0x45 0x23 0x11 0x27>;
+		};
+		cctrsensor-0 {
+			sensor-name = <0x1>;
+			sensor-index = <0>;
+			sensor-type = <7>;
+			bus-number = <1>;
+			publish-sensors = <0x7>;
+			is-ch-dri = <0>;
+			timer-size = <25>;
+			fac-cali-sensor = <0x2>;
+			para-matrix = <1>;
+		};
+		pickup_detect {
+			sensor-type = <0>;
+			is-virtual-sensor;
+			is-need-prox = <1>;
+			prox-type = <0>;
+		};
+		free_fall {
+			sensor-type = <4>;
+			is-virtual-sensor;
+		};
+		lux_aod {
+			sensor-type = <1>;
+			is-virtual-sensor;
+			thrd-low = <12>;
+			thrd-high = <50>;
+			als-type = <0>;
+		};
+		fp_display {
+			sensor-type = <3>;
+			is-virtual-sensor;
+			prox-type = <0>;
+		};
+	};
+};

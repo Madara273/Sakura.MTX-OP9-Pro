@@ -149,7 +149,7 @@ void sec_raw_device_init(struct touchpanel_data *ts)
 		snprintf(dev_name, sizeof(dev_name), "%s%d", "sec_ts", ts->tp_index);
 	}
 
-	sec_class = class_create(THIS_MODULE, name);
+	sec_class = class_create(name);
 	ret = IS_ERR_OR_NULL(sec_class);
 
 	if (ret) {
@@ -469,7 +469,7 @@ static int calibrate_ops_read_func(struct seq_file *s, void *v)
 
 static int proc_calibrate_ops_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, calibrate_ops_read_func, PDE_DATA(inode));
+	return single_open(file, calibrate_ops_read_func, pde_data(inode));
 }
 
 static const struct proc_ops proc_calibrate_ops = {
@@ -506,7 +506,7 @@ static int cal_status_read_func(struct seq_file *s, void *v)
 
 static int proc_cal_status_ops_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, cal_status_read_func, PDE_DATA(inode));
+	return single_open(file, cal_status_read_func, pde_data(inode));
 }
 
 static const struct proc_ops proc_cal_status_ops = {
@@ -520,7 +520,7 @@ static ssize_t proc_curved_control_read(struct file *file,
 {
 	ssize_t ret = 0;
 	char page[PAGESIZE];
-	struct touchpanel_data *ts = PDE_DATA(file_inode(file));
+	struct touchpanel_data *ts = pde_data(file_inode(file));
 	struct sec_proc_operations *sec_ops = NULL;
 
 	if (!ts) {
@@ -544,7 +544,7 @@ static ssize_t proc_curved_control_write(struct file *file,
 {
 	char buf[8] = {0};
 	int ret, temp;
-	struct touchpanel_data *ts = PDE_DATA(file_inode(file));
+	struct touchpanel_data *ts = pde_data(file_inode(file));
 	struct sec_proc_operations *sec_ops = NULL;
 
 	if (!ts) {
@@ -596,7 +596,7 @@ static ssize_t proc_corner_control_write(struct file *file,
 	int ret = 0, para_num = 0;
 	char buf[GRIP_PARAMETER_LEN] = {0};
 	char para_buf[GRIP_PARAMETER_LEN] = {0};
-	struct touchpanel_data *ts = PDE_DATA(file_inode(file));
+	struct touchpanel_data *ts = pde_data(file_inode(file));
 	struct sec_proc_operations *sec_ops = NULL;
 
 	if (!ts) {

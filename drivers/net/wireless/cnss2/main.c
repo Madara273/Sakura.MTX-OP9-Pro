@@ -1332,7 +1332,8 @@ static int cnss_setup_dms_mac(struct cnss_plat_data *plat_priv)
 
 	/* The OnePlus ROM provides a factory MAC file for the host driver. */
 	if (plat_priv->device_id == QCA6490_DEVICE_ID &&
-	    of_machine_is_compatible("oneplus,lemonadep")) {
+	    (of_machine_is_compatible("oneplus,lemonadep") ||
+	     of_machine_is_compatible("oneplus,lemonade"))) {
 		cnss_pr_info("Using WLAN firmware or host MAC provisioning\n");
 		return 0;
 	}
@@ -7125,9 +7126,10 @@ static void cnss_get_wlaon_pwr_ctrl_info(struct cnss_plat_data *plat_priv)
 
 static bool cnss_use_fw_path_with_prefix(struct cnss_plat_data *plat_priv)
 {
-	/* The 9 Pro installs WLAN firmware directly in its firmware partition. */
+	/* OnePlus 9 devices install WLAN firmware in their firmware partition. */
 	if (plat_priv->device_id == QCA6490_DEVICE_ID &&
-	    of_machine_is_compatible("oneplus,lemonadep"))
+	    (of_machine_is_compatible("oneplus,lemonadep") ||
+	     of_machine_is_compatible("oneplus,lemonade")))
 		return false;
 
 	return (of_property_read_bool(plat_priv->plat_dev->dev.of_node,
@@ -7908,7 +7910,8 @@ static int cnss_probe(struct platform_device *plat_dev)
 		of_property_read_bool(plat_dev->dev.of_node,
 				      "qcom,enable-wlan-fw-recovery");
 	plat_priv->pcie_on_driver_load = plat_priv->device_id == QCA6490_DEVICE_ID &&
-		of_machine_is_compatible("oneplus,lemonadep");
+		(of_machine_is_compatible("oneplus,lemonadep") ||
+		 of_machine_is_compatible("oneplus,lemonade"));
 	plat_priv->dt_type = cnss_dt_type(plat_priv);
 	cnss_pr_info("Device id: 0x%lx\n", plat_priv->device_id);
 	cnss_pr_dbg("Probing platform driver from dt type: %d\n",

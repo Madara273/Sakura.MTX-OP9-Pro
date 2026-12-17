@@ -226,7 +226,8 @@ QDF_STATUS hdd_update_mac_config(struct hdd_context *hdd_ctx)
 
 	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
 
-	if (of_machine_is_compatible("oneplus,lemonadep")) {
+	if (of_machine_is_compatible("oneplus,lemonadep") ||
+	    of_machine_is_compatible("oneplus,lemonade")) {
 		mac_path = "wlan/qca_cld/wlan_mac.bin";
 	} else if (!hdd_ctx->config->read_mac_addr_from_mac_file) {
 		hdd_debug("Reading MAC address from MAC file is not enabled.");

@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Native OnePlus 9 (19825) wiring from the working OnePlus 5.4 tree.
+
+&qupv3_se4_i2c {
+	status = "okay";
+	s6sy792_19825@48 {
+		compatible = "sec-s6sy792";
+		reg = <0x48>;
+		chip-name = "S6SY792";
+
+		/* Interrupt && Irq-gpio */
+		interrupt-parent = <&tlmm>;
+		interrupts = <23 0x2008>;
+
+		/* Power Config */
+		enable2v8_gpio = <&tlmm 74 0x00>;
+		//enable1v8_gpio = <&tlmm 6 0x1>;
+		vdd_2v8-supply = <&L3C>;
+		//vcc_1v8-supply = <&S1C>;
+		vcc_1v8-supply = <&L8C>;
+		vdd_2v8_volt = <3008000>;
+
+		/* Other HW Resource */
+		irq-gpio = <&tlmm 23 0x2008>;
+		reset-gpio = <&tlmm 22 0x1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_int_active &ts_reset_active>;
+
+		touchpanel,max-num-support = <10>;
+		touchpanel,tx-rx-num = <16 36>;
+		earsense,tx-rx-num = <16 36>;
+		touchpanel,panel-coords = <1079 2399>;
+		touchpanel,display-coords = <1079 2399>;
+		touchpanel,touchmajor-limit = <32 54>;
+		project_id = <19825>;
+
+		vid_len = <2>;
+		panel_type = <8>;
+		platform_support_project = <19825>;
+		platform_support_project_dir = <19825>;
+		platform_support_project_commandline = "qcom,mdss_dsi_samsung_amb655x_dsc_cmd";
+		panel = <&dsi_samsung_amb655x_dsc_cmd>;
+
+		/* SW Support Feature Control */
+		//ear_sense_support;
+		black_gesture_support;
+		fw_edge_limit_support;
+		charger_pump_support;
+		//spurious_fingerprint_support;
+		fw_update_app_support;
+		smart_gesture_support;
+		game_switch_support;
+		//kernel_grip_support;
+		fingerprint_underscreen_support;
+		headset_pump_support;
+		pressure_report_support;
+		irq_need_dev_resume_ok;
+		report_rate_white_list_support;
+		temperature_detect_support;
+		io-channels = <&pmk8350_vadc PM8350_ADC7_AMUX_THM3_100K_PU>;
+		io-channel-names = "pm8350_hot_pocket_therm";
+		oplus,skin_temp_chan = "pm8350_hot_pocket_therm";
+		/*
+		 *Virtual Key Config:
+		 *1:touchpanel,button-type: <virtualkey_type  supportted_button-map>
+		 *virtualkey_type:
+		 *Type 1: using board_properties
+		 *Type 2: using same IC (button zone&& touch zone are seprate)
+		 *Type 3: using diffrent IC (button zone&& touch zone are seprate)
+		 *Type 4: No need of virtual key process
+		 *supportted_button-map:select|menu|home|back
+		 *
+		 *2:touchpanel,button-map
+		 *type (X1,Y1)(X2,Y2)(X3,Y3)(Width_X,Hight_Y)--Only when button-type is 0
+		 */
+		touchpanel,button-type = <4>;
+		touchpanel.button-TRx = <0 0>;
+	};
+};
+
+&tlmm {
+	pmx_ts_int_active {
+		ts_int_active: ts_int_active {
+			mux {
+				pins = "gpio23";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio23";
+				drive-strength = <8>;
+				bias-disable;
+				input-enable;
+			};
+		};
+	};
+
+	pmx_ts_reset_active {
+		ts_reset_active: ts_reset_active {
+			mux {
+				pins = "gpio22";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio22";
+				drive-strength = <8>;
+				bias-pull-up;
+			};
+		};
+	};
+};
