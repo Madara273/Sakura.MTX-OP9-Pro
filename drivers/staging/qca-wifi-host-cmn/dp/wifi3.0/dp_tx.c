@@ -4293,7 +4293,7 @@ void dp_tx_add_tx_sniffer_meta_data(struct dp_vdev *vdev,
 
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
 static bool
-dp_tx_add_injection_metadata(qdf_nbuf_t nbuf,
+dp_tx_add_injection_metadata(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
 			     struct dp_tx_msdu_info_s *msdu_info)
 {
 	struct cdp_tx_injection_params params;
@@ -4303,8 +4303,9 @@ dp_tx_add_injection_metadata(qdf_nbuf_t nbuf,
 	if (!wma_injection_get_tx_params(nbuf, &params))
 		return false;
 
-	/* Standalone raw data uses the firmware host-data exception pool. */
-	meta->host_tx_desc_pool = params.is_data;
+	/* QCA6490 also sends raw management/control through a data TID. */
+	meta->host_tx_desc_pool = params.is_data ||
+		hal_get_target_type(vdev->pdev->soc->hal_soc) == TARGET_TYPE_QCA6490;
 	meta->valid_encrypt_type = 1;
 	meta->encrypt_type = 0;
 	meta->valid_chanfreq = 1;
@@ -4818,7 +4819,7 @@ dp_tx_send_exception(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 					       tx_exc_metadata->ppdu_cookie);
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
 		if (cdp_nbuf_is_injection(nbuf) &&
-		    !dp_tx_add_injection_metadata(nbuf, &msdu_info))
+		    !dp_tx_add_injection_metadata(vdev, nbuf, &msdu_info))
 			goto fail;
 #endif
 	}
@@ -8085,7 +8086,15 @@ void dp_tx_comp_process_tx_status(struct dp_soc *soc,
 
 #ifdef FEATURE_FRAME_INJECTION_SUPPORT
 	if (cdp_nbuf_is_injection(nbuf)) {
-		wma_injection_dp_complete(NULL, nbuf, ts->status);
+		struct cdp_tx_injection_params params;
+		int32_t status = ts->status;
+
+		/* Removing a transmitted NOACK MPDU is not a failed transmission. */
+		if (ts->release_src == HAL_TX_COMP_RELEASE_SOURCE_TQM &&
+		    status == HAL_TX_TQM_RR_REM_CMD_TX && ts->transmit_cnt &&
+		    wma_injection_get_tx_params(nbuf, &params) && params.no_ack)
+			status = CDP_INJECTION_STATUS_SENT_NO_ACK;
+		wma_injection_dp_complete(NULL, nbuf, status);
 		/* These are raw 802.11 frames, not Ethernet protocol statistics. */
 		goto out;
 	}

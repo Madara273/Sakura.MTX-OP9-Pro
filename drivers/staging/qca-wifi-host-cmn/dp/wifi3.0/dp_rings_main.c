@@ -2848,7 +2848,7 @@ dp_peer_setup_wifi3(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 		}
 
 	if (peer->bss_peer && vdev->opmode == wlan_op_mode_ap) {
-		status = QDF_STATUS_E_FAILURE;
+		/* Legacy setup succeeded; a TX-only AP self peer needs no REO route. */
 		goto fail;
 	}
 

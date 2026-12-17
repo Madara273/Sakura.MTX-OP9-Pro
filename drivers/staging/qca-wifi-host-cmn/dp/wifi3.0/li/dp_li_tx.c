@@ -17,6 +17,7 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 #include "cdp_txrx_cmn_struct.h"
+#include "cdp_txrx_injection.h"
 #include "dp_types.h"
 #include "dp_tx.h"
 #include "dp_li_tx.h"
@@ -129,6 +130,14 @@ void dp_tx_process_htt_completion_li(struct dp_soc *soc,
 				   tx_desc->id);
 		return;
 	}
+
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (tx_desc->nbuf && cdp_nbuf_is_injection(tx_desc->nbuf))
+		pr_info_ratelimited("wlan injection LI completion: desc=%u status=%u raw=%16phN\n",
+				    tx_desc->id,
+				    HTT_TX_WBM_COMPLETION_V2_TX_STATUS_GET(htt_desc[0]),
+				    status);
+#endif
 
 	if (qdf_unlikely(tx_desc->vdev_id == DP_INVALID_VDEV_ID)) {
 		dp_tx_comp_info_rl("Invalid vdev_id %d", tx_desc->id);
@@ -517,6 +526,14 @@ dp_tx_hw_enqueue_li(struct dp_soc *soc, struct dp_vdev *vdev,
 	struct dp_tx_queue *tx_q = &msdu_info->tx_queue;
 	uint8_t ring_id = tx_q->ring_id & DP_TX_QUEUE_MASK;
 	uint8_t tid;
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	struct cdp_injection_tx_guard injection_guard = {0};
+	bool injection = cdp_nbuf_is_injection(tx_desc->nbuf);
+	bool injection_publish = false;
+#ifdef FEATURE_RUNTIME_PM
+	bool injection_pm_held = false;
+#endif
+#endif
 
 	/*
 	 * Setting it initialization statically here to avoid
@@ -611,6 +628,30 @@ dp_tx_hw_enqueue_li(struct dp_soc *soc, struct dp_vdev *vdev,
 		return status;
 	}
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (injection) {
+		/* Sparse monitor TX must publish its descriptor before releasing PM. */
+		if (hif_system_pm_state_check(soc->hif_handle)) {
+			status = QDF_STATUS_E_AGAIN;
+			goto ring_access_fail;
+		}
+#ifdef FEATURE_RUNTIME_PM
+		if (QDF_IS_STATUS_ERROR(hif_rtpm_get(HIF_RTPM_GET_ASYNC,
+						   HIF_RTPM_ID_DP))) {
+			status = QDF_STATUS_E_AGAIN;
+			goto ring_access_fail;
+		}
+		injection_pm_held = true;
+#endif
+		if (hif_system_pm_state_check(soc->hif_handle) ||
+		    !wma_injection_tx_begin(tx_desc->nbuf, &injection_guard)) {
+			status = QDF_STATUS_E_AGAIN;
+			goto ring_access_fail;
+		}
+		injection_publish = true;
+	}
+#endif
+
 	dp_tx_clear_consumed_hw_descs(soc, hal_ring_hdl);
 
 	/* Sync cached descriptor with HW */
@@ -628,6 +669,19 @@ dp_tx_hw_enqueue_li(struct dp_soc *soc, struct dp_vdev *vdev,
 	tx_desc->flags |= DP_TX_DESC_FLAG_QUEUED_TX;
 	dp_vdev_peer_stats_update_protocol_cnt_tx(vdev, tx_desc->nbuf);
 	hal_tx_desc_sync(hal_tx_desc_cached, hal_tx_desc);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (injection) {
+		pr_info_ratelimited("wlan injection LI enqueue: desc=%u ring=%u vdev=%u len=%u offset=%u encap=%u flags=%x meta=%x hp=%u tp=%u\n",
+				    tx_desc->id, ring_id, vdev->vdev_id,
+				    tx_desc->length, tx_desc->pkt_offset,
+				    tx_desc->tx_encap_type, tx_desc->flags,
+				    fw_metadata, hal_srng_src_get_hp(hal_ring_hdl),
+				    hal_srng_src_get_tpidx(hal_ring_hdl));
+		if (tx_desc->pkt_offset >= 12)
+			pr_info_ratelimited("wlan injection LI HTT: %12phN\n",
+					    qdf_nbuf_data(tx_desc->nbuf));
+	} else
+#endif
 	coalesce = dp_tx_attempt_coalescing(soc, vdev, tx_desc, tid,
 					    msdu_info, ring_id);
 	DP_STATS_INC_PKT(vdev, tx_i[DP_XMIT_LINK].processed, 1,
@@ -640,7 +694,19 @@ dp_tx_hw_enqueue_li(struct dp_soc *soc, struct dp_vdev *vdev,
 				 hal_ring_hdl, soc, ring_id);
 
 ring_access_fail:
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (injection_publish)
+		dp_tx_ring_access_end(soc, hal_ring_hdl, 0);
+	else
+#endif
 	dp_tx_ring_access_end_wrapper(soc, hal_ring_hdl, coalesce);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	wma_injection_tx_end(&injection_guard);
+#ifdef FEATURE_RUNTIME_PM
+	if (injection_pm_held)
+		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_DP);
+#endif
+#endif
 	dp_pkt_add_timestamp(vdev, QDF_PKT_TX_DRIVER_EXIT,
 			     qdf_get_log_timestamp(), tx_desc->nbuf);
 
@@ -707,4 +773,3 @@ QDF_STATUS dp_tx_desc_pool_alloc_li(struct dp_soc *soc, uint32_t num_elem,
 void dp_tx_desc_pool_free_li(struct dp_soc *soc, uint8_t pool_id)
 {
 }
-

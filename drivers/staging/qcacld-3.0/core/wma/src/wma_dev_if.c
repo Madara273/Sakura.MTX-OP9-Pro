@@ -4788,6 +4788,10 @@ void wma_vdev_set_cck_param(tp_wma_handle wma, uint8_t vdev_id)
 	}
 
 	op_mode = wlan_vdev_mlme_get_opmode(intr->vdev);
+	/* Discovery and monitor vdevs have no per-connection CCK policy. */
+	if (op_mode == QDF_MONITOR_MODE || op_mode == QDF_P2P_DEVICE_MODE ||
+	    op_mode == QDF_NAN_DISC_MODE)
+		return;
 
 	cck_idx = wlan_get_mode_index_from_mode(op_mode);
 	if (cck_idx >= MAX_CCK_IDX) {

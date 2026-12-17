@@ -33469,12 +33469,6 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 						chandef->chan->center_freq,
 						sec_ch_2g_freq, &ch_params,
 						REG_CURRENT_PWR_MODE);
-	if (wlan_hdd_change_hw_mode_for_given_chnl(adapter,
-						   chandef->chan->center_freq,
-						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
-		hdd_err("Failed to change hw mode");
-		return -EINVAL;
-	}
 
 	if (adapter->monitor_mode_vdev_up_in_progress) {
 		hdd_err_rl("monitor mode vdev up in progress");
@@ -33514,11 +33508,28 @@ static int __wlan_hdd_cfg80211_set_mon_ch(struct wiphy *wiphy,
 	status = wma_injection_channel_change_begin(
 			adapter->deflink->vdev_id,
 			chandef->chan->center_freq);
+	if (status == QDF_STATUS_E_ALREADY) {
+		qdf_mem_free(req);
+		adapter->monitor_mode_vdev_up_in_progress = false;
+		/* The reply window kept the old channel; do not report a retune. */
+		return -EBUSY;
+	}
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_warn("failed to quiesce monitor injection: %d", status);
 		qdf_mem_free(req);
 		adapter->monitor_mode_vdev_up_in_progress = false;
 		return qdf_status_to_os_return(status);
+	}
+
+	/* HW mode can move the radio too: drain helper TX before requesting it. */
+	if (wlan_hdd_change_hw_mode_for_given_chnl(adapter,
+						   chandef->chan->center_freq,
+						   POLICY_MGR_UPDATE_REASON_SET_OPER_CHAN)) {
+		wma_injection_channel_change_end();
+		qdf_mem_free(req);
+		adapter->monitor_mode_vdev_up_in_progress = false;
+		hdd_err("Failed to change hw mode");
+		return -EINVAL;
 	}
 
 	status = sme_send_channel_change_req(mac_handle, req);

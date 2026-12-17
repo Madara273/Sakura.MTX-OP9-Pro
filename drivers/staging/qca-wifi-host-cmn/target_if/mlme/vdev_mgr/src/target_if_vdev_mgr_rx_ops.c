@@ -30,6 +30,7 @@
 #include <wmi_unified_param.h>
 #include <wlan_mlme_dbg.h>
 #include <wlan_mlme_sta_mon.h>
+#include <cdp_txrx_injection.h>
 #include <target_if.h>
 #include <wlan_vdev_mlme_main.h>
 #include <wmi_unified_vdev_api.h>
@@ -451,6 +452,10 @@ static int target_if_vdev_mgr_start_response_handler(ol_scn_t scn,
 	}
 
 	vdev_id = vdev_start_resp.vdev_id;
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (wma_injection_vdev_start_complete(psoc, &vdev_start_resp))
+		return 0;
+#endif
 	vdev_rsp = rx_ops->psoc_get_vdev_response_timer_info(psoc, vdev_id);
 	if (!vdev_rsp) {
 		mlme_err("vdev response timer is null VDEV_%d PSOC_%d",
@@ -540,6 +545,11 @@ static int target_if_vdev_mgr_stop_response_handler(ol_scn_t scn,
 		return -EINVAL;
 	}
 
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (wma_injection_vdev_stop_complete(psoc, vdev_id))
+		return 0;
+#endif
+
 	vdev_rsp = rx_ops->psoc_get_vdev_response_timer_info(psoc, vdev_id);
 	if (!vdev_rsp) {
 		mlme_err("vdev response timer is null VDEV_%d PSOC_%d",
@@ -601,6 +611,11 @@ static int target_if_vdev_mgr_delete_response_handler(ol_scn_t scn,
 		mlme_err("WMI extract failed");
 		return -EINVAL;
 	}
+
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	if (wma_injection_vdev_delete_complete(psoc, vdev_del_resp.vdev_id))
+		return 0;
+#endif
 
 	vdev_rsp = rx_ops->psoc_get_vdev_response_timer_info(psoc,
 							 vdev_del_resp.vdev_id);

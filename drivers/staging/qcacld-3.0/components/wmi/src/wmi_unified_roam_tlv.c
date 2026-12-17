@@ -3065,32 +3065,47 @@ static QDF_STATUS
 extract_roam_stats_with_single_tlv(wmi_unified_t wmi_handle, uint8_t *evt_buf,
 				   struct roam_stats_event *stats_info)
 {
+	WMI_ROAM_STATS_EVENTID_param_tlvs *param_buf;
 	QDF_STATUS status;
 	uint8_t vdev_id = stats_info->vdev_id;
 
-	status = wmi_unified_extract_roam_scan_stats(
+	param_buf = (WMI_ROAM_STATS_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf)
+		return QDF_STATUS_E_INVAL;
+
+	/* Message-only events do not contain scan or trigger statistics. */
+	if (param_buf->num_roam_scan_info) {
+		status = wmi_unified_extract_roam_scan_stats(
 			wmi_handle, evt_buf, &stats_info->scan[0], 0, 0, 0);
-	if (QDF_IS_STATUS_ERROR(status))
-		wmi_debug("Roam scan stats not present in this event vdev %d",
-			  vdev_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			wmi_debug("Failed to extract roam scan stats vdev %d",
+				  vdev_id);
+	}
 
-	status = wmi_unified_extract_roam_11kv_stats(
+	if (param_buf->num_roam_neighbor_report_info) {
+		status = wmi_unified_extract_roam_11kv_stats(
 			wmi_handle, evt_buf, &stats_info->data_11kv[0], 0, 0);
-	if (QDF_IS_STATUS_ERROR(status))
-		wmi_debug("Roam 11kv stats not present in this event vdev %d",
-			  vdev_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			wmi_debug("Failed to extract roam 11kv stats vdev %d",
+				  vdev_id);
+	}
 
-	status = wmi_unified_extract_roam_trigger_stats(
+	if (param_buf->num_roam_trigger_reason ||
+	    param_buf->num_roam_trigger_reason_cmm) {
+		status = wmi_unified_extract_roam_trigger_stats(
 			wmi_handle, evt_buf, &stats_info->trigger[0], 0, 0);
-	if (QDF_IS_STATUS_ERROR(status))
-		wmi_debug("Roamtrigger stats not present in this event vdev %d",
-			  vdev_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			wmi_debug("Failed to extract roam trigger stats vdev %d",
+				  vdev_id);
+	}
 
-	status = wmi_unified_extract_roam_btm_response(
+	if (param_buf->num_roam_btm_response_info) {
+		status = wmi_unified_extract_roam_btm_response(
 			wmi_handle, evt_buf, &stats_info->btm_rsp[0], 0);
-	if (QDF_IS_STATUS_ERROR(status))
-		wmi_debug("Roam btm rsp stats not present in this event vdev %d",
-			  vdev_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			wmi_debug("Failed to extract roam btm rsp stats vdev %d",
+				  vdev_id);
+	}
 
 	return QDF_STATUS_SUCCESS;
 }

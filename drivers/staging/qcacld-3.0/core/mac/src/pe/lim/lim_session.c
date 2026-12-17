@@ -1182,17 +1182,17 @@ void lim_dump_eht_info(struct pe_session *session)
 	struct qdf_mac_addr mld_addr = {0};
 	uint8_t buffer[100] = {0};
 	uint8_t idx, len = 0, buf_len = QDF_ARRAY_SIZE(buffer);
+	QDF_STATUS status;
 
-	if (!session->eht_capable)
+	if (!session->eht_capable || !session->lim_join_req)
 		return;
 
 	wlan_vdev_obj_lock(session->vdev);
 	is_emlsr = wlan_vdev_mlme_cap_get(session->vdev, WLAN_VDEV_C_EMLSR_CAP);
 	wlan_vdev_obj_unlock(session->vdev);
 
-	wlan_vdev_get_bss_peer_mld_mac(session->vdev, &mld_addr);
-
-	if (!session->lim_join_req)
+	status = wlan_vdev_get_bss_peer_mld_mac(session->vdev, &mld_addr);
+	if (QDF_IS_STATUS_ERROR(status))
 		return;
 
 	partner_info =  &session->lim_join_req->partner_info;

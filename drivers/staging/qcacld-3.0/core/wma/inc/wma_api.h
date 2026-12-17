@@ -61,6 +61,7 @@ bool wma_injection_dp_complete(void *wma_handle, qdf_nbuf_t nbuf,
 			       int32_t status);
 void wma_injection_dp_release(qdf_nbuf_t nbuf, uint8_t slot_index);
 void wma_injection_pre_stop_cleanup(void);
+void wma_injection_monitor_up(uint8_t monitor_vdev_id);
 bool wma_injection_coex_is_quiesced(void);
 /* Triple-mode preflight: monitor+helper before CREATE, helper before open.
  * This checks capacity; native object allocation still owns reservation.
@@ -150,6 +151,10 @@ wma_injection_dp_release(qdf_nbuf_t nbuf, uint8_t slot_index)
 }
 
 static inline void wma_injection_pre_stop_cleanup(void)
+{
+}
+
+static inline void wma_injection_monitor_up(uint8_t monitor_vdev_id)
 {
 }
 

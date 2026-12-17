@@ -1922,13 +1922,13 @@ config KALLSYMS_ALL
 	  Say N unless you really need all symbols, or kernel live patching.
 
 config KALLSYMS_OMIT_LINKER_RECORDS
-	bool "Omit local export and initcall records from kallsyms"
+	bool "Omit local linker records from kallsyms"
 	depends on KALLSYMS_ALL
 	help
-	  Exclude generated local export descriptors and initcall pointer
-	  records from the runtime symbol table when all symbols are enabled.
+	  Exclude generated local export descriptors, initcall pointers, trace
+	  event pointers and tracepoint strings from the runtime symbol table.
 	  This reduces the compressed name table on kernels with many built-in
-	  drivers. Functions and data remain available for runtime lookup.
+	  drivers. Functions and tracepoint objects remain available for lookup.
 	  The linked records and System.map retain their original entries.
 
 config KALLSYMS_ABSOLUTE_PERCPU

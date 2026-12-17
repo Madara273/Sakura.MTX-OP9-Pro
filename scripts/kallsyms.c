@@ -209,7 +209,10 @@ static int symbol_valid(const struct sym_entry *s)
 
 	if (omit_linker_records &&
 	    ((s->sym[0] == 'r' && string_starts_with(name, "__ksymtab_")) ||
-	     (s->sym[0] == 'd' && string_starts_with(name, "__initcall__kmod_"))))
+	     (s->sym[0] == 'd' &&
+	      (string_starts_with(name, "__initcall__kmod_") ||
+	       string_starts_with(name, "__event_") ||
+	       string_starts_with(name, "__tpstrtab_")))))
 		return 0;
 
 	/* if --all-symbols is not specified, then symbols outside the text
