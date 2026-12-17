@@ -317,6 +317,8 @@ static QDF_STATUS action_oui_send_config(struct wlan_objmgr_psoc *psoc)
 	}
 
 	for (id = 0; id < ACTION_OUI_MAXIMUM_ID; id++) {
+		if (id == ACTION_OUI_FW_RESERVED_14)
+			continue;
 		if (id >= ACTION_OUI_HOST_ONLY)
 			continue;
 		if (id == ACTION_OUI_CONNECT_1X1 &&

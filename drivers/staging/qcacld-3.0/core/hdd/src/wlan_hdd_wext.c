@@ -9766,7 +9766,7 @@ static const struct iw_priv_args we_private_args[] = {
 
 static int hdd_wext_giwfreq(struct net_device *dev,
 			    struct iw_request_info *info,
-			    struct iw_freq *freq, char *extra)
+			    union iwreq_data *wrqu, char *extra)
 {
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
 	struct hdd_monitor_ctx *mon_ctx;
@@ -9793,15 +9793,15 @@ static int hdd_wext_giwfreq(struct net_device *dev,
 	if (!chan_freq)
 		return -ENODATA;
 
-	freq->m = chan_freq;
-	freq->e = 6;
+	wrqu->freq.m = chan_freq;
+	wrqu->freq.e = 6;
 
 	return 0;
 }
 
 /* Aircrack-ng reads SIOCGIWFREQ instead of the nl80211 chandef. */
 static const iw_handler we_standard[] = {
-	[IW_IOCTL_IDX(SIOCGIWFREQ)] = (iw_handler)hdd_wext_giwfreq,
+	[IW_IOCTL_IDX(SIOCGIWFREQ)] = hdd_wext_giwfreq,
 };
 
 const struct iw_handler_def we_handler_def = {

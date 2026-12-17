@@ -4599,22 +4599,6 @@ static int __hdd_mon_open(struct net_device *dev)
 			hdd_mon_turn_off_ps_and_wow(hdd_ctx);
 	}
 
-	if (con_mode != QDF_GLOBAL_MONITOR_MODE &&
-	    (adapter->sta_mon_coexist ||
-	     ucfg_mlme_is_sta_mon_conc_supported(hdd_ctx->psoc) ||
-	     ucfg_dp_is_local_pkt_capture_enabled(hdd_ctx->psoc))) {
-		hdd_info("Acquire wakelock for STA + monitor mode");
-
-		qdf_wake_lock_acquire(&hdd_ctx->monitor_mode_wakelock,
-				      WIFI_POWER_EVENT_WAKELOCK_MONITOR_MODE);
-		if (!adapter->sta_mon_coexist)
-			hdd_lpc_disable_powersave(hdd_ctx);
-		qdf_runtime_pm_prevent_suspend(
-			&hdd_ctx->runtime_context.monitor_mode);
-		if (adapter->sta_mon_coexist)
-			adapter->sta_mon_pm_held = true;
-	}
-
 	ret = hdd_set_mon_rx_cb(dev);
 
 	if (!ret)
@@ -25166,6 +25150,8 @@ void hdd_sme_monitor_mode_callback(uint8_t vdev_id, bool is_up)
 		return;
 	}
 	if (is_up) {
+		if (!adapter->sta_mon_coexist)
+			wma_injection_monitor_up(vdev_id);
 		qdf_event_set(&adapter->qdf_monitor_mode_vdev_up_event);
 		hdd_debug("monitor mode vdev up completed for vdev %d",
 			  vdev_id);

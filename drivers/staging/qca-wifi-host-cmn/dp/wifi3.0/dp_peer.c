@@ -3632,6 +3632,10 @@ dp_rx_peer_unmap_handler(struct dp_soc *soc, uint16_t peer_id,
 	 * If there are no more references, delete the peer object.
 	 */
 	dp_peer_unref_delete(peer, DP_MOD_ID_CONFIG);
+#ifdef FEATURE_FRAME_INJECTION_SUPPORT
+	wma_injection_peer_map_notify(vdev_id);
+#endif
+
 }
 
 #if defined(WLAN_FEATURE_11BE_MLO) && defined(DP_MLO_LINK_STATS_SUPPORT)

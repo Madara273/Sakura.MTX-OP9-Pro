@@ -3811,11 +3811,12 @@ next:
 		}
 		lim_handle_mon_switch_channel_rsp(pe_session, status);
 		/*
-		 * If MCC upgrade/DBS downgrade happened during channel switch,
-		 * the policy manager connection table needs to be updated.
+		 * Monitor sessions have no active policy manager connection.
+		 * Keep the MCC/DBS update for other modes using this response.
 		 */
-		policy_mgr_update_connection_info(mac->psoc,
-						  pe_session->smeSessionId);
+		if (pe_session->opmode != QDF_MONITOR_MODE)
+			policy_mgr_update_connection_info(mac->psoc,
+							  pe_session->smeSessionId);
 		if (ucfg_pkt_capture_get_pktcap_mode(mac->psoc))
 			ucfg_pkt_capture_record_channel(pe_session->vdev);
 		break;

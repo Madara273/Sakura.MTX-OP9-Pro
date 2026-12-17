@@ -10738,7 +10738,18 @@ static void lim_process_sme_channel_change_request(struct mac_context *mac_ctx,
 		   (!IS_DOT11_MODE_EHT(session_entry->dot11mode) ||
 		    !lim_is_puncture_bitmap_changed(session_entry,
 						    ch_change_req))) {
-		struct scheduler_msg mon_msg = {0};
+		/* A monitor no-op completes without aborting the live channel state. */
+		if (session_entry->bssType == eSIR_MONITOR_MODE) {
+			struct scheduler_msg mon_msg = {0};
+
+			mon_msg.type = eWNI_SME_MONITOR_MODE_VDEV_UP;
+			mon_msg.bodyval = session_entry->vdev_id;
+			if (QDF_IS_STATUS_ERROR(scheduler_post_message(
+				    QDF_MODULE_ID_PE, QDF_MODULE_ID_SME,
+				    QDF_MODULE_ID_SME, &mon_msg)))
+				pe_err("Failed to acknowledge unchanged monitor channel");
+			return;
+		}
 
 		pe_err("Target channel and mode is same as current channel and mode channel freq %d and mode %d",
 		       session_entry->curr_op_freq, session_entry->ch_width);
@@ -10748,17 +10759,6 @@ static void lim_process_sme_channel_change_request(struct mac_context *mac_ctx,
 		else
 			lim_abort_channel_change(mac_ctx,
 						 ch_change_req->vdev_id);
-
-
-		/* A monitor no-op still has a synchronous cfg80211 waiter. */
-		if (session_entry->bssType == eSIR_MONITOR_MODE) {
-			mon_msg.type = eWNI_SME_MONITOR_MODE_VDEV_UP;
-			mon_msg.bodyval = session_entry->vdev_id;
-			if (QDF_IS_STATUS_ERROR(scheduler_post_message(
-				    QDF_MODULE_ID_PE, QDF_MODULE_ID_SME,
-				    QDF_MODULE_ID_SME, &mon_msg)))
-				pe_err("Failed to acknowledge unchanged monitor channel");
-		}
 		return;
 	}
 

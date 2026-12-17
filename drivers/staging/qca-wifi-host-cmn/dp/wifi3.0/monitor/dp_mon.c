@@ -795,6 +795,8 @@ dp_refresh_monitor_mode(struct cdp_soc_t *dp_soc, uint8_t pdev_id,
 	if (!pdev->monitor_pdev->monitor_configured)
 		return dp_vdev_set_monitor_mode(dp_soc, vdev_id, false);
 
+	/* Rebuild the monitor selection after a private AP changes RXDMA. */
+	dp_mon_filter_setup_mon_mode(pdev);
 	return dp_mon_filter_update(pdev);
 }
 

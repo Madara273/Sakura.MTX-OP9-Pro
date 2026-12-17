@@ -450,8 +450,10 @@ static int send_msg_to_cld80211(int mcgroup_id, int pid, int app_id,
 		return -EPERM;
 	}
 
-	return genlmsg_multicast_netns(cld80211_fam, &init_net, msg, 0,
+	status = genlmsg_multicast_netns(cld80211_fam, &init_net, msg, 0,
 				       mcgroup_id, flags);
+	/* Optional multicast consumers may be absent, especially in monitor mode. */
+	return status == -ESRCH ? 0 : status;
 }
 
 /**

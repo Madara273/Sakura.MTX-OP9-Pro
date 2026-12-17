@@ -2640,6 +2640,46 @@ dp_should_timer_irq_yield(struct dp_soc *soc, uint32_t work_done,
 
 qdf_export_symbol(dp_should_timer_irq_yield);
 
+#if defined(FEATURE_FRAME_INJECTION_SUPPORT) && \
+    !defined(QCA_HOST_MODE_WIFI_DISABLED)
+static void dp_monitor_poll_tx_completions(struct dp_soc *soc)
+{
+	uint32_t quota = 64;
+	uint32_t done;
+	int ctx, ring;
+
+	if (soc->arch_id != CDP_ARCH_TYPE_LI ||
+	    soc->intr_mode != DP_INTR_POLL ||
+	    dp_soc_get_con_mode(soc) != QDF_GLOBAL_MONITOR_MODE)
+		return;
+
+	/* Monitor polling must return injected buffers as well as receive RX. */
+	for (ctx = 0; ctx < wlan_cfg_get_num_contexts(soc->wlan_cfg_ctx); ctx++) {
+		struct dp_intr *int_ctx = &soc->intr_ctx[ctx];
+
+		for (ring = 0; ring < soc->num_tx_comp_rings; ring++) {
+			if (!(int_ctx->tx_ring_mask &
+			      BIT(wlan_cfg_get_wbm_ring_num_for_index(
+						 soc->wlan_cfg_ctx, ring))) ||
+			    !soc->tx_comp_ring[ring].hal_srng)
+				continue;
+			done = dp_tx_comp_handler(int_ctx, soc,
+						  soc->tx_comp_ring[ring].hal_srng,
+						  ring, quota);
+			if (done)
+				int_ctx->intr_stats.num_tx_ring_masks[ring]++;
+			if (done >= quota)
+				return;
+			quota -= done;
+		}
+	}
+}
+#else
+static inline void dp_monitor_poll_tx_completions(struct dp_soc *soc)
+{
+}
+#endif
+
 void dp_interrupt_timer(void *arg)
 {
 	struct dp_soc *soc = (struct dp_soc *) arg;
@@ -2682,11 +2722,15 @@ void dp_interrupt_timer(void *arg)
 		lmac_id = pdev->ch_band_lmac_id_mapping[mon_band];
 		if (qdf_likely(lmac_id != DP_MON_INVALID_LMAC_ID)) {
 			dp_intr_id = soc->mon_intr_id_lmac_map[lmac_id];
+			/* Poll-only targets may have no monitor MSI context. */
+			if (dp_intr_id >= wlan_cfg_get_num_contexts(soc->wlan_cfg_ctx))
+				dp_intr_id = 0;
 			dp_srng_record_timer_entry(soc, dp_intr_id);
 		}
 	}
 
 	start_time = qdf_get_log_timestamp();
+	dp_monitor_poll_tx_completions(soc);
 	dp_update_num_mac_rings_for_dbs(soc, &max_mac_rings);
 
 	while (yield == DP_TIMER_NO_YIELD) {

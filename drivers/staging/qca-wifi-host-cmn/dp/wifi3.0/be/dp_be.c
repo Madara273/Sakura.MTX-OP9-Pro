@@ -1748,6 +1748,11 @@ static void dp_soc_txrx_peer_setup_be(struct dp_soc *soc, uint8_t vdev_id,
 	if (!peer)
 		return;
 	vdev_opmode = peer->vdev->opmode;
+	/* The AP self peer has no RX path to accelerate through PPEDS. */
+	if (peer->bss_peer && vdev_opmode == wlan_op_mode_ap) {
+		dp_peer_unref_delete(peer, DP_MOD_ID_CDP);
+		return;
+	}
 
 	if (vdev_opmode != wlan_op_mode_ap &&
 	    vdev_opmode != wlan_op_mode_sta) {
@@ -3263,6 +3268,10 @@ QDF_STATUS dp_txrx_set_vdev_param_be(struct dp_soc *soc,
 		break;
 	case CDP_RESET_MLO_MCAST_VDEV:
 		dp_txrx_reset_mlo_mcast_primary_vdev_param_be(vdev, val);
+		break;
+	case CDP_MONITOR_CHANNEL:
+	case CDP_MONITOR_FREQUENCY:
+		/* The common datapath already updated the monitor channel. */
 		break;
 	default:
 		dp_warn("invalid param %d", param);
