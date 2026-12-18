@@ -4,6 +4,7 @@
  * Copyright(c) 2024-2026 Luka Gejak <luka.gejak@linux.dev>
  */
 
+#include <linux/delay.h>
 #include "main.h"
 #include "coex.h"
 #include "fw.h"
