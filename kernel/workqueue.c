@@ -2136,7 +2136,6 @@ out_put:
  * Return:
  *
  *  ========	================================================================
- *  ========	================================================================
  *  1		if @work was pending and we successfully stole PENDING
  *  0		if @work was idle and we claimed PENDING
  *  -EAGAIN	if PENDING couldn't be grabbed at the moment, safe to busy-retry
