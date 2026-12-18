@@ -88,46 +88,20 @@ void format(void)
 
 static const char *key_pass;
 
-static int pem_pw_cb(char *buf, int len, int w, void *v)
-{
-	int pwlen;
-
-	if (!key_pass)
-		return -1;
-
-	pwlen = strlen(key_pass);
-	if (pwlen >= len)
-		return -1;
-
-	strcpy(buf, key_pass);
-
-	/* If it's wrong, don't keep trying it. */
-	key_pass = NULL;
-
-	return pwlen;
-}
-
 static EVP_PKEY *read_private_key_pkcs11(const char *private_key_name)
 {
 	EVP_PKEY *private_key = NULL;
 #ifdef USE_PKCS11_PROVIDER
 	OSSL_STORE_CTX *store;
+	UI_METHOD *ui_method = NULL;
 
-	if (!OSSL_PROVIDER_try_load(NULL, "pkcs11", true))
-		ERR(1, "OSSL_PROVIDER_try_load(pkcs11)");
-	if (!OSSL_PROVIDER_try_load(NULL, "default", true))
-		ERR(1, "OSSL_PROVIDER_try_load(default)");
-
-	store = OSSL_STORE_open(private_key_name, NULL, NULL, NULL, NULL);
-	ERR(!store, "OSSL_STORE_open");
+	store = open_pkcs11_store(private_key_name, &key_pass, &ui_method);
 
 	while (!OSSL_STORE_eof(store)) {
 		OSSL_STORE_INFO *info = OSSL_STORE_load(store);
 
-		if (!info) {
-			drain_openssl_errors(__LINE__, 0);
-			continue;
-		}
+		if (!info)
+			break;
 		if (OSSL_STORE_INFO_get_type(info) == OSSL_STORE_INFO_PKEY) {
 			private_key = OSSL_STORE_INFO_get1_PKEY(info);
 			ERR(!private_key, "OSSL_STORE_INFO_get1_PKEY");
@@ -137,6 +111,7 @@ static EVP_PKEY *read_private_key_pkcs11(const char *private_key_name)
 			break;
 	}
 	OSSL_STORE_close(store);
+	UI_destroy_method(ui_method);
 #elif defined(USE_PKCS11_ENGINE)
 	ENGINE *e;
 
@@ -156,6 +131,7 @@ static EVP_PKEY *read_private_key_pkcs11(const char *private_key_name)
 	fprintf(stderr, "no pkcs11 engine/provider available\n");
 	exit(1);
 #endif
+	ERR(!private_key, "Get private key from PKCS#11");
 	return private_key;
 }
 
@@ -170,7 +146,7 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
 		b = BIO_new_file(private_key_name, "rb");
 		ERR(!b, "%s", private_key_name);
 		private_key = PEM_read_bio_PrivateKey(b, NULL, pem_pw_cb,
-						      NULL);
+						      &key_pass);
 		ERR(!private_key, "%s", private_key_name);
 		BIO_free(b);
 

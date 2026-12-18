@@ -26,7 +26,7 @@
 # include <openssl/provider.h>
 # include <openssl/store.h>
 #elif !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ENGINE) && \
-      !defined(OPENSSL_NO_DEPRECATED_3_0)
+	!defined(OPENSSL_NO_DEPRECATED_3_0)
 # define USE_PKCS11_ENGINE
 # include <openssl/engine.h>
 #endif
@@ -42,7 +42,7 @@ void format(void)
 	exit(2);
 }
 
-#ifdef USE_PKCS11_ENGINE
+#if defined(USE_PKCS11_ENGINE) || defined(USE_PKCS11_PROVIDER)
 static const char *key_pass;
 #endif
 static BIO *wb;
@@ -68,22 +68,15 @@ static X509 *load_cert_pkcs11(const char *cert_src)
 	X509 *cert = NULL;
 #ifdef USE_PKCS11_PROVIDER
 	OSSL_STORE_CTX *store;
+	UI_METHOD *ui_method = NULL;
 
-	if (!OSSL_PROVIDER_try_load(NULL, "pkcs11", true))
-		ERR(1, "OSSL_PROVIDER_try_load(pkcs11)");
-	if (!OSSL_PROVIDER_try_load(NULL, "default", true))
-		ERR(1, "OSSL_PROVIDER_try_load(default)");
-
-	store = OSSL_STORE_open(cert_src, NULL, NULL, NULL, NULL);
-	ERR(!store, "OSSL_STORE_open");
+	store = open_pkcs11_store(cert_src, &key_pass, &ui_method);
 
 	while (!OSSL_STORE_eof(store)) {
 		OSSL_STORE_INFO *info = OSSL_STORE_load(store);
 
-		if (!info) {
-			drain_openssl_errors(__LINE__, 0);
-			continue;
-		}
+		if (!info)
+			break;
 		if (OSSL_STORE_INFO_get_type(info) == OSSL_STORE_INFO_CERT) {
 			cert = OSSL_STORE_INFO_get1_CERT(info);
 			ERR(!cert, "OSSL_STORE_INFO_get1_CERT");
@@ -93,6 +86,7 @@ static X509 *load_cert_pkcs11(const char *cert_src)
 			break;
 	}
 	OSSL_STORE_close(store);
+	UI_destroy_method(ui_method);
 #elif defined(USE_PKCS11_ENGINE)
 	ENGINE *e;
 	struct {
@@ -134,7 +128,7 @@ int main(int argc, char **argv)
 
 	kbuild_verbose = atoi(getenv("KBUILD_VERBOSE")?:"0");
 
-#ifdef USE_PKCS11_ENGINE
+#if defined(USE_PKCS11_ENGINE) || defined(USE_PKCS11_PROVIDER)
 	key_pass = getenv("KBUILD_SIGN_PIN");
 #endif
 
