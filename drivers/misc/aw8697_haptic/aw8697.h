@@ -447,7 +447,7 @@ struct aw8697 {
     int index;
     int vmax;
     int gain;
-    int level;
+    int level_quarters;
     unsigned int gun_type;      //hch 20190917
     unsigned int bullet_nr; //hch 20190917
     unsigned int gun_mode;
