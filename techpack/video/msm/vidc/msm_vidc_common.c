@@ -2106,6 +2106,9 @@ static void handle_session_flush(enum hal_command_response cmd, void *data)
 		goto exit;
 	}
 
+	if (flush_type != HAL_FLUSH_INPUT)
+		inst->last_fbd_time_us = 0;
+
 	if (flush_type == HAL_FLUSH_ALL) {
 		msm_comm_clear_window_data(inst);
 		inst->clk_data.buffer_counter = 0;
@@ -2646,6 +2649,15 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 
 	time_usec = fill_buf_done->timestamp_hi;
 	time_usec = (time_usec << 32) | fill_buf_done->timestamp_lo;
+
+	/*
+	 * The empty buffer that ends a drain has no timestamp of its own. Do not
+	 * let time run backwards there, the 64-bit codec service aborts on it.
+	 */
+	if ((fill_buf_done->flags1 & HAL_BUFFERFLAG_EOS) &&
+	    !fill_buf_done->filled_len1)
+		time_usec = max(time_usec, inst->last_fbd_time_us);
+	inst->last_fbd_time_us = time_usec;
 
 	vb->timestamp = (time_usec * NSEC_PER_USEC);
 

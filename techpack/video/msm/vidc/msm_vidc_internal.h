@@ -594,6 +594,7 @@ struct msm_vidc_inst {
 	bool all_intra;
 	bool is_perf_eligible_session;
 	u32 max_filled_len;
+	u64 last_fbd_time_us;
 	int full_range;
 	struct mutex ubwc_stats_lock;
 	struct msm_vidc_ubwc_stats ubwc_stats;
