@@ -12,7 +12,6 @@
 
 #define TIMELINE_VAL_LENGTH		128
 
-static struct kmem_cache *kmem_fence_pool;
 
 void *sde_sync_get(uint64_t fd)
 {
@@ -142,7 +141,7 @@ static void sde_fence_release(struct dma_fence *fence)
 	if (fence) {
 		f = to_sde_fence(fence);
 		kref_put(&f->ctx->kref, sde_fence_destroy);
-		kmem_cache_free(kmem_fence_pool, f);
+		kfree(f);
 	}
 }
 
@@ -195,7 +194,7 @@ static int _sde_fence_create_fd(void *fence_ctx, uint32_t val)
 		goto exit;
 	}
 
-	sde_fence = kmem_cache_zalloc(kmem_fence_pool, GFP_KERNEL);
+	sde_fence = kzalloc(sizeof(*sde_fence), GFP_KERNEL);
 	if (unlikely(!sde_fence))
 		return -ENOMEM;
 
@@ -247,8 +246,6 @@ struct sde_fence_context *sde_fence_init(const char *name, uint32_t drm_id)
 		return ERR_PTR(-ENOMEM);
 	}
 
-	kmem_fence_pool = KMEM_CACHE(sde_fence, SLAB_HWCACHE_ALIGN | SLAB_PANIC);
-
 	ctx->drm_id = drm_id;
 	kref_init(&ctx->kref);
 	ctx->context = dma_fence_context_alloc(1);
@@ -268,8 +265,6 @@ void sde_fence_deinit(struct sde_fence_context *ctx)
 	}
 
 	kref_put(&ctx->kref, sde_fence_destroy);
-
-	kmem_cache_destroy(kmem_fence_pool);
 }
 
 void sde_fence_prepare(struct sde_fence_context *ctx)
