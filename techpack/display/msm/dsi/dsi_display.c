@@ -1612,15 +1612,16 @@ static void _dsi_display_setup_misr(struct dsi_display *display)
 static u32 interpolated(uint32_t x, uint32_t xa, uint32_t xb,
 		uint32_t ya, uint32_t yb)
 {
-	return ya - (ya - yb) * (x - xa) / (xb - xa);
+	/* The points of the table go up, so nothing here is below zero */
+	return ya + (yb - ya) * (x - xa) / (xb - xa);
 }
 
 struct blbl {
-        u32 bl;
-        u32 aod_bl;
+	u32 bl;
+	u32 aod_bl;
 };
 
-struct blbl aod_bl_lut[] = {
+static const struct blbl aod_bl_lut[] = {
 	{0, 1},
 	{10, 1},
 	{40, 9},
@@ -1628,25 +1629,27 @@ struct blbl aod_bl_lut[] = {
 	{120, 40},
 };
 
-u32 dsi_panel_get_aod_bl(struct dsi_display *display)
+static u32 dsi_panel_get_aod_bl(struct dsi_display *display)
 {
-        u32 cur_bl = display->panel->bl_config.bl_level;
+	u32 cur_bl = display->panel->bl_config.bl_level;
 	int i;
 
-	for (i = 0; i < 5; i++)
-                if (aod_bl_lut[i].bl >= cur_bl)
-                        break;
-        if (i == 0)
-                return aod_bl_lut[i].aod_bl;
+	for (i = 0; i < ARRAY_SIZE(aod_bl_lut); i++)
+		if (aod_bl_lut[i].bl >= cur_bl)
+			break;
 
-        if (i == 4)
-                return aod_bl_lut[i - 1].aod_bl;
+	if (i == 0)
+		return aod_bl_lut[0].aod_bl;
 
-        return interpolated(cur_bl,
-                           aod_bl_lut[i - 1].bl,
-                           aod_bl_lut[i].bl,
-                           aod_bl_lut[i - 1].aod_bl,
-                           aod_bl_lut[i].aod_bl);
+	/* Brighter than the last point of the table */
+	if (i == ARRAY_SIZE(aod_bl_lut))
+		return aod_bl_lut[i - 1].aod_bl;
+
+	return interpolated(cur_bl,
+			aod_bl_lut[i - 1].bl,
+			aod_bl_lut[i].bl,
+			aod_bl_lut[i - 1].aod_bl,
+			aod_bl_lut[i].aod_bl);
 }
 
 int dsi_display_set_power(struct drm_connector *connector,
