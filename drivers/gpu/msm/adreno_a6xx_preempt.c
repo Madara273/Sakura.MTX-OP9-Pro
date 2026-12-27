@@ -64,6 +64,10 @@ static void _update_wptr(struct adreno_device *adreno_dev, bool reset_timer,
 
 	spin_unlock_irqrestore(&rb->preempt_lock, flags);
 
+	if (write)
+		ret = adreno_gmu_fenced_write(adreno_dev, ADRENO_REG_CP_RB_WPTR,
+			val, FENCE_STATUS_WRITEDROPPED0_MASK);
+
 	if (!atomic) {
 		/* If WPTR update fails, set the fault and trigger recovery */
 		if (ret) {
