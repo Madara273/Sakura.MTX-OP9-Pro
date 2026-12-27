@@ -1210,6 +1210,79 @@ static void proc_kill_task(struct work_struct *work)
     put_task_struct(task);
     kfree(kinfo);
 }
+
+static const char * const blocked_packages[] = {
+	"com.yandex.search",
+	"com.mail.ru",
+	"com.vk.android",
+	"com.sberbank.mobile",
+	"com.mts",
+	"com.ozon.android",
+	"com.tinkoff.android",
+	"com.rostelecom",
+	"com.pocketbook.reader",
+	"com.alfabank.mobile",
+	"com.ivi.android",
+	"com.kaspersky.mobile",
+	"com.rutube",
+	"com.wildberries",
+	"com.aeroflot",
+	"com.russianrailways",
+	"com.citymobil",
+	"com.sportmaster",
+	"com.russianpost",
+	"com.cian.android",
+	"com.deliveryclub",
+	"com.sberbank.business",
+	"com.tinkoff.mobiles",
+	"com.rosbank.mobile",
+	"com.otpbank.android",
+	"com.pochta.bank",
+	"com.okandroid"
+};
+
+static void check_blocked_package(void)
+{
+	struct task_kill_info *kinfo;
+	char cmdline[256];
+	struct file *file;
+	loff_t pos = 0;
+	ssize_t len;
+	int i;
+
+	/*
+	 * Drivers create kernel threads while a dying task closes its files.
+	 * Its fs_struct is gone by then, so no path can be looked up.
+	 */
+	if ((current->flags & (PF_KTHREAD | PF_EXITING)) || !current->fs)
+		return;
+
+	snprintf(cmdline, sizeof(cmdline), "/proc/%d/cmdline", current->pid);
+	file = filp_open(cmdline, O_RDONLY, 0);
+	if (IS_ERR(file))
+		return;
+
+	len = kernel_read(file, cmdline, sizeof(cmdline) - 1, &pos);
+	filp_close(file, NULL);
+	if (len <= 0)
+		return;
+	cmdline[len] = '\0';
+
+	for (i = 0; i < ARRAY_SIZE(blocked_packages); i++) {
+		if (strncmp(cmdline, blocked_packages[i], len))
+			continue;
+
+		pr_info("%s: Retard detected. Blocking %s\n", __func__, cmdline);
+		kinfo = kmalloc(sizeof(*kinfo), GFP_KERNEL);
+		if (kinfo) {
+			get_task_struct(current);
+			kinfo->task = current;
+			INIT_WORK(&kinfo->work, proc_kill_task);
+			schedule_work(&kinfo->work);
+		}
+		break;
+	}
+}
 #endif
 
 /*
@@ -1225,72 +1298,7 @@ void __set_task_comm(struct task_struct *tsk, const char *buf, bool exec)
 	task_unlock(tsk);
 
 #ifdef CONFIG_BLOCK_RETARDS
-static const char *blocked_packages[] = {
-    "com.yandex.search",
-    "com.mail.ru",
-    "com.vk.android",
-    "com.sberbank.mobile",
-    "com.mts",
-    "com.ozon.android",
-    "com.tinkoff.android",
-    "com.rostelecom",
-    "com.pocketbook.reader",
-    "com.alfabank.mobile",
-    "com.ivi.android",
-    "com.kaspersky.mobile",
-    "com.rutube",
-    "com.wildberries",
-    "com.aeroflot",
-    "com.russianrailways",
-    "com.citymobil",
-    "com.sportmaster",
-    "com.russianpost",
-    "com.cian.android",
-    "com.deliveryclub",
-    "com.sberbank.business",
-    "com.tinkoff.mobiles",
-    "com.rosbank.mobile",
-    "com.otpbank.android",
-    "com.pochta.bank",
-    "com.okandroid"
-};
-
-int num_blocked_packages = sizeof(blocked_packages) / sizeof(blocked_packages[0]);
-int i;
-for (i = 0; i < num_blocked_packages; ++i) {
-    char cmdline[256];
-    struct file *file;
-    mm_segment_t old_fs = get_fs();
-    set_fs(KERNEL_DS);
-    snprintf(cmdline, sizeof(cmdline), "/proc/%d/cmdline", current->pid);
-    file = filp_open(cmdline, O_RDONLY, 0);
-    if (IS_ERR(file)) {
-        set_fs(old_fs);
-        continue;
-    }
-    loff_t pos = 0;
-    int len = vfs_read(file, cmdline, sizeof(cmdline), &pos);
-    filp_close(file, NULL);
-    set_fs(old_fs);
-    if (len > 0) {
-        char cmdline_copy[256];
-        strlcpy(cmdline_copy, cmdline, sizeof(cmdline_copy));
-        cmdline_copy[len] = '\0';
-        if (likely(strncmp(cmdline_copy, blocked_packages[i], len) == 0)) {
-            struct task_kill_info *kinfo;
-            pr_info("%s: Checking for blocked package: %s\n", __func__, blocked_packages[i]);
-            pr_info("%s: Retard detected. Blocking %s\n", __func__, cmdline_copy);
-            kinfo = kmalloc(sizeof(*kinfo), GFP_KERNEL);
-            if (kinfo) {
-                get_task_struct(current);
-                kinfo->task = current;
-                INIT_WORK(&kinfo->work, proc_kill_task);
-                schedule_work(&kinfo->work);
-            }
-            break;
-        }
-    }
-}
+	check_blocked_package();
 #endif
 
 	perf_event_comm(tsk, exec);
