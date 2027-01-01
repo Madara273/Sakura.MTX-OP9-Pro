@@ -788,6 +788,8 @@ static ssize_t (*const write_op[])(struct file *, char *, size_t) = {
 
 #ifdef CONFIG_KSU
 /* Built-in KSU also works without DEBUG_KERNEL / KALLSYMS_ALL. */
+static const struct file_operations sel_sidtab_hash_stats_ops;
+
 unsigned long ksu_selinuxfs_symbol(const char *name);
 unsigned long ksu_selinuxfs_symbol(const char *name)
 {
@@ -795,6 +797,8 @@ unsigned long ksu_selinuxfs_symbol(const char *name)
 		return (unsigned long)write_op;
 	if (!strcmp(name, "sel_handle_status_ops"))
 		return (unsigned long)&sel_handle_status_ops;
+	if (!strcmp(name, "sel_sidtab_hash_stats_ops"))
+		return (unsigned long)&sel_sidtab_hash_stats_ops;
 	return 0;
 }
 #endif
