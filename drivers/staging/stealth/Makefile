@@ -4,6 +4,7 @@ obj-$(CONFIG_STEALTH_NET) += stealth_net.o
 stealth_net-y := stealth_main.o \
                  stealth_events.o \
                  stealth_rules.o \
+                 stealth_blocklist.o \
                  stealth_parser.o \
                  stealth_craft.o \
                  stealth_proc.o \

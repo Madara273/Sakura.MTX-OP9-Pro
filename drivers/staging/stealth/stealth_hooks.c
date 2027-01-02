@@ -4,6 +4,8 @@
 #include <linux/icmpv6.h>
 #include <linux/if.h>
 #include <linux/workqueue.h>
+#include <net/netfilter/ipv4/nf_reject.h>
+#include <net/netfilter/ipv6/nf_reject.h>
 
 static bool ghost_is_tracked_reply(const struct sk_buff *skb)
 {
@@ -224,6 +226,7 @@ struct stealth_quic_work {
 	struct net *net;
 	uid_t uid;
 	int ifindex;
+	__be16 local_port;
 	bool is_ipv6;
 	union {
 		__be32 v4;
@@ -234,24 +237,113 @@ struct stealth_quic_work {
 static struct workqueue_struct *quic_inspection_wq;
 static atomic_t pending_quic_inspections = ATOMIC_INIT(0);
 
-static void report_app_hostname(struct net *net, int ifindex, uid_t uid,
-				bool is_ipv6, const void *remote_ip,
-				const char *domain)
+#define BLOCKED_FLOWS 64
+#define BLOCKED_FLOW_TIMEOUT_HZ (30 * HZ)
+
+/* QUIC flows to refused hosts: their names are known only after a moment. */
+struct blocked_flow {
+	unsigned long expires;
+	__be16 local_port;
+	bool is_ipv6;
+	union stealth_ip_addr remote;
+};
+
+static struct blocked_flow blocked_flows[BLOCKED_FLOWS];
+static DEFINE_SPINLOCK(blocked_flows_lock);
+static atomic_t blocked_flows_used = ATOMIC_INIT(0);
+
+static bool blocked_flow_equal(const struct blocked_flow *flow, __be16 port,
+			       bool is_ipv6, const void *remote_ip)
+{
+	return flow->expires && flow->local_port == port &&
+	       flow->is_ipv6 == is_ipv6 &&
+	       !memcmp(&flow->remote, remote_ip,
+		       is_ipv6 ? sizeof(struct in6_addr) : sizeof(__be32));
+}
+
+static void block_flow(__be16 port, bool is_ipv6, const void *remote_ip)
+{
+	struct blocked_flow *flow, *slot = &blocked_flows[0];
+	int i;
+
+	spin_lock_bh(&blocked_flows_lock);
+	for (i = 0; i < BLOCKED_FLOWS; i++) {
+		flow = &blocked_flows[i];
+		if (blocked_flow_equal(flow, port, is_ipv6, remote_ip)) {
+			slot = flow;
+			break;
+		}
+		if (!slot->expires)
+			continue;
+		if (!flow->expires || time_before(flow->expires, slot->expires))
+			slot = flow;
+	}
+	if (!slot->expires)
+		atomic_inc(&blocked_flows_used);
+	slot->local_port = port;
+	slot->is_ipv6 = is_ipv6;
+	memcpy(&slot->remote, remote_ip,
+	       is_ipv6 ? sizeof(struct in6_addr) : sizeof(__be32));
+	slot->expires = (jiffies + BLOCKED_FLOW_TIMEOUT_HZ) ?: 1;
+	spin_unlock_bh(&blocked_flows_lock);
+}
+
+static bool flow_is_blocked(const struct sk_buff *skb, int trans_off,
+			    u8 protocol, bool outbound, bool is_ipv6,
+			    const void *remote_ip)
+{
+	struct udphdr _udph, *udph;
+	__be16 local, remote;
+	bool found = false;
+	int i;
+
+	if (likely(!atomic_read(&blocked_flows_used)) || protocol != IPPROTO_UDP)
+		return false;
+	udph = skb_header_pointer(skb, trans_off, sizeof(_udph), &_udph);
+	if (!udph)
+		return false;
+	local = outbound ? udph->source : udph->dest;
+	remote = outbound ? udph->dest : udph->source;
+	if (remote != htons(HTTPS_PORT))
+		return false;
+	spin_lock_bh(&blocked_flows_lock);
+	for (i = 0; i < BLOCKED_FLOWS; i++) {
+		struct blocked_flow *flow = &blocked_flows[i];
+
+		if (flow->expires && time_after(jiffies, flow->expires)) {
+			flow->expires = 0;
+			atomic_dec(&blocked_flows_used);
+			continue;
+		}
+		if (blocked_flow_equal(flow, local, is_ipv6, remote_ip))
+			found = true;
+	}
+	spin_unlock_bh(&blocked_flows_lock);
+	return found;
+}
+
+/* Returns the action of the rule for a host an app connects to. */
+static enum rule_action check_app_hostname(struct net *net, int ifindex,
+					   uid_t uid, bool is_ipv6,
+					   const void *remote_ip,
+					   const char *domain)
 {
 	struct stealth_rule_match match;
 	char host_event[MAX_DOMAIN_WIRE_LEN + 16];
-	bool is_block;
 
 	if (ifindex)
 		stealth_neigh_set_hostname(net, ifindex, is_ipv6 ? 6 : 4,
 					   remote_ip, domain);
 	if (!lookup_rule(domain, uid, &match))
-		return;
-
-	is_block = match.action == ACTION_BLOCK || match.action == ACTION_DROP;
-	snprintf(host_event, sizeof(host_event), "%s:%s",
-		 is_block ? "BYPASS" : "HOST", domain);
+		return ACTION_AUDIT;
+	snprintf(host_event, sizeof(host_event), "HOST:%s", domain);
 	push_event(uid, match.action, is_ipv6 ? 6 : 4, host_event);
+	return match.action;
+}
+
+static bool action_refuses(enum rule_action action)
+{
+	return action == ACTION_BLOCK || action == ACTION_DROP;
 }
 
 static void inspect_quic_work(struct work_struct *work)
@@ -263,9 +355,10 @@ static void inspect_quic_work(struct work_struct *work)
 		(const void *)&job->remote.v6 : (const void *)&job->remote.v4;
 
 	if (!parse_quic_sni(job->payload, 0, job->payload->len,
-			    domain, sizeof(domain)))
-		report_app_hostname(job->net, job->ifindex, job->uid,
-				    job->is_ipv6, remote_ip, domain);
+			    domain, sizeof(domain)) &&
+	    action_refuses(check_app_hostname(job->net, job->ifindex, job->uid,
+					      job->is_ipv6, remote_ip, domain)))
+		block_flow(job->local_port, job->is_ipv6, remote_ip);
 
 	put_net(job->net);
 	kfree_skb(job->payload);
@@ -312,6 +405,7 @@ static void queue_quic_inspection(const struct sk_buff *skb,
 
 	job->net = get_net(state->net);
 	job->uid = uid;
+	job->local_port = udp->source;
 	job->ifindex = state->out ? state->out->ifindex : 0;
 	job->is_ipv6 = is_ipv6;
 	if (is_ipv6)
@@ -345,40 +439,85 @@ void stealth_inspection_cleanup(void)
 	}
 }
 
-static void inspect_app_traffic(struct sk_buff *skb, const struct nf_hook_state *state,
+/* Tells the app at once instead of letting it wait. */
+static void reset_connection(struct sk_buff *skb,
+			     const struct nf_hook_state *state, bool is_ipv6)
+{
+	if (is_ipv6)
+		nf_send_reset6(state->net, skb, state->hook);
+	else
+		nf_send_reset(state->net, skb, state->hook);
+}
+
+static bool app_traffic_refused(struct sk_buff *skb,
+				const struct nf_hook_state *state,
+				int trans_off, u8 protocol, bool is_ipv6)
+{
+	struct sock *sk = skb_to_full_sk(skb);
+	struct udphdr _udph, *udph;
+	enum rule_action action;
+	uid_t uid;
+
+	if (!sk || !sk_fullsock(sk) || !state->out ||
+	    (state->out->flags & IFF_LOOPBACK))
+		return false;
+	uid = from_kuid_munged(&init_user_ns, sock_net_uid(state->net, sk));
+	if (!app_is_refused(uid, &action))
+		return false;
+	/* DNS queries get a proper answer further on. */
+	if (protocol == IPPROTO_UDP) {
+		udph = skb_header_pointer(skb, trans_off, sizeof(_udph), &_udph);
+		if (udph && udph->dest == htons(DNS_PORT))
+			return false;
+	}
+	if (protocol == IPPROTO_TCP && action == ACTION_BLOCK)
+		reset_connection(skb, state, is_ipv6);
+	return true;
+}
+
+/* Returns true when the packet opens a connection to a refused host. */
+static bool inspect_app_traffic(struct sk_buff *skb, const struct nf_hook_state *state,
 	int trans_off, u8 protocol, int tot_len, bool is_ipv6,
 	const void *remote_ip)
 {
 	struct sock *sk;
 	uid_t uid;
 	char domain[MAX_DOMAIN_WIRE_LEN + 1];
+	enum rule_action action;
 
 	sk = skb_to_full_sk(skb);
 	if (!sk || !sk_fullsock(sk))
-		return;
+		return false;
 	uid = from_kuid_munged(&init_user_ns, sock_net_uid(state->net, sk));
 	if (protocol == IPPROTO_UDP) {
 		queue_quic_inspection(skb, state, trans_off, uid, is_ipv6, remote_ip);
-		return;
+		return false;
 	}
-	if (protocol == IPPROTO_TCP &&
-	    inspect_tls_sni(skb, trans_off, tot_len, domain, sizeof(domain)))
-		report_app_hostname(state->net, state->out ? state->out->ifindex : 0,
+	if (protocol != IPPROTO_TCP ||
+	    !inspect_tls_sni(skb, trans_off, tot_len, domain, sizeof(domain)))
+		return false;
+	action = check_app_hostname(state->net,
+				    state->out ? state->out->ifindex : 0,
 				    uid, is_ipv6, remote_ip, domain);
+	if (action == ACTION_BLOCK)
+		reset_connection(skb, state, is_ipv6);
+	return action_refuses(action);
 }
 
 static unsigned int hook_dns_ipv4(void *priv, struct sk_buff *skb,
 	const struct nf_hook_state *state)
 {
-	struct iphdr _iph, *iph;
+	struct iphdr _iph, *iph = &_iph;
 	int ip_len = sizeof(*iph);
 	int ip_hl, tot_len;
 
 	if (unlikely(!atomic_read(&stealth_enabled)))
 		return NF_ACCEPT;
 	atomic_inc(&total_packets_hooked);
-	iph = skb_header_pointer(skb, 0, ip_len, &_iph);
-	if (unlikely(!iph || iph->ihl < 5 || skb->len < iph->ihl * 4))
+	/* Keep a copy: the TCP filter may move the packet data. */
+	if (unlikely(skb_copy_bits(skb, 0, iph, ip_len)))
+		return NF_ACCEPT;
+	if (unlikely(iph->ihl < 5 || skb->len < iph->ihl * 4))
 		return NF_ACCEPT;
 	ip_hl = iph->ihl * 4;
 	tot_len = ntohs(iph->tot_len);
@@ -409,10 +548,19 @@ static unsigned int hook_dns_ipv4(void *priv, struct sk_buff *skb,
 				       "DROP", "tcp_hardening");
 		return NF_DROP;
 	}
+	if (unlikely(app_traffic_refused(skb, state, ip_hl, iph->protocol,
+					 false))) {
+		stealth_capture_packet(skb, state, ip_hl, iph->protocol, true,
+				       "DROP", "app_rule");
+		return NF_DROP;
+	}
 	stealth_capture_packet(skb, state, ip_hl, iph->protocol, true,
 			       "ACCEPT", "-");
-	inspect_app_traffic(skb, state, ip_hl, iph->protocol, tot_len, false,
-		&iph->daddr);
+	if (unlikely(flow_is_blocked(skb, ip_hl, iph->protocol, true, false,
+				     &iph->daddr)) ||
+	    inspect_app_traffic(skb, state, ip_hl, iph->protocol, tot_len, false,
+				&iph->daddr))
+		return NF_DROP;
 	if (iph->protocol != IPPROTO_UDP)
 		return NF_ACCEPT;
 
@@ -422,7 +570,7 @@ static unsigned int hook_dns_ipv4(void *priv, struct sk_buff *skb,
 static unsigned int hook_dns_ipv6(void *priv, struct sk_buff *skb,
 	const struct nf_hook_state *state)
 {
-	struct ipv6hdr _iph, *iph;
+	struct ipv6hdr _iph, *iph = &_iph;
 	int ip_len = sizeof(*iph);
 	int trans_off, tot_len;
 	u8 nexthdr;
@@ -431,8 +579,7 @@ static unsigned int hook_dns_ipv6(void *priv, struct sk_buff *skb,
 	if (unlikely(!atomic_read(&stealth_enabled)))
 		return NF_ACCEPT;
 	atomic_inc(&total_packets_hooked);
-	iph = skb_header_pointer(skb, 0, ip_len, &_iph);
-	if (unlikely(!iph))
+	if (unlikely(skb_copy_bits(skb, 0, iph, ip_len)))
 		return NF_ACCEPT;
 	tot_len = ip_len + ntohs(iph->payload_len);
 	if (unlikely(tot_len > skb->len))
@@ -466,10 +613,19 @@ static unsigned int hook_dns_ipv6(void *priv, struct sk_buff *skb,
 				       "DROP", "tcp_hardening");
 		return NF_DROP;
 	}
+	if (unlikely(app_traffic_refused(skb, state, trans_off, nexthdr,
+					 true))) {
+		stealth_capture_packet(skb, state, trans_off, nexthdr, true,
+				       "DROP", "app_rule");
+		return NF_DROP;
+	}
 	stealth_capture_packet(skb, state, trans_off, nexthdr, true,
 			       "ACCEPT", "-");
-	inspect_app_traffic(skb, state, trans_off, nexthdr, tot_len, true,
-		&iph->daddr);
+	if (unlikely(flow_is_blocked(skb, trans_off, nexthdr, true, true,
+				     &iph->daddr)) ||
+	    inspect_app_traffic(skb, state, trans_off, nexthdr, tot_len, true,
+				&iph->daddr))
+		return NF_DROP;
 	if (nexthdr != IPPROTO_UDP)
 		return NF_ACCEPT;
 
@@ -479,13 +635,12 @@ static unsigned int hook_dns_ipv6(void *priv, struct sk_buff *skb,
 static unsigned int hook_neigh_ipv4_in(void *priv, struct sk_buff *skb,
 	const struct nf_hook_state *state)
 {
-	struct iphdr _iph, *iph;
+	struct iphdr _iph, *iph = &_iph;
 	int tot_len, ip_hl;
 
 	if (unlikely(!atomic_read(&stealth_enabled)))
 		return NF_ACCEPT;
-	iph = skb_header_pointer(skb, 0, sizeof(_iph), &_iph);
-	if (unlikely(!iph || iph->ihl < 5))
+	if (unlikely(skb_copy_bits(skb, 0, iph, sizeof(*iph)) || iph->ihl < 5))
 		return NF_ACCEPT;
 	tot_len = ntohs(iph->tot_len);
 	if (unlikely(tot_len < iph->ihl * 4 || tot_len > skb->len))
@@ -495,6 +650,9 @@ static unsigned int hook_neigh_ipv4_in(void *priv, struct sk_buff *skb,
 		return NF_ACCEPT;
 	stealth_neigh_account_traffic(state->net, state->in->ifindex, 4,
 				       &iph->saddr, tot_len, false);
+	if (unlikely(flow_is_blocked(skb, ip_hl, iph->protocol, false, false,
+				     &iph->saddr)))
+		return NF_DROP;
 	if (unlikely(stealth_ids_filter(skb, state, ip_hl, iph->protocol))) {
 		stealth_capture_packet(skb, state, ip_hl, iph->protocol, false,
 				       "DROP", "ids");
@@ -520,15 +678,14 @@ static unsigned int hook_neigh_ipv4_in(void *priv, struct sk_buff *skb,
 static unsigned int hook_neigh_ipv6_in(void *priv, struct sk_buff *skb,
 	const struct nf_hook_state *state)
 {
-	struct ipv6hdr _iph, *iph;
+	struct ipv6hdr _iph, *iph = &_iph;
 	int tot_len, trans_off;
 	u8 nexthdr;
 	__be16 frag_off;
 
 	if (unlikely(!atomic_read(&stealth_enabled)))
 		return NF_ACCEPT;
-	iph = skb_header_pointer(skb, 0, sizeof(_iph), &_iph);
-	if (unlikely(!iph))
+	if (unlikely(skb_copy_bits(skb, 0, iph, sizeof(*iph))))
 		return NF_ACCEPT;
 	tot_len = sizeof(*iph) + ntohs(iph->payload_len);
 	if (unlikely(tot_len > skb->len))
@@ -544,6 +701,10 @@ static unsigned int hook_neigh_ipv6_in(void *priv, struct sk_buff *skb,
 	}
 	nexthdr = iph->nexthdr;
 	trans_off = ipv6_skip_exthdr(skb, sizeof(*iph), &nexthdr, &frag_off);
+	if (trans_off >= 0 && frag_off == 0 &&
+	    unlikely(flow_is_blocked(skb, trans_off, nexthdr, false, true,
+				     &iph->saddr)))
+		return NF_DROP;
 	if (trans_off >= 0 && frag_off == 0 &&
 	    unlikely(stealth_ids_filter(skb, state, trans_off, nexthdr))) {
 		stealth_capture_packet(skb, state, trans_off, nexthdr, false,

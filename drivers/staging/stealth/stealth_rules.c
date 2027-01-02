@@ -4,6 +4,8 @@
 DEFINE_HASHTABLE(dns_rules_hash, HASH_BITS_EXP);
 DEFINE_SPINLOCK(rules_lock);
 static atomic_t audit_all = ATOMIC_INIT(0);
+/* How many apps have all their domains refused. */
+static atomic_t refused_apps = ATOMIC_INIT(0);
 
 void rules_table_init(void)
 {
@@ -23,7 +25,7 @@ static inline char normalize_char(unsigned char c)
 	return 0;
 }
 
-static int normalize_domain(char *dst, size_t dst_size, const char *src)
+int normalize_domain(char *dst, size_t dst_size, const char *src)
 {
 	const char *p = src, *label_start;
 	size_t out_pos = 0, label_len, i;
@@ -80,72 +82,78 @@ const char *action_to_str(enum rule_action act)
 	}
 }
 
-static bool match_wildcard_domain(const char *target, const char *pattern, size_t *suffix_len_out)
+static struct dns_rule_node *find_rule_locked(const char *name, uid_t uid)
 {
-	size_t target_len, suffix_len, offset;
-	const char *suffix;
+	struct dns_rule_node *entry;
 
-	if (pattern[0] != '*' || pattern[1] != '.')
-		return false;
-	suffix = pattern + 2;
-	target_len = strlen(target);
-	suffix_len = strlen(suffix);
-	if (target_len <= suffix_len + 1)
-		return false;
-	offset = target_len - suffix_len;
-	if (target[offset - 1] != '.' || strcmp(target + offset, suffix) != 0)
-		return false;
-	if (suffix_len_out) *suffix_len_out = suffix_len;
-	return true;
+	hash_for_each_possible(dns_rules_hash, entry, hnode,
+			       calc_rule_hash(name, uid)) {
+		if (entry->target_uid == uid && !strcmp(entry->domain, name))
+			return entry;
+	}
+	return NULL;
 }
 
-static struct dns_rule_node *lookup_rule_by_uid_locked(const char *domain, uid_t uid)
+/*
+ * The exact name first, then the wildcards from the longest to the shortest.
+ * The byte in front of each dot becomes the star of the wildcard for a moment.
+ */
+static struct dns_rule_node *find_named_rule_locked(char *domain, uid_t uid)
 {
-	struct dns_rule_node *entry, *best_wildcard = NULL, *global_fallback = NULL;
-	size_t matched_len = 0, best_suffix_len = 0;
-	u32 hash = calc_rule_hash(domain, uid);
-	int bkt;
+	struct dns_rule_node *found = find_rule_locked(domain, uid);
+	char *dot, saved;
 
-	hash_for_each_possible(dns_rules_hash, entry, hnode, hash) {
-		if (entry->target_uid == uid && strcmp(entry->domain, domain) == 0)
-		return entry;
+	for (dot = strchr(domain, '.'); dot && !found; dot = strchr(dot + 1, '.')) {
+		saved = dot[-1];
+		dot[-1] = '*';
+		found = find_rule_locked(dot - 1, uid);
+		dot[-1] = saved;
 	}
-	hash_for_each(dns_rules_hash, bkt, entry, hnode) {
-		if (entry->target_uid != uid) continue;
-		if (entry->domain[0] == '*' && entry->domain[1] == '\0') {
-			global_fallback = entry;
-			continue;
-		}
-		if (match_wildcard_domain(domain, entry->domain, &matched_len)) {
-			if (matched_len > best_suffix_len) {
-				best_suffix_len = matched_len;
-				best_wildcard = entry;
-			}
-		}
+	return found;
+}
+
+/*
+ * The rules of the app win over the rules for all apps. A rule that only records
+ * every name comes last, it must not switch off any blocking.
+ */
+static struct dns_rule_node *find_deciding_rule_locked(char *domain, uid_t uid)
+{
+	struct dns_rule_node *found;
+
+	found = find_named_rule_locked(domain, uid);
+	if (!found) {
+		found = find_rule_locked("*", uid);
+		if (found && found->action == ACTION_AUDIT)
+			found = NULL;
 	}
-	return best_wildcard ? best_wildcard : global_fallback;
+	return found;
 }
 
 bool lookup_rule(const char *domain, uid_t uid, struct stealth_rule_match *out_match)
 {
 	char norm_domain[MAX_DOMAIN_WIRE_LEN + 1];
-	size_t norm_domain_sz = sizeof(norm_domain);
 	struct dns_rule_node *found = NULL;
 
 	if (!domain || !out_match)
 		return false;
-	if (normalize_domain(norm_domain, norm_domain_sz, domain) != 0)
+	if (normalize_domain(norm_domain, sizeof(norm_domain), domain) != 0)
 		return false;
+	memset(out_match, 0, sizeof(*out_match));
+
 	spin_lock_bh(&rules_lock);
-	if (uid != 0) found = lookup_rule_by_uid_locked(norm_domain, uid);
-	if (!found) found = lookup_rule_by_uid_locked(norm_domain, 0);
+	if (uid != 0) found = find_deciding_rule_locked(norm_domain, uid);
+	if (!found) found = find_deciding_rule_locked(norm_domain, 0);
+	if (!found && blocklist_refuses(norm_domain)) {
+		spin_unlock_bh(&rules_lock);
+		out_match->action = ACTION_BLOCK;
+		return true;
+	}
+	if (!found && uid != 0) found = find_rule_locked("*", uid);
+	if (!found) found = find_rule_locked("*", 0);
 	if (!found) {
 		spin_unlock_bh(&rules_lock);
-		if (!atomic_read(&audit_all))
-			return false;
-		memset(out_match, 0, sizeof(*out_match));
 		out_match->action = ACTION_AUDIT;
-		return true;
+		return atomic_read(&audit_all);
 	}
 	out_match->action = found->action;
 	out_match->ip_version = found->ip_version;
@@ -153,6 +161,57 @@ bool lookup_rule(const char *domain, uid_t uid, struct stealth_rule_match *out_m
 	atomic64_inc(&found->hit_count);
 	spin_unlock_bh(&rules_lock);
 	return true;
+}
+
+static bool rule_refuses_app(const struct dns_rule_node *rule)
+{
+	return rule->target_uid && !strcmp(rule->domain, "*") &&
+	       (rule->action == ACTION_BLOCK || rule->action == ACTION_DROP);
+}
+
+static void count_refused_apps_locked(void)
+{
+	struct dns_rule_node *entry;
+	int bkt, count = 0;
+
+	hash_for_each(dns_rules_hash, bkt, entry, hnode)
+		count += rule_refuses_app(entry);
+	atomic_set(&refused_apps, count);
+}
+
+/*
+ * An app with every domain refused gets no network at all, not even by bare
+ * address. Rules that let single domains through keep it on name checks only.
+ */
+bool app_is_refused(uid_t uid, enum rule_action *action)
+{
+	struct dns_rule_node *entry;
+	bool refused = false;
+	int bkt;
+
+	if (likely(!atomic_read(&refused_apps)) || !uid)
+		return false;
+	spin_lock_bh(&rules_lock);
+	hash_for_each_possible(dns_rules_hash, entry, hnode,
+			       calc_rule_hash("*", uid)) {
+		if (entry->target_uid != uid || !rule_refuses_app(entry))
+			continue;
+		*action = entry->action;
+		refused = true;
+		break;
+	}
+	if (refused) {
+		hash_for_each(dns_rules_hash, bkt, entry, hnode) {
+			if (entry->target_uid == uid &&
+			    (entry->action == ACTION_AUDIT ||
+			     entry->action == ACTION_SPOOF)) {
+				refused = false;
+				break;
+			}
+		}
+	}
+	spin_unlock_bh(&rules_lock);
+	return refused;
 }
 
 bool audit_all_enabled(void)
@@ -195,6 +254,7 @@ int rule_add_or_update(uid_t uid, enum rule_action act, const char *domain,
 		continue;
 		existing->action = act;
 		apply_rule_ip(existing, ip_ver, v4_ip, v6_ip);
+		count_refused_apps_locked();
 		spin_unlock_bh(&rules_lock);
 		kfree(entry);
 		return 0;
@@ -205,6 +265,7 @@ int rule_add_or_update(uid_t uid, enum rule_action act, const char *domain,
 	apply_rule_ip(entry, ip_ver, v4_ip, v6_ip);
 	atomic64_set(&entry->hit_count, 0);
 	hash_add(dns_rules_hash, &entry->hnode, hash);
+	count_refused_apps_locked();
 	spin_unlock_bh(&rules_lock);
 	return 0;
 }
@@ -225,6 +286,7 @@ void rule_delete(uid_t uid, const char *domain)
 		if (entry->target_uid == uid && strcmp(entry->domain, norm_domain) == 0) {
 			hash_del(&entry->hnode);
 			kfree(entry);
+			count_refused_apps_locked();
 			break;
 		}
 	}
@@ -242,6 +304,7 @@ void rules_flush(void)
 		hash_del(&entry->hnode);
 		kfree(entry);
 	}
+	atomic_set(&refused_apps, 0);
 	spin_unlock_bh(&rules_lock);
 	audit_all_set(false);
 }

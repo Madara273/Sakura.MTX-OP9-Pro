@@ -2,6 +2,8 @@
 config STEALTH_NET
 	bool "Stealth In-Kernel DNS/SNI Engine"
 	depends on NETFILTER && INET && CRYPTO && NF_CONNTRACK
+	select NF_REJECT_IPV4
+	select NF_REJECT_IPV6 if IPV6
 	select CRYPTO_AES
 	select CRYPTO_ECB
 	select CRYPTO_GCM
@@ -10,7 +12,8 @@ config STEALTH_NET
 	default y
 	help
 	  In-kernel network inspector and modifier.
-	  Provides stealth DNS blocking, spoofing, and TLS SNI audit.
+	  Provides stealth DNS blocking and spoofing, and refuses TLS and
+	  QUIC connections to blocked hosts by their server name.
 	  Optional ghost modes reject unsolicited inbound traffic, suppress
 	  local discovery and protect learned ARP/NDP neighbour mappings.
 	  Provides bounded TCP telemetry, VPN MSS clamping and optional TCP
@@ -22,6 +25,8 @@ config STEALTH_NET
 	  Includes an opt-in userspace tunnel leak guard. It can audit or
 	  fail closed unless application traffic uses a configured TUN
 	  interface, while exempting the configured relay daemon UID.
+	  Takes a list of up to a million blocked names, such as a list of
+	  advertising hosts, through /proc/stealth_blocklist.
 	  Includes /proc/stealth_dns and /proc/stealth_events interfaces.
 
 	  If unsure, say Y.

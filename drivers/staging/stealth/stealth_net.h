@@ -39,6 +39,7 @@
 #define TAG "stealth_net"
 #define PROC_FILENAME "stealth_dns"
 #define PROC_EVENTS_FILENAME "stealth_events"
+#define PROC_BLOCKLIST_FILENAME "stealth_blocklist"
 #define PROC_NEIGH_FILENAME "stealth_neigh"
 #define PROC_TUNNEL_FILENAME "stealth_tunnel"
 
@@ -48,7 +49,7 @@
 #define MAX_LABEL_LEN 63
 #define MAX_DOMAIN_WIRE_LEN 255
 #define MAX_QUESTION_BYTES 260
-#define HASH_BITS_EXP 8
+#define HASH_BITS_EXP 10
 #define EVENT_FIFO_SIZE 4096
 
 #define QUIC_FLOW_HASH_BITS 6
@@ -190,12 +191,19 @@ void stealth_notify_event(void);
 void rules_table_init(void);
 void rules_table_cleanup(void);
 bool lookup_rule(const char *domain, uid_t uid, struct stealth_rule_match *out_match);
+bool app_is_refused(uid_t uid, enum rule_action *action);
 int rule_add_or_update(uid_t uid, enum rule_action act, const char *domain, u8 ip_ver, __be32 v4_ip, const struct in6_addr *v6_ip);
 void rule_delete(uid_t uid, const char *domain);
 void rules_flush(void);
 bool audit_all_enabled(void);
 void audit_all_set(bool enabled);
 const char *action_to_str(enum rule_action act);
+int normalize_domain(char *dst, size_t dst_size, const char *src);
+
+/* Large list of blocked names */
+int stealth_blocklist_init(void);
+void stealth_blocklist_cleanup(void);
+bool blocklist_refuses(const char *domain);
 
 /* Parsers & Crypto API */
 int stealth_inspection_init(void);

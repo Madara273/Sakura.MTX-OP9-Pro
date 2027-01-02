@@ -275,7 +275,12 @@ static struct stealth_neigh_node *neigh_alloc_entry(struct net *net, int ifindex
 	entry = kzalloc(entry_sz, GFP_ATOMIC);
 	if (!entry)
 		return NULL;
-	entry->net = get_net(net);
+	/* Neighbours still change while their namespace is torn down. */
+	entry->net = maybe_get_net(net);
+	if (!entry->net) {
+		kfree(entry);
+		return NULL;
+	}
 	entry->ifindex = ifindex;
 	entry->ip_version = ip_ver;
 	if (ip_ver == 4)

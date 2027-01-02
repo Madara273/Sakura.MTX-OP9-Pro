@@ -35,6 +35,9 @@ static int __init stealth_net_init(void)
 	ret = stealth_proc_init();
 	if (unlikely(ret))
 		goto err_proc;
+	ret = stealth_blocklist_init();
+	if (unlikely(ret))
+		goto err_blocklist;
 	ret = stealth_sysfs_init();
 	if (unlikely(ret))
 		goto err_sysfs;
@@ -73,6 +76,8 @@ err_tcp:
 err_neigh:
 	stealth_sysfs_cleanup();
 err_sysfs:
+	stealth_blocklist_cleanup();
+err_blocklist:
 	stealth_proc_cleanup();
 err_proc:
 	stealth_inspection_cleanup();
@@ -93,6 +98,7 @@ static void __exit stealth_net_exit(void)
 	stealth_tcp_cleanup();
 	stealth_neigh_cleanup();
 	stealth_sysfs_cleanup();
+	stealth_blocklist_cleanup();
 	stealth_proc_cleanup();
 	stealth_crypto_cleanup();
 	rules_table_cleanup();

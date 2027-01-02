@@ -85,7 +85,9 @@ static void sample_socket(struct sk_buff *skb, const struct nf_hook_state *state
 		state->in ? state->in->ifindex : 0;
 	uid_t uid;
 
-	if (!sk || !sk_fullsock(sk) || sk->sk_protocol != IPPROTO_TCP)
+	/* Resets leave through a raw control socket without a tcp_sock. */
+	if (!sk || !sk_fullsock(sk) || sk->sk_type != SOCK_STREAM ||
+	    sk->sk_protocol != IPPROTO_TCP)
 		return;
 	uid = from_kuid_munged(&init_user_ns, sock_i_uid(sk));
 	cookie = sock_gen_cookie(sk);

@@ -470,7 +470,7 @@ static int skip_quic_token_frame(const u8 **buf, const u8 *end)
 
 static int skip_quic_new_cid_frame(const u8 **buf, const u8 *end)
 {
-	u64 dummy, cid_len;
+	u64 cid_len;
 
 	if (skip_quic_vints(buf, end, 2) < 0)
 		return -EINVAL;
@@ -586,12 +586,22 @@ static int skip_or_parse_quic_frame(const u8 **fp_ptr, const u8 *fp_end,
 	}
 }
 
-int parse_quic_sni(const struct sk_buff *skb, int offset, int avail_len,
-		   char *out_sni, int max_sni_len)
+/* Crypto buffers live on the heap: a scatterlist cannot map the stack. */
+struct quic_scratch {
+	u8 packet_buf[1500];
+	u8 crypt_buf[1500];
+	u8 sample[16];
+};
+
+static int parse_quic_packet(const struct sk_buff *skb, int offset,
+			     int avail_len, struct quic_scratch *scratch,
+			     char *out_sni, int max_sni_len)
 {
-	u8 packet_buf[1500], crypt_buf[1500], sample[16], mask[16], iv[12];
-	size_t pkt_buf_sz = sizeof(packet_buf);
-	size_t crypt_buf_sz = sizeof(crypt_buf);
+	u8 *packet_buf = scratch->packet_buf, *crypt_buf = scratch->crypt_buf;
+	u8 *sample = scratch->sample;
+	u8 mask[16], iv[12];
+	size_t pkt_buf_sz = sizeof(scratch->packet_buf);
+	size_t crypt_buf_sz = sizeof(scratch->crypt_buf);
 	int len = min_t(int, avail_len, pkt_buf_sz);
 	struct skcipher_request *hp_req = NULL;
 	struct aead_request *aead_req = NULL;
@@ -604,10 +614,6 @@ int parse_quic_sni(const struct sk_buff *skb, int offset, int avail_len,
 	int ret = -EINVAL, sni_ret, i;
 	u8 first_byte, dcil, scil, pn_len;
 
-	might_sleep();
-
-	if (!skb || !out_sni || max_sni_len <= 1 || avail_len <= 0)
-		return -EINVAL;
 	data = skb_header_pointer(skb, offset, len, packet_buf);
 	if (!data || len < 64)
 		return -EINVAL;
@@ -771,24 +777,84 @@ out_put_flow:
 	return ret;
 }
 
+int parse_quic_sni(const struct sk_buff *skb, int offset, int avail_len,
+		   char *out_sni, int max_sni_len)
+{
+	struct quic_scratch *scratch;
+	int ret;
+
+	might_sleep();
+
+	if (!skb || !out_sni || max_sni_len <= 1 || avail_len <= 0)
+		return -EINVAL;
+	scratch = kmalloc(sizeof(*scratch), GFP_KERNEL);
+	if (!scratch)
+		return -ENOMEM;
+	ret = parse_quic_packet(skb, offset, avail_len, scratch, out_sni,
+				max_sni_len);
+	kfree(scratch);
+	return ret;
+}
+
+static int skb_read_be16(const struct sk_buff *skb, int offset, u16 *val)
+{
+	__be16 raw;
+
+	if (skb_copy_bits(skb, offset, &raw, sizeof(raw)))
+		return -EINVAL;
+	*val = ntohs(raw);
+	return 0;
+}
+
+/*
+ * Reads the packet in place. Client hellos with post-quantum keys are larger
+ * than one segment and may carry the server name anywhere in them.
+ */
 int parse_tls_sni(const struct sk_buff *skb, int offset, int avail_len,
 		  char *out_sni, int max_len)
 {
-	u8 buf[512];
-	size_t buf_sz = sizeof(buf);
-	int len = min_t(int, avail_len, buf_sz);
-	const u8 *data;
+	int pos = offset, end = offset + avail_len;
+	u8 head[6], len8, name_type;
+	u16 len16, type, name_len;
 
-	if (!skb || !out_sni || max_len <= 1 || avail_len <= 0)
+	if (!skb || !out_sni || max_len <= 1 || avail_len < 43)
 		return -EINVAL;
-	data = skb_header_pointer(skb, offset, len, buf);
-	if (!data || len < 43)
+	if (skb_copy_bits(skb, pos, head, sizeof(head)) ||
+	    head[0] != 0x16 || head[1] != 0x03 || head[5] != 0x01)
 		return -EINVAL;
-	if (data[0] != 0x16 || data[1] != 0x03)
+	/* Record and handshake headers, version and random. */
+	pos += 5 + 4 + 2 + 32;
+	if (skb_copy_bits(skb, pos, &len8, 1))
 		return -EINVAL;
-	if (data[2] != 0x01 && data[2] != 0x02 && data[2] != 0x03)
+	pos += 1 + len8;
+	if (skb_read_be16(skb, pos, &len16))
 		return -EINVAL;
-	return extract_sni_from_client_hello(&data[5], len - 5, out_sni, max_len);
+	pos += 2 + len16;
+	if (pos >= end || skb_copy_bits(skb, pos, &len8, 1))
+		return -EINVAL;
+	pos += 1 + len8 + 2;
+	while (pos + 4 <= end) {
+		if (skb_read_be16(skb, pos, &type) ||
+		    skb_read_be16(skb, pos + 2, &len16))
+			return -EINVAL;
+		pos += 4;
+		if (type) {
+			pos += len16;
+			continue;
+		}
+		if (len16 < 5 || pos + 5 > end ||
+		    skb_copy_bits(skb, pos + 2, &name_type, 1) || name_type ||
+		    skb_read_be16(skb, pos + 3, &name_len))
+			return -EINVAL;
+		if (!name_len || name_len > len16 - 5 || name_len >= max_len ||
+		    pos + 5 + name_len > end ||
+		    skb_copy_bits(skb, pos + 5, out_sni, name_len) ||
+		    !is_valid_sni_hostname(out_sni, name_len))
+			return -EINVAL;
+		out_sni[name_len] = '\0';
+		return 0;
+	}
+	return -EINVAL;
 }
 
 int parse_qname_strict(const struct sk_buff *skb, int offset, int avail_len,

@@ -126,6 +126,8 @@ bool stealth_ids_filter(struct sk_buff *skb,
 	union stealth_ip_addr src = { };
 	unsigned long now = jiffies;
 	u32 netns, key;
+	enum ip_conntrack_info ctinfo;
+	struct nf_conn *ct;
 	u16 dport = 0;
 	u8 ver;
 	bool probe = false, immediate = false, drop = false;
@@ -151,16 +153,17 @@ bool stealth_ids_filter(struct sk_buff *skb,
 			    (!th->syn && !th->ack && !th->fin && !th->rst &&
 			     !th->psh && !th->urg);
 		if (th->ack && !th->syn) {
-			enum ip_conntrack_info ctinfo;
-			struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
-
+			ct = nf_ct_get(skb, &ctinfo);
 			if (ct && ctinfo == IP_CT_NEW)
 				immediate = true;
 		}
 	} else if (protocol == IPPROTO_UDP) {
 		uh = skb_header_pointer(skb, trans_off, sizeof(_uh), &_uh);
 		if (!uh) return false;
-		dport = ntohs(uh->dest); probe = true;
+		dport = ntohs(uh->dest);
+		/* Answers to our own queries reach a new local port each time. */
+		ct = nf_ct_get(skb, &ctinfo);
+		probe = !ct || ctinfo == IP_CT_NEW;
 	} else if (protocol == IPPROTO_ICMP) {
 		ih = skb_header_pointer(skb, trans_off, sizeof(_ih), &_ih);
 		probe = ih && ih->type == ICMP_ECHO;

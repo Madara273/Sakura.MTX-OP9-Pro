@@ -4,6 +4,7 @@
 #include <net/ipv6.h>
 #include <net/route.h>
 #include <net/ip6_route.h>
+#include <net/ip6_checksum.h>
 
 static int dns_answer_len(u8 ip_version, bool has_answer)
 {
@@ -146,7 +147,7 @@ struct sk_buff *craft_clean_dns_reply_ipv6(struct sk_buff *orig_skb,
 	int payload_len;
 	int alloc_len;
 	int flow_lbl_len = sizeof(iph->flow_lbl);
-	int proto_off = ip_len;
+	int proto_off = 0;
 	unsigned short frag_off = 0;
 
 	if (unlikely(qlen < 5))
@@ -160,9 +161,8 @@ struct sk_buff *craft_clean_dns_reply_ipv6(struct sk_buff *orig_skb,
 	orig_iph = skb_header_pointer(orig_skb, 0, ip_len, &_orig_iph);
 	if (unlikely(!orig_iph || orig_iph->version != 6))
 		return NULL;
-	proto_off = ipv6_find_hdr(orig_skb, &proto_off,
-		IPPROTO_UDP, &frag_off, NULL);
-	if (unlikely(proto_off < 0 || frag_off != 0))
+	if (unlikely(ipv6_find_hdr(orig_skb, &proto_off, IPPROTO_UDP,
+				   &frag_off, NULL) != IPPROTO_UDP || frag_off))
 		return NULL;
 	if (unlikely(proto_off + udp_len > orig_skb->len))
 		return NULL;
@@ -230,6 +230,8 @@ int send_ipv4_reply(struct net *net, struct sk_buff *skb)
 		.fl4_dport = udph->dest,
 		.fl4_sport = udph->source,
 		.flowi4_mark = skb->mark,
+		/* The source is the DNS server, not an address of ours. */
+		.flowi4_flags = FLOWI_FLAG_ANYSRC,
 	};
 
 	rt = ip_route_output_key(net, &fl4);
